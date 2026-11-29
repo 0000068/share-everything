@@ -2,6 +2,16 @@
 
 All notable changes to this project are tracked here.
 
+## 8.14.2 - 2026-11-29
+
+深度对抗审查安全与边界加固
+
+- 隔离全链路 `Object.prototype` 字典查找：`js/notion-content.js` 全部块分发、块渲染、富文本颜色、资源标签与 LaTeX 符号/变体/定界映射统一通过自有属性校验，`js/notion-content-shared.js` 改用 `Object.create(null)` 存储分类色彩与渐变映射，`js/notion-content-utils.js` 与 `server/category-navigation.js` 属性查找统一校验自有属性，杜绝 `__proto__`/`toString`/`constructor` 触发异常或泄露 `[native code]`。
+- 修复 `js/notion-content.js` 中 `parseLatexSequence` 的空白与定界符顺序缺陷：在检查 `stopCharacter` 前先跳过空白字符，避免 `\frac{ }{x}`、`\frac{a\! }{b}`、`\sqrt[ ]{x}` 将 `}` / `]` 误吞为运算符并破坏后续参数解析。
+- 升级 `server/notion-config.js` 的 `createAsyncLimiter` 支持 `{ signal }` 可取消等待队列，并通过 `server/block-service.js` 将请求取消信号透传至块子节点并发限流器与嵌套工作循环，同时清理不可达死分支，避免客户端取消或超时后排队任务继续阻塞并占用上游配额。
+- 收紧 `js/notion-content-utils.js`、`js/site-utils.js` 与 `server/category-navigation.js` 的 CSS 颜色/渐变括号与嵌套函数校验：强制单一外层括号平衡并仅放行白名单颜色函数与 `calc(...)`，拒绝 `rgb(0,0,0) env(x)`、`linear-gradient((red)`、`linear-gradient(...) linear-gradient(...)` 等畸形或注入值。
+- 修复 `server/cache-store.js` 中 `createKeyedSingleFlight` 在已中止信号 `signal.reason === undefined` 时以 `undefined` reject 的问题，统一回退为标准 `AbortError`。
+
 ## 8.14.1 - 2026-11-20
 
 深度审计细节修复与关键资源体积优化

@@ -1,7 +1,7 @@
 # Share Everything Site Architecture
 
-> Version: v8.14.1
-> Updated: 2026-11-20
+> Version: v8.14.2
+> Updated: 2026-11-29
 
 ## 1. Overview
 
@@ -45,6 +45,10 @@ Notion Database
 ```
 
 ## 2. Release Highlights
+
+### Version v8.14.2 Highlights
+
+深度对抗审查安全与边界加固（全链路 `Object.prototype` 字典查找隔离、LaTeX `parseLatexSequence` 空白定界符修复、`createAsyncLimiter` 与 `server/block-service.js` 排队取消信号透传、CSS 颜色与渐变单一外层括号平衡及嵌套函数白名单、`createKeyedSingleFlight` 默认 `AbortError` 归一化）。See `CHANGELOG.md` and `RELEASE_CHANGESET.md` for changes and verification.
 
 ### Version v8.14.1 Highlights
 

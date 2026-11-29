@@ -1,12 +1,12 @@
 # 修复清单
 
-> 更新时间：2026-11-20（v8.14.1 深度审计细节修复与关键资源体积优化）
+> 更新时间：2026-11-29（v8.14.2 深度对抗审查安全与边界加固）
 
 ---
 
 ## 一、当前待修任务
 
-11 月 19–20 日深度审计与优化已全部完成：v8.13 隔离临时目录、修复 `single_flight_busy` HTTP `503` 映射、升级 `eslint@10.15.0` 清零漏洞并加固前后端边界；v8.14 替换封面加载期深黑底色为通透玻璃微光与淡入过渡，首屏三图提前预热与并发加载，并提升 `/api/cover` 默认并发至 3、优化 WebP/AVIF 编码 `effort: 2`；v8.14.1 修复嵌套分块矩阵行列切分与 `\&` 转义、消除 SPA 返回列表页 20 秒缓存期内冗余 `/api/posts-data` 请求、加固取消导航时的预热 `<link>` 清理与计数归属、化简 `describeLoadFailure`、升级 `coverShimmer` 为 GPU 合成层动画并回收 `blog.html` 关键资源预算余量。结果记录在 `RELEASE_CHANGESET.md`。真实 Notion 本地联调仍需配置凭据。
+11 月 19–29 日深度审计与优化已全部完成：v8.13 隔离临时目录、修复 `single_flight_busy` HTTP `503` 映射、升级 `eslint@10.15.0` 清零漏洞并加固前后端边界；v8.14 替换封面加载期深黑底色为通透玻璃微光与淡入过渡，首屏三图提前预热与并发加载，并提升 `/api/cover` 默认并发至 3、优化 WebP/AVIF 编码 `effort: 2`；v8.14.1 修复嵌套分块矩阵行列切分与 `\&` 转义、消除 SPA 返回列表页 20 秒缓存期内冗余 `/api/posts-data` 请求、加固取消导航时的预热 `<link>` 清理与计数归属、化简 `describeLoadFailure`、升级 `coverShimmer` 为 GPU 合成层动画并回收 `blog.html` 关键资源预算余量；v8.14.2 完成全链路 `Object.prototype` 字典隔离、LaTeX `parseLatexSequence` 空白定界修复、`createAsyncLimiter` / `block-service` 排队取消信号透传、CSS 颜色/渐变单层括号与嵌套白名单加固以及 `createKeyedSingleFlight` 默认 `AbortError` 归一化。结果记录在 `RELEASE_CHANGESET.md`。真实 Notion 本地联调仍需配置凭据。
 
 ---
 
