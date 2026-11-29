@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-8.14.2-00e5ff?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-8.15.0-00e5ff?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/node-22.13--22.x%20%7C%2024.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node" />
   <img src="https://img.shields.io/badge/deploy-Vercel-000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
   <img src="https://img.shields.io/badge/CMS-Notion-000?style=flat-square&logo=notion&logoColor=white" alt="Notion" />
@@ -48,7 +48,7 @@
 
 大多数博客系统要么依赖厚重的前端框架，要么需要自己维护 Markdown 仓库或数据库。**Share Everything** 只保留最直接的写作体验：
 
-- ✏️ **Notion 即后台**：在 Notion 数据库里写完文章，立刻在博客上线，支持段落、标题、列表、代码块、引用、Callout、Toggle、Todo、表格、图片、书签、原生 MathML 公式以及 YouTube / Bilibili / Vimeo / CodePen / Figma 嵌入
+- ✏️ **Notion 即后台**：在 Notion 数据库里写完文章，立刻在博客上线，支持段落、标题、列表、代码块、引用、Callout、Toggle、Todo、表格、图片、书签、原生 MathML 公式以及 YouTube / Bilibili / Vimeo / CodePen / Figma / Loom 嵌入
 - ⚡ **零前端框架**：没有 React / Vue / Next.js，纯 HTML + CSS + JS + 本地系统字体栈，首页与列表页为静态外壳，`/posts/:id` 文章页由服务端 SSR 渲染并配合轻量 SPA 预取
 - 🖼️ **开箱即用的图片优化**：卡片封面走 `/api/cover` 自动生成 `320 / 640 / 960` 多档 WebP 缩略图，文章外链图片走 `/api/image` 签名代理与边缘缓存
 - 📱 **移动端优先阅读**：宽屏自动调节粒子密度，`<=768px`、省流量或系统开启「减少动态效果」时自动关闭粒子动画
@@ -85,7 +85,7 @@
    - 打开 [Notion Integrations](https://www.notion.so/profile/integrations) → 点击 **New integration** → 类型选 **Internal** → 权限勾选 **`Read content`** → 保存并复制以 `ntn_` 或 `secret_` 开头的密钥作为 **`NOTION_TOKEN`**。
 2. **绑定数据库（最容易漏的一步！）**：
    - 回到你的博客数据库页面 → 点击右上角 **`···`** → **`Connections`（连接）** → 搜索并勾选刚才创建的 Integration。
-   - *如果不做这一步，部署后接口会因无权访问数据库而返回 404 / 403。*
+   - *如果不做这一步，部署后接口会因无权访问数据库而返回错误（公网接口统一隐藏内部细节并返回 `500`；仅在本地临时开启 `EXPOSE_PUBLIC_ERROR_DETAILS=true` 时可查看脱敏后的具体错误原因）。*
 3. **提取 `NOTION_DATABASE_ID`**：
    - 在数据库页面点击右上角 **`Share` → `Copy link`**（或直接看浏览器地址栏），链接格式如下：
      ```text
@@ -106,8 +106,8 @@
 点击 **Deploy** 等待约 30 秒即可访问你的博客！
 
 > **改回自己的品牌与域名**：
-> - 快速方式：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`；
-> - 完整方式：修改仓库根目录 [site.config.json](site.config.json) 中的 `siteName` 与 `siteUrl`，执行一次 `npm run assets:sync` 后提交推送，Vercel 会自动重新部署并更新标题、OG 卡片、Manifest 与 sitemap。
+> - 快速方式：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
+> - 完整方式（推荐）：修改仓库根目录 [site.config.json](site.config.json) 中的 `siteName` 与 `siteUrl`，执行一次 `npm run assets:sync` 后提交推送，Vercel 会自动重新部署并同步更新静态页（`index.html` / `blog.html`）标题、OG 卡片、`manifest.webmanifest`、文章 SSR 与 sitemap。
 
 ---
 
@@ -193,7 +193,9 @@
 | `COVER_IMAGE_RATE_LIMIT_PER_MINUTE` | ❌ | `90` | 单实例单客户端每分钟未缓存封面转码限流 |
 | `COVER_IMAGE_MAX_CONCURRENT_REQUESTS` | ❌ | `3` | 单实例 Sharp 封面转码最大并发 |
 | `COVER_IMAGE_MAX_QUEUED_REQUESTS` | ❌ | `16` | 单实例封面可取消等待队列上限 |
-| `EXPOSE_PUBLIC_ERROR_DETAILS` | ❌ | `false` | 仅本地调试时开启，用于输出详细错误堆栈 |
+| `POST_HTML_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章 SSR HTML 请求限流 |
+| `POST_DATA_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章详情 JSON API 限流 |
+| `EXPOSE_PUBLIC_ERROR_DETAILS` | ❌ | `false` | 仅本地调试时开启，用于输出经脱敏的错误摘要（不包含原始堆栈） |
 
 #### `.env` 常用调优片段示例
 
@@ -313,13 +315,14 @@ Notion Database
 ├── blog.html                    博客列表 / 书签列表
 ├── post.html                    文章模板（仅 SSR 注入，不作为静态文件发布）
 ├── site.config.json             站点名称、URL fallback 与分类展示配置
-├── api/                         Vercel Serverless 入口（posts-data / post-data / post / cover / image / robots / sitemap）
+├── api/                         Vercel Serverless 入口（posts-data / post-data / post / notion 兼容代理 / cover / image / robots / sitemap）
 ├── server/                      服务端核心模块（Notion 客户端、Schema、缓存合并、SSR、CSP、SSRF 与 HMAC 签名代理）
 ├── js/
 │   ├── boot-guard.js            独立启动守卫与故障恢复
 │   ├── app.js                   ES Module 入口与按需加载调度
 │   ├── runtime-core.js          页面生命周期、进度条与无障碍焦点管理
 │   ├── spa-router.js            轻量 SPA 路由、预取与过渡
+│   ├── index-page.js            首页搜索跳转、热区预取与提示气泡
 │   ├── blog-bootstrap.js        列表关键请求与首屏封面预热
 │   ├── blog-page.js             列表页、分类筛选与搜索逻辑
 │   ├── post-page.js             文章页逻辑与锚点定位

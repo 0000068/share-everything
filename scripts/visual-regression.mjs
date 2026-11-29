@@ -630,6 +630,8 @@ class DevToolsWebSocket {
     this.path = `${parsedUrl.pathname}${parsedUrl.search}`;
     this.nextId = 1;
     this.buffer = Buffer.alloc(0);
+    this.fragmentChunks = null;
+    this.fragmentOpcode = 0;
     this.pending = new Map();
     this.eventWaiters = new Map();
   }
@@ -681,10 +683,24 @@ class DevToolsWebSocket {
 
       socket.on("error", reject);
       socket.on("close", () => {
-        this.pending.forEach(({ reject: rejectPending }) => {
-          rejectPending(new Error("DevTools websocket closed"));
+        const closedError = new Error("DevTools websocket closed");
+        if (!connected) {
+          reject(closedError);
+        }
+        this.fragmentChunks = null;
+        this.fragmentOpcode = 0;
+        this.pending.forEach(({ reject: rejectPending, timer }) => {
+          clearTimeout(timer);
+          rejectPending(closedError);
         });
         this.pending.clear();
+        this.eventWaiters.forEach((waiters) => {
+          waiters.forEach(({ reject: rejectWaiter, timer }) => {
+            clearTimeout(timer);
+            rejectWaiter(closedError);
+          });
+        });
+        this.eventWaiters.clear();
       });
     });
   }
@@ -693,6 +709,7 @@ class DevToolsWebSocket {
     while (this.buffer.length >= 2) {
       const firstByte = this.buffer[0];
       const secondByte = this.buffer[1];
+      const fin = (firstByte & 0x80) !== 0;
       const opcode = firstByte & 0x0f;
       const masked = (secondByte & 0x80) !== 0;
       let length = secondByte & 0x7f;
@@ -723,12 +740,32 @@ class DevToolsWebSocket {
       }
       this.buffer = this.buffer.slice(offset + length);
 
-      if (opcode === 1) {
-        this.handleMessage(payload.toString("utf8"));
-      } else if (opcode === 8) {
+      if (opcode === 8) {
         this.socket.end();
       } else if (opcode === 9) {
         this.sendFrame(payload, 10);
+      } else if (opcode === 10) {
+        continue;
+      } else if (opcode === 1) {
+        if (fin) {
+          this.fragmentChunks = null;
+          this.fragmentOpcode = 0;
+          this.handleMessage(payload.toString("utf8"));
+        } else {
+          this.fragmentOpcode = 1;
+          this.fragmentChunks = [payload];
+        }
+      } else if (opcode === 0 && this.fragmentChunks) {
+        this.fragmentChunks.push(payload);
+        if (fin) {
+          const messagePayload = Buffer.concat(this.fragmentChunks);
+          const messageOpcode = this.fragmentOpcode;
+          this.fragmentChunks = null;
+          this.fragmentOpcode = 0;
+          if (messageOpcode === 1) {
+            this.handleMessage(messagePayload.toString("utf8"));
+          }
+        }
       }
     }
   }
@@ -805,7 +842,7 @@ class DevToolsWebSocket {
         reject(new Error(`Timed out waiting for CDP event ${method}`));
       }, timeoutMs);
       const waiters = this.eventWaiters.get(method) || [];
-      waiters.push({ resolve, timer });
+      waiters.push({ resolve, reject, timer });
       this.eventWaiters.set(method, waiters);
     });
   }

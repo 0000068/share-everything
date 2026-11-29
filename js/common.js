@@ -386,10 +386,16 @@ function syncParticleCanvasState() {
   canvas.style.display = "";
 }
 
+let bootstrapRafId = null;
+
 function clearParticleBootstrapTimer() {
   if (particleBootstrapTimer) {
     clearTimeout(particleBootstrapTimer);
     particleBootstrapTimer = null;
+  }
+  if (bootstrapRafId != null) {
+    cancelAnimationFrame(bootstrapRafId);
+    bootstrapRafId = null;
   }
 }
 
@@ -407,11 +413,11 @@ function animateParticles(timestamp) {
 }
 
 function bootstrapParticles(force = false) {
-  if (!ctx) return false;
+  if (!ctx || document.hidden) return false;
 
   stopParticles();
   clearParticleBootstrapTimer();
-  if (refreshParticleProfile()) {
+  if (refreshParticleProfile() || drawPool.length !== particleCount) {
     rebuildParticleBuffers();
   }
   syncParticleCanvasState();
@@ -437,9 +443,15 @@ function bootstrapParticles(force = false) {
 }
 
 function scheduleParticleBootstrap(force = false, attempt = 0) {
-  if (!ctx) return;
+  if (!ctx || document.hidden) return;
+  if (bootstrapRafId != null) {
+    cancelAnimationFrame(bootstrapRafId);
+    bootstrapRafId = null;
+  }
 
-  requestAnimationFrame(() => {
+  bootstrapRafId = requestAnimationFrame(() => {
+    bootstrapRafId = null;
+    if (document.hidden) return;
     const didBootstrap = bootstrapParticles(force);
     if (!didBootstrap && attempt < 6) {
       particleBootstrapTimer = setTimeout(() => {
@@ -501,15 +513,14 @@ window.addEventListener("resize", () => {
   }, 300);
 });
 
+const resetParticleSpeed = () => { targetSpeedMultiplier = 1; };
 window.addEventListener("pointerdown", (event) => {
-  if (event.pointerType === "mouse") targetSpeedMultiplier = 20;
+  if (event.pointerType === "mouse" && event.button === 0) targetSpeedMultiplier = 20;
 });
-window.addEventListener("pointerup", (event) => {
-  if (event.pointerType === "mouse") targetSpeedMultiplier = 1;
-});
-window.addEventListener("pointerleave", (event) => {
-  if (event.pointerType === "mouse") targetSpeedMultiplier = 1;
-});
+window.addEventListener("pointerup", resetParticleSpeed);
+window.addEventListener("pointercancel", resetParticleSpeed);
+window.addEventListener("pointerleave", resetParticleSpeed);
+window.addEventListener("blur", resetParticleSpeed);
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", () => scheduleParticleBootstrap(), {
@@ -519,7 +530,9 @@ if (document.readyState === "loading") {
   scheduleParticleBootstrap();
 }
 
-window.addEventListener("load", () => scheduleParticleBootstrap(true), {
+window.addEventListener("load", () => {
+  if (!particlesBootstrapped || !rafId) scheduleParticleBootstrap();
+}, {
   once: true,
 });
 
@@ -531,6 +544,11 @@ window.addEventListener("pageshow", () => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    resetParticleSpeed();
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
     stopParticles();
     clearParticleBootstrapTimer();
   } else if (ctx) {
@@ -539,7 +557,14 @@ document.addEventListener("visibilitychange", () => {
 });
 
 if (document.body && typeof MutationObserver === "function") {
-  const bodyObserver = new MutationObserver(handleParticleContextChange);
+  const bodyObserver = new MutationObserver(() => {
+    const nextProfile = getParticleProfileForViewport();
+    const profileChanged = nextProfile.disabled !== particleProfile.disabled
+      || nextProfile.tierIndex !== baseParticleTierIndex;
+    if (profileChanged || (!particlesBootstrapped && !nextProfile.disabled)) {
+      handleParticleContextChange();
+    }
+  });
   bodyObserver.observe(document.body, {
     attributes: true,
     attributeFilter: ["data-page"],

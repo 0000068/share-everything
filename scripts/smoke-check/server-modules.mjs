@@ -61,6 +61,33 @@ export function runServerModuleChecks(context) {
     12,
     "notion-config.js should reject non-positive numeric env overrides",
   );
+  for (const invalidNumber of ["", "   ", null, undefined, false, true]) {
+    assert.equal(
+      serverNotionConfigHelpers.normalizePositiveNumber(invalidNumber, 12),
+      12,
+      `normalizePositiveNumber should reject blank/non-numeric value ${JSON.stringify(invalidNumber)}`,
+    );
+    assert.equal(
+      serverNotionConfigHelpers.normalizeNonNegativeNumber(invalidNumber, 5),
+      5,
+      `normalizeNonNegativeNumber should reject blank/non-numeric value ${JSON.stringify(invalidNumber)}`,
+    );
+  }
+  assert.equal(serverNotionConfigHelpers.normalizeNonNegativeNumber("0", 5), 0);
+
+  const nonVercelGuard = context.withEnvOverrides
+    ? context.withEnvOverrides({ VERCEL: null }, () => context.loadCommonJsModule("server/request-guard.js"))
+    : null;
+  if (nonVercelGuard) {
+    assert.equal(
+      nonVercelGuard.readClientKey({
+        headers: { "x-forwarded-for": "198.51.100.99" },
+        socket: { remoteAddress: "127.0.0.1" },
+      }),
+      "127.0.0.1",
+      "readClientKey should prefer req.socket.remoteAddress outside Vercel to prevent X-Forwarded-For spoofing",
+    );
+  }
   const ttlSlot = serverCacheStoreHelpers.createTtlSlot();
   ttlSlot.set(0, Date.now() + 1_000);
   assert.equal(

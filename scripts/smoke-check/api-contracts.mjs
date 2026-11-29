@@ -181,6 +181,7 @@ export async function runApiContractChecks(context) {
     assert.equal(rawVariantResponse.statusCode, 400, `posts-data should reject raw query variants: ${url}`);
   }
 
+  const requestGuardHelpers = loadCommonJsModule("server/request-guard.js");
   const postDataFetchCalls = [];
   const postDataHandler = loadCommonJsModule("api/post-data.js", [], {
     require(specifier) {
@@ -205,6 +206,9 @@ export async function runApiContractChecks(context) {
       }
       if (specifier === "../server/request-lifecycle") {
         return requestLifecycleHelpers;
+      }
+      if (specifier === "../server/request-guard") {
+        return requestGuardHelpers;
       }
 
       throw new Error(`Unexpected api/post-data.js dependency in contract test: ${specifier}`);
@@ -326,6 +330,7 @@ export async function runApiContractChecks(context) {
       if (specifier === "../server/public-content") return busyPublicContent;
       if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
       if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return requestGuardHelpers;
       throw new Error(`Unexpected api/post-data.js dependency in busy test: ${specifier}`);
     },
   });
@@ -341,6 +346,7 @@ export async function runApiContractChecks(context) {
         };
       }
       if (specifier === "../server/public-content") return busyPublicContent;
+      if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
       if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
       throw new Error(`Unexpected api/sitemap.js dependency in busy test: ${specifier}`);
     },
@@ -375,6 +381,7 @@ export async function runApiContractChecks(context) {
       if (specifier === "../server/html-escape") return busyHtmlEscape;
       if (specifier === "../server/security-policy") return busySecurityPolicy;
       if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return requestGuardHelpers;
       throw new Error(`Unexpected api/post.js dependency in busy test: ${specifier}`);
     },
   });
@@ -391,4 +398,107 @@ export async function runApiContractChecks(context) {
     assert.equal(busyRes.getHeader("retry-after"), "1", `${label} should forward Retry-After on single_flight_busy`);
     assert.equal(busyRes.getHeader("cache-control"), "no-store", `${label} should keep single_flight_busy responses uncacheable`);
   }
+
+  const robotsHandler = loadCommonJsModule("api/robots.js");
+  const noisyRobotsRes = createApiResponseRecorder();
+  await robotsHandler({ method: "GET", url: "/robots.txt?cb=1", query: { cb: "1" } }, noisyRobotsRes);
+  assert.equal(noisyRobotsRes.statusCode, 400, "robots.txt must reject unexpected query parameters to protect CDN cache keys");
+  assert.equal(noisyRobotsRes.getHeader("cache-control"), "no-store");
+
+  const noisySitemapRes = createApiResponseRecorder();
+  await busySitemapHandler({ method: "GET", url: "/sitemap.xml?cb=1", query: { cb: "1" } }, noisySitemapRes);
+  assert.equal(noisySitemapRes.statusCode, 400, "sitemap.xml must reject unexpected query parameters to protect CDN cache keys");
+  assert.equal(noisySitemapRes.getHeader("cache-control"), "no-store");
+
+  const postDataLimitEnv = { process: { ...process, env: { ...process.env, POST_DATA_RATE_LIMIT_PER_MINUTE: "1" } } };
+  const rateLimitedPostDataHandler = loadCommonJsModule("api/post-data.js", [], {
+    ...postDataLimitEnv,
+    require(specifier) {
+      if (specifier === "../server/notion-server") {
+        return {
+          async fetchPublicPost(postId) {
+            return { id: postId, title: "Rate limited detail", content: [] };
+          },
+        };
+      }
+      if (specifier === "../server/public-content") return publicContentHelpers;
+      if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
+      if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return loadCommonJsModule("server/request-guard.js", [], postDataLimitEnv);
+      throw new Error(`Unexpected api/post-data.js dependency in rate-limit test: ${specifier}`);
+    },
+  });
+  const firstRateLimitRes = createApiResponseRecorder();
+  await rateLimitedPostDataHandler({
+    method: "GET",
+    url: `/api/post-data?id=${canonicalPostId}`,
+    query: { id: canonicalPostId },
+    socket: { remoteAddress: "203.0.113.10" },
+  }, firstRateLimitRes);
+  assert.equal(firstRateLimitRes.statusCode, 200);
+  const secondRateLimitRes = createApiResponseRecorder();
+  await rateLimitedPostDataHandler({
+    method: "GET",
+    url: `/api/post-data?id=${canonicalPostId}`,
+    query: { id: canonicalPostId },
+    socket: { remoteAddress: "203.0.113.10" },
+  }, secondRateLimitRes);
+  assert.equal(secondRateLimitRes.statusCode, 429, "post-data should enforce per-client rate limits");
+  assert.equal(secondRateLimitRes.getHeader("cache-control"), "no-store");
+  assert.ok(secondRateLimitRes.getHeader("retry-after"), "post-data 429 should include Retry-After");
+
+  const postHtmlLimitEnv = { process: { ...process, env: { ...process.env, POST_HTML_RATE_LIMIT_PER_MINUTE: "1" } } };
+  const rateLimitedPostSsrHandler = loadCommonJsModule("api/post.js", [], {
+    __parse5ForSmokeCheck: parse5,
+    console: silentConsole,
+    ...postHtmlLimitEnv,
+    require(specifier) {
+      if (specifier === "node:path") return path;
+      if (specifier === "node:fs/promises") {
+        return {
+          async readFile() {
+            return '<!doctype html><html><head><title>Post</title></head><body><div id="postSkeleton"></div><div id="postContent"></div><div id="postEmpty"><p></p><a data-empty-link href="/blog.html">Back</a></div></body></html>';
+          },
+        };
+      }
+      if (specifier === "../server/notion-server") {
+        return {
+          buildPostPath: (id) => `/posts/${id}`,
+          buildPostUrl: (id) => `https://example.com/posts/${id}`,
+          escapeHtml: (value) => String(value ?? ""),
+          async fetchPublicPost() {
+            throw busyError;
+          },
+          getSiteName: () => "Share Everything",
+          getSiteOrigin: () => "https://example.com",
+        };
+      }
+      if (specifier === "../js/notion-content-shared") return busySharedContent;
+      if (specifier === "../server/public-content") return busyPublicContent;
+      if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
+      if (specifier === "../server/html-escape") return busyHtmlEscape;
+      if (specifier === "../server/security-policy") return busySecurityPolicy;
+      if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return loadCommonJsModule("server/request-guard.js", [], postHtmlLimitEnv);
+      throw new Error(`Unexpected api/post.js dependency in rate-limit test: ${specifier}`);
+    },
+  });
+  const firstSsrLimitRes = createApiResponseRecorder();
+  await rateLimitedPostSsrHandler({
+    method: "GET",
+    url: `/posts/${canonicalPostId}`,
+    query: { id: canonicalPostId },
+    socket: { remoteAddress: "203.0.113.11" },
+  }, firstSsrLimitRes);
+  const secondSsrLimitRes = createApiResponseRecorder();
+  await rateLimitedPostSsrHandler({
+    method: "GET",
+    url: `/posts/${canonicalPostId}`,
+    query: { id: canonicalPostId },
+    socket: { remoteAddress: "203.0.113.11" },
+  }, secondSsrLimitRes);
+  assert.equal(secondSsrLimitRes.statusCode, 429, "post SSR should enforce per-client rate limits");
+  assert.equal(secondSsrLimitRes.getHeader("content-type"), "text/html; charset=utf-8");
+  assert.equal(secondSsrLimitRes.getHeader("cache-control"), "no-store");
+  assert.ok(secondSsrLimitRes.getHeader("retry-after"), "post SSR 429 should include Retry-After");
 }

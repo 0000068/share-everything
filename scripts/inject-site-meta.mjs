@@ -79,6 +79,8 @@ function normalizeSiteOrigin(value) {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("site.config.json siteUrl must use http or https");
   }
+  url.username = "";
+  url.password = "";
   url.pathname = "/";
   url.search = "";
   url.hash = "";
@@ -167,14 +169,21 @@ function insertAfter(ranges, node, markup) {
 }
 
 function applyRanges(source, ranges) {
-  return ranges
-    .sort((a, b) => b.start - a.start)
-    .reduce((nextSource, { start, end, markup }) => (
-      `${nextSource.slice(0, start)}${markup}${nextSource.slice(end)}`
-    ), source);
+  const indexed = ranges.map((range, order) => ({ ...range, order }));
+  indexed.sort((a, b) => (b.start !== a.start ? b.start - a.start : b.order - a.order));
+  for (let i = 0; i < indexed.length - 1; i += 1) {
+    if (indexed[i + 1].end > indexed[i].start) {
+      throw new Error(
+        `applyRanges: overlapping ranges [${indexed[i + 1].start},${indexed[i + 1].end}) and [${indexed[i].start},${indexed[i].end})`,
+      );
+    }
+  }
+  return indexed.reduce((nextSource, { start, end, markup }) => (
+    `${nextSource.slice(0, start)}${markup}${nextSource.slice(end)}`
+  ), source);
 }
 
-function upsertNamedMeta(doc, ranges, { name, content, insertAfterName, label }) {
+function upsertNamedMeta(doc, ranges, { name, content, insertAfterName, fallbackAnchor = null, label }) {
   const node = findMetaByName(doc, name);
   if (node) {
     setAttribute(node, "name", name);
@@ -183,7 +192,7 @@ function upsertNamedMeta(doc, ranges, { name, content, insertAfterName, label })
     return node;
   }
 
-  const anchor = requireNode(findMetaByName(doc, insertAfterName), label);
+  const anchor = requireNode(findMetaByName(doc, insertAfterName) || fallbackAnchor, label);
   insertAfter(ranges, anchor, `\n    <meta name="${name}" content="${escapeHtmlAttribute(content)}" />`);
   return anchor;
 }
@@ -223,28 +232,32 @@ function upsertLinkNode(doc, ranges, { rel, href, attrs = {}, insertAfterRel, la
 
 function upsertStandaloneMetadata(doc, ranges, siteName) {
   const applicationName = upsertApplicationName(doc, ranges, siteName);
-  upsertNamedMeta(doc, ranges, {
+  const mobileCapable = upsertNamedMeta(doc, ranges, {
     name: "mobile-web-app-capable",
     content: "yes",
     insertAfterName: "application-name",
+    fallbackAnchor: applicationName,
     label: "mobile web app capable",
   });
-  upsertNamedMeta(doc, ranges, {
+  const appleCapable = upsertNamedMeta(doc, ranges, {
     name: "apple-mobile-web-app-capable",
     content: "yes",
     insertAfterName: "mobile-web-app-capable",
+    fallbackAnchor: mobileCapable,
     label: "apple mobile web app capable",
   });
-  upsertNamedMeta(doc, ranges, {
+  const appleStatus = upsertNamedMeta(doc, ranges, {
     name: "apple-mobile-web-app-status-bar-style",
     content: "black-translucent",
     insertAfterName: "apple-mobile-web-app-capable",
+    fallbackAnchor: appleCapable,
     label: "apple mobile status bar style",
   });
   upsertNamedMeta(doc, ranges, {
     name: "apple-mobile-web-app-title",
     content: siteName,
     insertAfterName: "apple-mobile-web-app-status-bar-style",
+    fallbackAnchor: appleStatus,
     label: "apple mobile web app title",
   });
   upsertLinkNode(doc, ranges, {

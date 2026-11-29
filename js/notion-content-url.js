@@ -32,7 +32,8 @@
       const resolvedBaseOrigin = getBaseOrigin(baseOrigin);
       const parsed = new URL(candidate, resolvedBaseOrigin);
       if (parsed.username || parsed.password) return null;
-      if (allowSameOrigin && parsed.origin === new URL(resolvedBaseOrigin).origin) {
+      const isHttpProtocol = parsed.protocol === "http:" || parsed.protocol === "https:";
+      if (allowSameOrigin && isHttpProtocol && parsed.origin === new URL(resolvedBaseOrigin).origin) {
         return parsed.href;
       }
       return allowedProtocols.has(parsed.protocol) ? parsed.href : null;
@@ -109,9 +110,6 @@
     const source = resolveImageProxySource(candidate, baseOrigin, signature);
     if (!source) return null;
     if (!shouldProxyDisplayImageUrl(source.safeImageUrl, baseOrigin)) return source.safeImageUrl;
-    // Old cached API payloads and bookmarks do not contain a signature. Keep
-    // them functional by loading the remote HTTPS image directly; only signed
-    // sources may use the first-party proxy.
     if (!source.signature) return source.safeImageUrl;
 
     const resolvedBaseOrigin = getBaseOrigin(baseOrigin);
@@ -121,7 +119,6 @@
     return proxyUrl.href;
   }
 
-  // Public alias matching the higher-level "display image" terminology used by callers.
   const resolveProxiedDisplayImageUrl = buildImageProxyUrl;
 
   function normalizeCoverImageWidth(width = COVER_IMAGE_DEFAULT_WIDTH) {
@@ -194,27 +191,29 @@
 
     try {
       const parsed = new URL(safeUrl, getBaseOrigin(baseOrigin));
-      const hostname = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+      const rawHostname = parsed.hostname.toLowerCase();
+      const hostname = rawHostname.replace(/^www\./i, "");
       const pathname = parsed.pathname || "/";
+      const isSafeVideoToken = (token) => /^[A-Za-z0-9_-]{1,64}$/.test(token);
 
       if (hostname === "youtu.be") {
         const videoId = pathname.split("/").filter(Boolean)[0]?.trim() || "";
-        return videoId ? `https://www.youtube.com/embed/${encodeURIComponent(videoId)}` : null;
+        return isSafeVideoToken(videoId) ? `https://www.youtube.com/embed/${encodeURIComponent(videoId)}` : null;
       }
 
       if (hostname === "youtube.com") {
         if (pathname === "/watch") {
           const videoId = (parsed.searchParams.get("v") || "").trim();
-          return videoId ? `https://www.youtube.com/embed/${encodeURIComponent(videoId)}` : null;
+          return isSafeVideoToken(videoId) ? `https://www.youtube.com/embed/${encodeURIComponent(videoId)}` : null;
         }
 
         const shortMatch = pathname.match(/^\/(?:shorts|embed)\/([^/?#]+)/);
-        if (shortMatch?.[1]) {
+        if (shortMatch?.[1] && isSafeVideoToken(shortMatch[1])) {
           return `https://www.youtube.com/embed/${encodeURIComponent(shortMatch[1])}`;
         }
       }
 
-      if (hostname === "player.bilibili.com" && pathname.startsWith("/player.html")) {
+      if (rawHostname === "player.bilibili.com" && parsed.port === "" && pathname === "/player.html") {
         return parsed.href;
       }
 
@@ -228,6 +227,10 @@
             : `bvid=${encodeURIComponent(videoId)}&page=${encodeURIComponent(page)}`;
           return `https://player.bilibili.com/player.html?${query}`;
         }
+      }
+
+      if (rawHostname === "player.vimeo.com" && parsed.port === "" && /^\/video\/\d+(?:\/|$)/.test(pathname)) {
+        return parsed.href;
       }
 
       if (hostname === "vimeo.com") {

@@ -5,19 +5,34 @@ import path from "node:path";
 const VERSION_PATTERN = /^(\d{8}-v\d+)(?:-[a-f0-9]{8,12})?$/;
 const TEXT_ASSET_EXTENSIONS = new Set([".css", ".js", ".svg", ".webmanifest"]);
 
+const PUBLIC_FINGERPRINT_DIRECTORIES = new Map([
+  ["js", new Set([".js"])],
+  ["css", new Set([".css"])],
+  ["assets", new Set([".png", ".jpg", ".jpeg", ".webp", ".avif", ".svg", ".woff2"])],
+]);
+
 export function replaceAssetVersionTokens(source, replacement) {
   return String(source).replace(
     /\b\d{8}-v\d+(?:-[a-f0-9]{8,12})?\b/g,
-    replacement,
+    () => replacement,
   );
 }
 
-function listFiles(directory) {
+function listFiles(directory, extensions) {
   if (!fs.existsSync(directory)) return [];
+  if (fs.lstatSync(directory).isSymbolicLink()) {
+    throw new Error(`Fingerprinted asset directory must not be a symlink: ${directory}`);
+  }
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isSymbolicLink()) {
+      throw new Error(`Fingerprinted asset must not be a symlink: ${path.join(directory, entry.name)}`);
+    }
+    if (entry.name.startsWith(".")) return [];
     const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) return listFiles(absolutePath);
-    return entry.isFile() ? [absolutePath] : [];
+    if (entry.isDirectory()) return listFiles(absolutePath, extensions);
+    return entry.isFile() && extensions.has(path.extname(entry.name).toLowerCase())
+      ? [absolutePath]
+      : [];
   });
 }
 
@@ -32,9 +47,7 @@ export function readAssetVersion(rootDir) {
 
 export function listFingerprintInputs(rootDir) {
   return [
-    ...listFiles(path.join(rootDir, "js")),
-    ...listFiles(path.join(rootDir, "css")),
-    ...listFiles(path.join(rootDir, "assets")),
+    ...[...PUBLIC_FINGERPRINT_DIRECTORIES].flatMap(([dir, extensions]) => listFiles(path.join(rootDir, dir), extensions)),
     path.join(rootDir, "manifest.webmanifest"),
   ]
     .filter((file) => fs.existsSync(file) && fs.statSync(file).isFile())

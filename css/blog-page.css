@@ -45,11 +45,19 @@
   font-size: clamp(2rem, 5vw, 3.5rem);
   font-weight: 700;
   letter-spacing: -0.03em;
+  line-height: 1.2;
+  padding-bottom: 0.12em;
+  margin-bottom: calc(16px - 0.12em);
+  overflow-wrap: anywhere;
   background: linear-gradient(135deg, #fff 30%, var(--accent-cyan) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
-  margin-bottom: 16px;
+}
+
+.page-title::selection {
+  -webkit-text-fill-color: #fff;
+  color: #fff;
 }
 
 /* ===== Blog Filters ===== */
@@ -102,7 +110,7 @@
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.9rem;
-  outline: none;
+  outline: 2px solid transparent;
   transition: all 0.4s var(--transition-smooth);
   user-select: text;
   -webkit-user-select: text;
@@ -160,7 +168,8 @@
 }
 
 .blog-card-link:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
 }
 
 .blog-card.visible {
@@ -479,7 +488,7 @@
     min-height: 36px;
     padding: 8px 36px 8px 14px;
     border-radius: 999px;
-    font-size: 0.73rem;
+    font-size: 1rem;
     background: rgba(255, 255, 255, 0.06);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -681,7 +690,7 @@
     min-height: 34px;
     padding: 7px 34px 7px 13px;
     border-radius: 999px;
-    font-size: 0.7rem;
+    font-size: 1rem;
   }
 
   .blog-search .search-icon {

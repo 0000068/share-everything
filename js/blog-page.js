@@ -320,6 +320,9 @@
     }
 
     function applyListingState({ category, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH) {
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+      clearBookmarkRemovalTimer();
       const rawCategory = normalizeListingCategory(category) || defaultCategory;
       const nextCategory = hasRemoteSource || validCategories.has(rawCategory) ? rawCategory : defaultCategory;
       const nextSearch = normalizeListingSearch(search);
@@ -931,6 +934,9 @@
       const button = event.target.closest(".filter-btn");
       if (!button || !filtersEl.contains(button)) return;
 
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+      clearBookmarkRemovalTimer();
       currentCategory = button.dataset.category || ALL_CATEGORY;
       currentPage = 1;
       syncListingUrl(HISTORY_MODE_PUSH);
@@ -943,10 +949,9 @@
       clearTimeout(searchDebounce);
       searchDebounce = setTimeout(() => {
         searchDebounce = null;
-        currentSearch = normalizeListingSearch(searchInput.value);
-        if (searchInput.value !== currentSearch) {
-          searchInput.value = currentSearch;
-        }
+        const nextSearch = normalizeListingSearch(searchInput.value);
+        if (nextSearch === currentSearch) return;
+        currentSearch = nextSearch;
         currentPage = 1;
         syncListingUrl(HISTORY_MODE_REPLACE);
         updatePageUI();
@@ -962,6 +967,9 @@
       const nextPage = normalizeListingPage(button.dataset.page, currentPage);
       if (nextPage === currentPage) return;
 
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+      clearBookmarkRemovalTimer();
       currentPage = nextPage;
       syncListingUrl(HISTORY_MODE_PUSH);
       updatePageUI();
@@ -1084,6 +1092,9 @@
 
     function bindBookmarkHashNavigation() {
       hashChangeHandler = () => {
+        clearTimeout(searchDebounce);
+        searchDebounce = null;
+        clearBookmarkRemovalTimer();
         const next = parseBookmarkListingHash(window.location.hash);
         if (next.active) {
           const nextSearch = normalizeListingSearch(next.search);

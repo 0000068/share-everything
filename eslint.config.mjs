@@ -19,6 +19,7 @@ export default [
     ignores: [
       ".claude/**",
       ".git/**",
+      ".playwright-cli/**",
       ".vercel/**",
       "dist/**",
       "node_modules/**",
@@ -39,7 +40,7 @@ export default [
   },
   {
     files: ["js/**/*.js"],
-    ignores: ["js/app.js"],
+    ignores: ["js/app.js", "js/blog-bootstrap.js"],
     languageOptions: {
       ecmaVersion: "latest",
       globals: globals.browser,
@@ -63,11 +64,20 @@ export default [
     },
   },
   {
-    files: ["js/app.js"],
+    files: ["js/app.js", "js/blog-bootstrap.js"],
     languageOptions: {
       ecmaVersion: "latest",
       globals: globals.browser,
       sourceType: "module",
+    },
+    rules: sharedRules,
+  },
+  {
+    files: ["scripts/**/*.cjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      globals: globals.node,
+      sourceType: "commonjs",
     },
     rules: sharedRules,
   },

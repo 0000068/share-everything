@@ -1,6 +1,6 @@
 # Share Everything Site Architecture
 
-> Version: v8.14.2
+> Version: v8.15
 > Updated: 2026-11-29
 
 ## 1. Overview
@@ -45,6 +45,10 @@ Notion Database
 ```
 
 ## 2. Release Highlights
+
+### Version v8.15 Highlights
+
+全量深度审查综合修复与全链路加固（服务端上游流生命周期与异常隔离、图片签名端点域隔离与 IPv6/非标准端口 SSRF 加固、CDN 缓存键防污染与 SSR CSP 去 nonce 化、热缓存直出短路与文章端点限流；前端路由/SSR 404/Hash 取消竞态修复、`blob:` 与嵌入白名单收紧、LaTeX/MathML 语法与样式修复、文章页悬浮收藏按钮与移动端排版及无障碍优化；工具链与开发服务器安全加固）。See `CHANGELOG.md` and `RELEASE_CHANGESET.md` for changes and verification.
 
 ### Version v8.14.2 Highlights
 
@@ -790,7 +794,7 @@ immediately on load and depends on preceding globals.
 - Remote card covers use the canonical order `/api/cover?format=webp&src=...&sig=...&w=...` at approved 320 / 640 / 960 widths. Format is explicit; the endpoint does not inspect `Accept` or emit `Vary: Accept`.
 - Share images still avoid likely ephemeral signed URLs and fall back to stable defaults.
 
-`blog-page.js` uses its `NotionContentShared`/Utils/URL listing facade for cover URLs and responsive `srcset`. It finds the first post that actually has a valid cover and makes only that image eager/high-priority/preloaded; all later covers remain lazy/auto so simultaneous transforms cannot compete with the LCP candidate. Preload and `<img>` markup retain responsive `srcset` / `sizes`.
+`blog-page.js` uses its `NotionContentShared`/Utils/URL listing facade for cover URLs and responsive `srcset`. It prioritizes valid covers with a small bounded window (`PRIORITY_COVER_IMAGE_COUNT = 1` receives `fetchpriority="high"` and preload, while the first `EAGER_COVER_IMAGE_COUNT = 3` valid covers use `loading="eager"`); all later covers remain `loading="lazy"` with `fetchpriority="auto"` so offscreen transforms cannot compete with the LCP candidate. Preload and `<img>` markup retain responsive `srcset` / `sizes`.
 
 Cover images and fallback layers set `pointer-events: none`; the full-card link sits above the media layer, and the bookmark button sits above the link. This preserves the expected behavior that clicking the cover opens the article and clicking the bookmark toggles the bookmark.
 

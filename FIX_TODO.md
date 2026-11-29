@@ -1,12 +1,12 @@
 # 修复清单
 
-> 更新时间：2026-11-29（v8.14.2 深度对抗审查安全与边界加固）
+> 更新时间：2026-11-29（v8.15.0 全量深度审查修复与全链路加固）
 
 ---
 
 ## 一、当前待修任务
 
-11 月 19–29 日深度审计与优化已全部完成：v8.13 隔离临时目录、修复 `single_flight_busy` HTTP `503` 映射、升级 `eslint@10.15.0` 清零漏洞并加固前后端边界；v8.14 替换封面加载期深黑底色为通透玻璃微光与淡入过渡，首屏三图提前预热与并发加载，并提升 `/api/cover` 默认并发至 3、优化 WebP/AVIF 编码 `effort: 2`；v8.14.1 修复嵌套分块矩阵行列切分与 `\&` 转义、消除 SPA 返回列表页 20 秒缓存期内冗余 `/api/posts-data` 请求、加固取消导航时的预热 `<link>` 清理与计数归属、化简 `describeLoadFailure`、升级 `coverShimmer` 为 GPU 合成层动画并回收 `blog.html` 关键资源预算余量；v8.14.2 完成全链路 `Object.prototype` 字典隔离、LaTeX `parseLatexSequence` 空白定界修复、`createAsyncLimiter` / `block-service` 排队取消信号透传、CSS 颜色/渐变单层括号与嵌套白名单加固以及 `createKeyedSingleFlight` 默认 `AbortError` 归一化。结果记录在 `RELEASE_CHANGESET.md`。真实 Notion 本地联调仍需配置凭据。
+11 月 19–29 日全量深度审计与修复已全部完成：v8.15.0 一次性修复全仓审查发现的全部 P1/P2 及可落地 P3 问题——涵盖服务端图片代理流式异常/中止捕获、HMAC 签名按 `cover`/`block` 端点域隔离、IPv6 NAT64/6to4/非标准端口 SSRF 封禁、`api/post` 去 CDN 缓存 nonce 与剥离冗余 `<meta>` CSP、`/api/post` 与 `/api/post-data` 限流、`/api/robots` 与 `/api/sitemap` 查询参数规范化、热摘要缓存短路与未知分类防污染、`block-service` 跳过 `child_page`/`child_database` 递归、客户端 `blob:` 阻断与 YouTube/Bilibili/Vimeo 嵌入白名单收紧、SPA 路由渲染态 404 复用与 hash 导航中止、书签 404 永久退避与 `localStorage.clear()` 同步、LaTeX 解析与 MathML 原生样式加固、文章页 `#fabBookmark` 移出动画变换层保持视口固定、移动端标题流式字号与 16px 输入框防 iOS 缩放、无障碍聚焦与工具链/开发服务器边界加固，同时通过扁平化双重 IIFE 为 `blog.html` 回收约 5 KiB 关键资源预算余量。结果记录在 `RELEASE_CHANGESET.md`。真实 Notion 本地联调仍需配置凭据。
 
 ---
 

@@ -9,8 +9,15 @@ const {
   serializePublicError,
 } = require("../server/public-content");
 const { createRequestLifecycle } = require("../server/request-lifecycle");
+const {
+  createFixedWindowRateLimiter,
+  readClientKey,
+  readPositiveIntegerEnv,
+} = require("../server/request-guard");
 
 const POST_DATA_CACHE_CONTROL = "public, max-age=0, s-maxage=300, stale-while-revalidate=600";
+const POST_DATA_RATE_LIMIT_PER_MINUTE = readPositiveIntegerEnv("POST_DATA_RATE_LIMIT_PER_MINUTE", 120);
+const postDataRateLimiter = createFixedWindowRateLimiter({ limit: POST_DATA_RATE_LIMIT_PER_MINUTE });
 
 module.exports = async function handler(req, res) {
   if (rejectUnsupportedReadMethod(req, res)) {
@@ -28,6 +35,12 @@ module.exports = async function handler(req, res) {
     return res.status(routeId ? 400 : 404).json({
       error: routeId ? "Invalid post query" : "Post not found",
     });
+  }
+
+  const rateLimit = postDataRateLimiter.consume(readClientKey(req));
+  if (!rateLimit.allowed) {
+    applyPublicErrorHeaders(res, { retryAfter: String(rateLimit.retryAfterSeconds) });
+    return res.status(429).json({ error: "Too many post requests" });
   }
 
   const lifecycle = createRequestLifecycle(req, res);

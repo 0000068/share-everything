@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseDotEnvSource } from "../lib/dotenv.mjs";
+import { loadDotEnvFile, parseDotEnvSource } from "../lib/dotenv.mjs";
 import { runNamedCleanupTasks } from "../lib/cleanup-tasks.mjs";
 import { replaceVisualBaselines } from "../lib/visual-baseline-store.mjs";
 import {
@@ -9,6 +9,7 @@ import {
   replaceAssetVersionTokens,
 } from "../lib/asset-fingerprint.mjs";
 import { buildMobileFallbacks } from "../build-mobile-fallbacks.mjs";
+import { diffPng } from "../lib/pixel-diff.mjs";
 import sharp from "sharp";
 
 function toObject(entries) {
@@ -117,6 +118,65 @@ export async function runToolingChecks({ assert }) {
 
   const windowsPath = toObject(parseDotEnvSource('PATH_VALUE="C:\\\\work\\\\file"'));
   assert.equal(windowsPath.PATH_VALUE, "C:\\work\\file", "dotenv double-quoted backslashes should decode once");
+  const bareCommentAndDup = toObject(parseDotEnvSource("EMPTY=# only a comment\nDUP=first\nDUP=second"));
+  assert.equal(bareCommentAndDup.EMPTY, "", "dotenv bare # comments immediately after = should resolve to empty string");
+  assert.equal(bareCommentAndDup.DUP, "second", "dotenv duplicate keys should preserve the last definition");
+  const dotenvFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-dotenv-"));
+  try {
+    const dotenvFixturePath = path.join(dotenvFixtureDir, ".env");
+    fs.writeFileSync(dotenvFixturePath, "SHELL_VAR=from-file\nDUP_VAR=first\nDUP_VAR=second\n");
+    const targetEnv = { SHELL_VAR: "from-shell" };
+    await loadDotEnvFile(dotenvFixturePath, { env: targetEnv });
+    assert.equal(targetEnv.SHELL_VAR, "from-shell", "loadDotEnvFile must preserve shell-provided env variables");
+    assert.equal(targetEnv.DUP_VAR, "second", "loadDotEnvFile should let later duplicate entries in .env win");
+  } finally {
+    fs.rmSync(dotenvFixtureDir, { recursive: true, force: true });
+  }
+
+  const zeroDimIhdr = Buffer.alloc(13);
+  zeroDimIhdr[8] = 8;
+  zeroDimIhdr[9] = 6;
+  const zeroDimPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from([0, 0, 0, 13]),
+    Buffer.from("IHDR", "ascii"),
+    zeroDimIhdr,
+    Buffer.alloc(4),
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from("IEND", "ascii"),
+    Buffer.alloc(4),
+  ]);
+  assert.throws(
+    () => diffPng(zeroDimPng, zeroDimPng),
+    /PNG dimensions must be positive/,
+    "pixel-diff must reject 0x0 PNG inputs instead of returning NaN diffRatio",
+  );
+
+  const metaFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-meta-"));
+  try {
+    for (const file of ["index.html", "blog.html", "post.html", "manifest.webmanifest", "site.config.json"]) {
+      fs.copyFileSync(file, path.join(metaFixtureRoot, file));
+    }
+    fs.mkdirSync(path.join(metaFixtureRoot, "js"));
+    fs.copyFileSync("js/app.js", path.join(metaFixtureRoot, "js/app.js"));
+    const strippedBlog = fs.readFileSync("blog.html", "utf8")
+      .replace(/<meta name="mobile-web-app-capable"[^>]*>\s*/i, "")
+      .replace(/<meta name="apple-mobile-web-app-capable"[^>]*>\s*/i, "");
+    fs.writeFileSync(path.join(metaFixtureRoot, "blog.html"), strippedBlog);
+    const { execFileSync } = await import("node:child_process");
+    execFileSync(process.execPath, [path.resolve("scripts/inject-site-meta.mjs")], {
+      cwd: metaFixtureRoot,
+      stdio: "pipe",
+      timeout: 10_000,
+    });
+    const repairedBlog = fs.readFileSync(path.join(metaFixtureRoot, "blog.html"), "utf8");
+    const firstIdx = repairedBlog.indexOf('name="mobile-web-app-capable"');
+    const secondIdx = repairedBlog.indexOf('name="apple-mobile-web-app-capable"');
+    assert.ok(firstIdx > 0, "inject-site-meta should restore first missing chained standalone meta tag");
+    assert.ok(secondIdx > firstIdx, "inject-site-meta should restore second missing chained standalone meta tag in order");
+  } finally {
+    fs.rmSync(metaFixtureRoot, { recursive: true, force: true });
+  }
   assert.throws(
     () => parseDotEnvSource('VALID=value\nBROKEN="unterminated'),
     /Invalid \.env syntax on line 2: unterminated quoted value/,

@@ -670,4 +670,72 @@ export async function runSpaRouterChecks({ assert, loadBrowserScript }) {
     ["https://example.com/blog.html"],
     "an invalid fetched DOM contract should use one direct-navigation fallback",
   );
+
+  let blobFetchCount = 0;
+  const blobHarness = createHarness(loadBrowserScript, {
+    fetch: async () => {
+      blobFetchCount += 1;
+      throw new Error("blob URLs must never be fetched by SPA router");
+    },
+    pageLoader: async () => {},
+  });
+  await blobHarness.harness.window.SPARouter.navigate("blob:https://example.com/abc-123");
+  assert.equal(blobFetchCount, 0, "SPA router must reject same-origin blob: URLs");
+
+  let ssr404Fetches = 0;
+  const ssr404Html = '<!doctype html><html><head><title>Not Found</title></head><body><main id="spa-content"><div id="postEmpty">Not found</div></main><script data-spa-runtime src="/js/app.js?v=test-runtime"></script></body></html>';
+  const ssr404Harness = createHarness(loadBrowserScript, {
+    fetch: async () => {
+      ssr404Fetches += 1;
+      return {
+        ok: false,
+        status: 404,
+        text: async () => ssr404Html,
+      };
+    },
+    pageLoader: async () => {},
+    routeDocument: createRouteDocument({ assetVersion: "test-runtime" }),
+    setTimeout(callback, delay) {
+      if (delay === 150) return nativeSetTimeout(callback, 0);
+      if (delay === 35_000 || delay === 10_000) return nativeSetTimeout(callback, 1_000);
+      return nativeSetTimeout(callback, 0);
+    },
+  });
+  ssr404Harness.harness.window.PageRuntime.getPageIdFromUrl = (url) => {
+    const pathname = new URL(url, "https://example.com/").pathname;
+    if (pathname.startsWith("/posts/")) return "post";
+    return getPageId(url);
+  };
+  ssr404Harness.harness.window.PageLoaders.post = async () => {};
+  await ssr404Harness.harness.window.SPARouter.navigate("https://example.com/posts/0123456789abcdef0123456789abcdef");
+  assert.equal(ssr404Fetches, 1, "rendered SSR 404 post HTML should be accepted without double-fetching");
+  assert.equal(
+    ssr404Harness.feedbackEvents.filter((event) => event.type === "show").length,
+    0,
+    "rendered SSR 404 post HTML should not trigger a network error toast",
+  );
+
+  const hashCancelSignals = [];
+  const hashCancelHarness = createHarness(loadBrowserScript, {
+    initialHref: "https://example.com/blog.html#top",
+    fetch: async (_url, init) => {
+      hashCancelSignals.push(init?.signal);
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal.reason || new Error("aborted")), { once: true });
+      });
+    },
+    pageLoader: async () => {},
+    setTimeout(callback, delay) {
+      if (delay === 150) return nativeSetTimeout(callback, 0);
+      if (delay === 35_000 || delay === 10_000) return nativeSetTimeout(callback, 1_000);
+      return nativeSetTimeout(callback, 0);
+    },
+  });
+  const pendingNav = hashCancelHarness.harness.window.SPARouter.navigate("https://example.com/");
+  await waitForValue(() => hashCancelSignals.length > 0, "pending navigation should start fetching");
+  hashCancelHarness.location.href = "https://example.com/blog.html#bookmarks";
+  hashCancelHarness.dispatchWindowEvent("popstate");
+  await pendingNav;
+  assert.equal(hashCancelSignals[0]?.aborted, true, "hash-only popstate must abort an in-flight SPA navigation");
+  assert.equal(hashCancelHarness.content.style.pointerEvents, "", "hash-only popstate must restore page interactivity");
 }

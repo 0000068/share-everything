@@ -266,7 +266,9 @@ function hashCategoryName(name) {
 
 function getFallbackCategoryStyleIndex(name, notionColor = "") {
   const colorKey = normalizeName(notionColor);
-  const indexedColor = NOTION_COLOR_STYLE_INDEX[colorKey];
+  const indexedColor = Object.hasOwn(NOTION_COLOR_STYLE_INDEX, colorKey)
+    ? NOTION_COLOR_STYLE_INDEX[colorKey]
+    : undefined;
   if (Number.isInteger(indexedColor) && CATEGORY_FALLBACK_STYLES[indexedColor]) {
     return indexedColor;
   }

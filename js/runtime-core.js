@@ -1,7 +1,3 @@
-/**
- * runtime-core.js — shared runtime primitives
- */
-
 (function initRuntimeCore() {
   let fragmentScrollToken = 0;
   function scrollToPageFragment() {
@@ -22,8 +18,6 @@
         if (Number.isFinite(endTime) && endTime <= 2_000) animations.push(animation.finished);
       }
     }
-    // Native scrolling uses the current transformed rectangle. Correct it
-    // after finite entry motion, unless navigation or user scrolling intervened.
     if (animations.length) Promise.allSettled(animations).then(() => {
       if (token === fragmentScrollToken && target.isConnected
         && window.location.href === href && window.scrollY === scrollY) {
@@ -34,8 +28,10 @@
   }
   window.scrollToPageFragment = scrollToPageFragment;
 
+  const escapeAttr = (value) => String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+
   function ensureStructuredDataTag(key) {
-    const selector = `script[type="application/ld+json"][data-structured-data="${key}"]`;
+    const selector = `script[type="application/ld+json"][data-structured-data="${escapeAttr(key)}"]`;
     let script = document.head?.querySelector(selector);
     if (!script) {
       script = document.createElement("script");
@@ -49,7 +45,7 @@
   function clearStructuredData(key) {
     if (!key) return;
     document.head
-      ?.querySelector(`script[type="application/ld+json"][data-structured-data="${key}"]`)
+      ?.querySelector(`script[type="application/ld+json"][data-structured-data="${escapeAttr(key)}"]`)
       ?.remove();
   }
 
@@ -93,7 +89,7 @@
       if (!key) return;
 
       let targetScript = targetHead.querySelector(
-        `script[type="application/ld+json"][data-structured-data="${key}"]`,
+        `script[type="application/ld+json"][data-structured-data="${escapeAttr(key)}"]`,
       );
       if (!targetScript) {
         targetScript = document.createElement("script");
@@ -117,6 +113,7 @@
     let bar = null;
     let trickleTimer = null;
     let hideTimer = null;
+    let finishFrame = null;
     let currentValue = 0;
 
     function ensureElements() {
@@ -162,6 +159,10 @@
 
     function start() {
       const elements = ensureElements();
+      if (finishFrame != null) {
+        window.cancelAnimationFrame?.(finishFrame);
+        finishFrame = null;
+      }
       if (hideTimer != null) {
         clearTimeout(hideTimer);
         hideTimer = null;
@@ -185,10 +186,15 @@
     function finish() {
       const elements = ensureElements();
       stopTrickle();
+      if (finishFrame != null) {
+        window.cancelAnimationFrame?.(finishFrame);
+        finishFrame = null;
+      }
       elements.root.classList.add("is-visible");
       setProgress(Math.max(currentValue, 0.96));
 
-      window.requestAnimationFrame(() => {
+      finishFrame = window.requestAnimationFrame(() => {
+        finishFrame = null;
         setProgress(1);
         elements.root.classList.add("is-complete");
 
@@ -255,7 +261,7 @@
       delete target.dataset.spaManagedFocus;
     };
 
-    window.setTimeout(clearManagedFocus, 0);
+    target.addEventListener("blur", clearManagedFocus, { once: true });
   }
 
   function focusSpaContent({ root, preferredSelectors = [], clearPendingFocus = true } = {}) {
@@ -399,9 +405,6 @@
       const pageModule = pageId ? registry.get(pageId) : null;
       if (!pageModule?.init) return null;
 
-      // Initialization is part of the navigation transaction. Let failures
-      // reach the initial boot or SPA recovery boundary instead of reporting a
-      // page as initialized with a partially-mutated DOM.
       currentCleanup = pageModule.init() || null;
 
       return currentCleanup;

@@ -220,10 +220,72 @@ async function checkBlockServiceAbortPropagation() {
   assert.equal(requestedPaths.length, 1, "aborted queued block fetch must not reach Notion API");
 }
 
+async function checkBlockServiceSkipsChildContainers() {
+  const requestedPaths = [];
+  const blockService = loadCommonJsModule("server/block-service.js", [], {
+    __moduleMocks: {
+      "./notion-client": {
+        ...require("../../server/notion-client.js"),
+        requestNotionJson: async (requestPath) => {
+          requestedPaths.push(requestPath);
+          if (requestedPaths.length === 1) {
+            return {
+              results: [
+                { id: "child-page-1", type: "child_page", has_children: true, child_page: { title: "Subpage" } },
+                { id: "child-db-1", type: "child_database", has_children: true, child_database: { title: "Subdb" } },
+                { id: "toggle-1", type: "toggle", has_children: true, toggle: { rich_text: [] } },
+              ],
+              has_more: false,
+              next_cursor: null,
+            };
+          }
+          return { results: [], has_more: false, next_cursor: null };
+        },
+      },
+    },
+  });
+  const blocks = await blockService.fetchAllBlockChildren("root-page");
+  assert.equal(blocks.length, 3);
+  assert.equal(
+    requestedPaths.some((p) => p.includes("child-page-1") || p.includes("child-db-1")),
+    false,
+    "fetchAllBlockChildren must not recurse into child_page or child_database containers",
+  );
+  assert.equal(
+    requestedPaths.some((p) => p.includes("toggle-1")),
+    true,
+    "fetchAllBlockChildren should still recurse into normal content blocks like toggle",
+  );
+
+  const budgetBlockService = loadCommonJsModule("server/block-service.js", [], {
+    process: { ...process, env: { ...process.env, NOTION_BLOCK_TOTAL_LIMIT: "2" } },
+    __moduleMocks: {
+      "./notion-client": {
+        ...require("../../server/notion-client.js"),
+        requestNotionJson: async () => ({
+          results: [
+            { id: "para-1", type: "paragraph", has_children: false, paragraph: { rich_text: [] } },
+            { id: "child-db-boundary", type: "child_database", has_children: true, child_database: { title: "Subdb" } },
+          ],
+          has_more: false,
+          next_cursor: null,
+        }),
+      },
+    },
+  });
+  const boundaryBlocks = await budgetBlockService.fetchAllBlockChildren("root-boundary");
+  assert.equal(
+    boundaryBlocks.length,
+    2,
+    "child_database at block budget boundary must not trigger a false notion_content_incomplete error",
+  );
+}
+
 export async function runConcurrencyChecks() {
   await checkLimiterHandoff();
   await checkLimiterAbort();
   await checkBlockServiceAbortPropagation();
+  await checkBlockServiceSkipsChildContainers();
   await checkBoundedGate();
   await checkCoverBurst();
 }

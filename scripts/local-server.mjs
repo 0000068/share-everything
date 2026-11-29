@@ -17,8 +17,11 @@ if (!process.env.NODE_ENV) {
   process.env.NODE_ENV = "development";
 }
 
-const port = Number.parseInt(process.env.PORT || "4173", 10) || 4173;
+const parsedPort = Number.parseInt(process.env.PORT ?? "4173", 10);
+const port = Number.isInteger(parsedPort) && parsedPort >= 0 ? parsedPort : 4173;
 const host = process.env.HOST || "127.0.0.1";
+const originHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+const baseOrigin = `http://${originHost}:${port}`;
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -52,7 +55,9 @@ if (process.env.LOCAL_SERVER_LIFECYCLE_PROBE === "1") {
     "./fixtures/local-server-lifecycle-probe.cjs",
   );
 }
-const deniedStaticRootSegments = new Set(["api", "dist", "node_modules", "output", "scripts", "server", "tmp"]);
+const publicRootFiles = new Set(["index.html", "blog.html", "manifest.webmanifest", "favicon.png", "og-image.jpg"]);
+const publicRootDirectories = new Set(["js", "css", "assets"]);
+const privateRootDirectories = new Set(["api", "dist", "node_modules", "output", "scripts", "server", "tmp"]);
 
 function createHttpError(statusCode, message) {
   const error = new Error(message);
@@ -68,11 +73,11 @@ function getErrorStatusCode(error) {
 }
 
 function isMissingStaticFileError(error) {
-  return error?.code === "ENOENT" || error?.code === "ENOTDIR";
+  return error?.code === "ENOENT" || error?.code === "ENOTDIR" || error?.code === "EISDIR";
 }
 
 function readQuery(url) {
-  const query = {};
+  const query = Object.create(null);
   url.searchParams.forEach((value, key) => {
     if (Object.prototype.hasOwnProperty.call(query, key)) {
       query[key] = Array.isArray(query[key]) ? [...query[key], value] : [query[key], value];
@@ -172,7 +177,6 @@ function createApiResponse(res) {
       return res.listenerCount(eventName);
     },
     destroy() {
-      writeHead();
       res.destroy();
     },
     end(payload = "") {
@@ -193,6 +197,7 @@ async function invokeApiHandler(handler, req, res, query = {}) {
   const handlerRequest = {
     method: req.method,
     headers: req.headers,
+    socket: req.socket,
     query,
     body: undefined,
     url: req.url,
@@ -205,23 +210,36 @@ async function invokeApiHandler(handler, req, res, query = {}) {
   await handler(handlerRequest, createApiResponse(res));
 }
 
-function isDeniedStaticPath(relativePath) {
+function isAllowedStaticPath(relativePath, { allowPostTemplate = false } = {}) {
   const segments = String(relativePath || "")
     .split(path.sep)
     .filter(Boolean);
-  const rootSegment = segments[0]?.toLowerCase() || "";
-
-  return (
-    deniedStaticRootSegments.has(rootSegment) ||
-    segments.some((segment) => segment.startsWith("."))
-  );
+  if (segments.length === 0 || segments.some((segment) => segment.startsWith("."))) {
+    return false;
+  }
+  const rootSegment = segments[0].toLowerCase();
+  if (segments.length === 1) {
+    if (allowPostTemplate && rootSegment === "post.html") return true;
+    return publicRootFiles.has(rootSegment);
+  }
+  return publicRootDirectories.has(rootSegment);
 }
 
-async function serveStatic(url, res) {
+async function serveStatic(req, url, res, { allowPostTemplate = false } = {}) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    req.resume();
+    res.writeHead(405, { Allow: "GET, HEAD", "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+
   let pathname;
   try {
     pathname = decodeURIComponent(url.pathname);
   } catch {
+    throw createHttpError(400, "Bad request");
+  }
+  if (pathname.includes("\0")) {
     throw createHttpError(400, "Bad request");
   }
 
@@ -231,8 +249,13 @@ async function serveStatic(url, res) {
   if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
     throw createHttpError(403, "Forbidden");
   }
-  if (isDeniedStaticPath(relativePath)) {
-    throw createHttpError(403, "Forbidden");
+  if (!isAllowedStaticPath(relativePath, { allowPostTemplate })) {
+    const segments = String(relativePath || "").split(path.sep).filter(Boolean);
+    const rootSegment = (segments[0] || "").toLowerCase();
+    const isPrivateTarget = segments.some((segment) => segment.startsWith("."))
+      || privateRootDirectories.has(rootSegment)
+      || (segments.length === 1 && !publicRootDirectories.has(rootSegment));
+    throw createHttpError(isPrivateTarget ? 403 : 404, isPrivateTarget ? "Forbidden" : "Not found");
   }
 
   let data;
@@ -246,8 +269,9 @@ async function serveStatic(url, res) {
   }
   res.writeHead(200, {
     "Content-Type": mimeTypes.get(path.extname(filePath).toLowerCase()) || "application/octet-stream",
+    "Content-Length": data.byteLength,
   });
-  res.end(data);
+  res.end(req.method === "HEAD" ? undefined : data);
 }
 
 function isVisualStaticTemplateRoute(url) {
@@ -284,9 +308,13 @@ function serveVisualApiFixture(req, url, res) {
 
 const server = createServer(async (req, res) => {
   try {
+    const rawRequestUrl = typeof req.url === "string" && req.url ? req.url : "/";
+    if (!rawRequestUrl.startsWith("/") || rawRequestUrl.startsWith("//") || rawRequestUrl.startsWith("/\\")) {
+      throw createHttpError(400, "Invalid request URL");
+    }
     let url;
     try {
-      url = new URL(req.url || "/", `http://${host}:${port}`);
+      url = new URL(rawRequestUrl, baseOrigin);
     } catch {
       throw createHttpError(400, "Invalid request URL");
     }
@@ -294,7 +322,12 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (isVisualStaticTemplateRoute(url)) {
-      await serveStatic(new URL(url.pathname.slice("/__visual".length), `http://${host}:${port}`), res);
+      await serveStatic(
+        req,
+        new URL(url.pathname.slice("/__visual".length), baseOrigin),
+        res,
+        { allowPostTemplate: true },
+      );
       return;
     }
 
@@ -307,16 +340,14 @@ const server = createServer(async (req, res) => {
         throw createHttpError(400, "Invalid post URL encoding");
       }
       const routeQuery = readQuery(url);
-      const hadQueryId = Object.prototype.hasOwnProperty.call(routeQuery, "id");
       await invokeApiHandler(getApiHandler("/api/post"), req, res, {
         ...routeQuery,
         id: postId,
-        ...(hadQueryId ? { __requestQueryId: routeQuery.id } : {}),
       });
       return;
     }
 
-    if (url.pathname === "/post.html") {
+    if (url.pathname.toLowerCase() === "/post.html") {
       await invokeApiHandler(getApiHandler("/api/post"), req, res, readQuery(url));
       return;
     }
@@ -337,23 +368,35 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    await serveStatic(url, res);
+    await serveStatic(req, url, res);
   } catch (error) {
     const statusCode = getErrorStatusCode(error);
     if (statusCode >= 500) {
       console.error("Local server request failed:", error);
     }
 
-    if (res.headersSent) {
-      res.destroy();
+    if (res.headersSent || res.writableEnded || res.destroyed) {
+      res.destroy?.();
       return;
     }
 
-    res.writeHead(statusCode, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end(statusCode === 404 ? "Not found" : error?.message || "Internal server error");
+    try {
+      res.writeHead(statusCode, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(
+        statusCode === 404
+          ? "Not found"
+          : statusCode >= 500
+            ? "Internal server error"
+            : error?.message || "Request failed",
+      );
+    } catch {
+      res.destroy?.();
+    }
   }
 });
 
 server.listen(port, host, () => {
-  console.log(`Local server listening at http://${host}:${port}`);
+  const boundAddress = server.address();
+  const boundPort = typeof boundAddress === "object" && boundAddress ? boundAddress.port : port;
+  console.log(`Local server listening at http://${originHost}:${boundPort}`);
 });

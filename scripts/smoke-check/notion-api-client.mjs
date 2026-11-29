@@ -578,4 +578,73 @@ assert.equal(
   "an expired bootstrap request should abort its underlying fetch controller",
 );
 
+let failedBootstrapFallbackFetches = 0;
+const failedBootstrapHarness = loadBrowserScript("js/notion-api.js", {
+  window: {
+    location: new URL("https://example.com/blog.html"),
+    ...listingContentGlobals,
+    PageBootstrap: {
+      blogInitialData: {
+        requestUrl: "/api/posts-data",
+        startedAt: Date.now(),
+        consumed: false,
+        failed: true,
+        controller: new AbortController(),
+        promise: Promise.reject(new Error("stale failed bootstrap")),
+      },
+    },
+  },
+  fetch: async () => {
+    failedBootstrapFallbackFetches += 1;
+    return createJsonResponse({
+      results: [{ id: buildTestPostId(77), title: "Recovered", category: "AI", categoryColor: { bg: "#111", color: "#2979ff", border: "#222" }, coverGradient: "linear-gradient(135deg, #000, #111)" }],
+      categories: [{ name: "全部", label: "全部", emoji: "📋" }, { name: "AI", label: "AI", emoji: "🤖", categoryColor: { bg: "#111", color: "#2979ff", border: "#222" }, coverGradient: "linear-gradient(135deg, #000, #111)" }],
+      total: 1,
+      totalPages: 1,
+      currentPage: 1,
+    });
+  },
+});
+failedBootstrapHarness.window.PageBootstrap.blogInitialData.promise.catch(() => {});
+const recoveredListing = await failedBootstrapHarness.window.NotionAPI.queryPosts({});
+assert.equal(failedBootstrapFallbackFetches, 1, "notion-api should skip a failed bootstrap entry and issue a fresh request");
+assert.equal(recoveredListing.total, 1);
+
+let detailFetchCount = 0;
+const preserveCatHarness = loadBrowserScript("js/notion-api.js", {
+  window: {
+    location: new URL("https://example.com/blog.html"),
+    ...listingContentGlobals,
+  },
+  fetch: async (url) => {
+    detailFetchCount += 1;
+    if (String(url).startsWith("/api/posts-data")) {
+      return createJsonResponse({
+        results: [],
+        categories: [
+          { name: "全部", label: "全部", emoji: "📋" },
+          { name: "AI", label: "AI Lab", emoji: "🤖", categoryColor: { bg: "#111", color: "#2979ff", border: "#222" }, coverGradient: "linear-gradient(135deg, #000, #111)" },
+        ],
+        total: 0,
+        totalPages: 1,
+        currentPage: 1,
+      });
+    }
+    return createJsonResponse({
+      id: sessionPostId,
+      title: "Detail without color",
+      category: "AI",
+      content: [],
+    });
+  },
+});
+await preserveCatHarness.window.NotionAPI.queryPosts({});
+await preserveCatHarness.window.NotionAPI.getPost(sessionPostId);
+assert.equal(detailFetchCount, 2);
+assert.equal(
+  preserveCatHarness.window.NotionAPI.getCategoryColor("AI").color,
+  "#2979ff",
+  "storing a post detail without categoryColor must not overwrite existing categoryPresentationCache",
+);
+
 }

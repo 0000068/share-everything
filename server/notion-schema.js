@@ -29,8 +29,10 @@ function combineDatabaseFilters(filters) {
 
 function getContentPropertyCandidates(field) {
   return readCsvEnv(
-    CONTENT_PROPERTY_ENV_NAMES[field] || [],
-    DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES[field] || [],
+    Object.hasOwn(CONTENT_PROPERTY_ENV_NAMES, field) ? CONTENT_PROPERTY_ENV_NAMES[field] : [],
+    Object.hasOwn(DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES, field)
+      ? DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES[field]
+      : [],
   );
 }
 

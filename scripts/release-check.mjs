@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 
 function getNpmInvocation(scriptName) {
   if (process.env.npm_execpath) {
@@ -9,10 +10,18 @@ function getNpmInvocation(scriptName) {
     };
   }
 
+  if (process.platform === "win32") {
+    return {
+      command: process.env.ComSpec || "cmd.exe",
+      args: ["/d", "/s", "/c", "npm.cmd", "run", scriptName],
+      options: {},
+    };
+  }
+
   return {
-    command: process.platform === "win32" ? "npm.cmd" : "npm",
+    command: "npm",
     args: ["run", scriptName],
-    options: process.platform === "win32" ? { shell: true } : {},
+    options: {},
   };
 }
 
@@ -24,10 +33,35 @@ function isFailedResult(result) {
   return Boolean(result?.error || result?.signal || result?.status !== 0);
 }
 
+function safeKillChild(child, signal) {
+  try {
+    child.kill(signal);
+  } catch {
+    // Ignore already-exited child processes.
+  }
+}
+
 function stopRunningChildren(signal) {
   for (const child of runningChildren) {
-    if (!child.killed) {
-      child.kill(signal);
+    if (child.killed || !child.pid) continue;
+    if (process.platform === "win32") {
+      const taskkillPath = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+      try {
+        const killer = spawn(taskkillPath, ["/PID", String(child.pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        killer.once("error", () => safeKillChild(child, signal));
+        killer.unref();
+      } catch {
+        safeKillChild(child, signal);
+      }
+      continue;
+    }
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      safeKillChild(child, signal);
     }
   }
 }
@@ -46,6 +80,7 @@ function runNpmScript(scriptName, env = {}, onResult = () => {}) {
   const invocation = getNpmInvocation(scriptName);
   const child = spawn(invocation.command, invocation.args, {
     ...invocation.options,
+    detached: process.platform !== "win32",
     env: {
       ...process.env,
       ...env,

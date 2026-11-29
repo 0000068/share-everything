@@ -32,7 +32,10 @@ function isPagePublicByPolicy(page, publicAccessPolicy) {
     return true;
   }
 
-  const property = page?.properties?.[publicAccessPolicy.propertyName];
+  const properties = page?.properties;
+  const property = properties && Object.hasOwn(properties, publicAccessPolicy.propertyName)
+    ? properties[publicAccessPolicy.propertyName]
+    : undefined;
   const normalizedAllowedValues = publicAccessPolicy.allowedStatusValues.map(normalizeName);
 
   if (publicAccessPolicy.propertyType === "checkbox") {

@@ -46,6 +46,7 @@ function createParticleRuntime({
     addListener: () => {},
   };
   let nextFrameId = 1;
+  let bodyMutationCallback = null;
 
   const runtime = loadBrowserScript("js/common.js", {
     window: {
@@ -75,12 +76,18 @@ function createParticleRuntime({
     document: {
       readyState: "complete",
       hidden: false,
-      body: null,
+      body: { dataset: { page: "blog" } },
       documentElement: { clientWidth: width, clientHeight: 720 },
       getElementById: (id) => (id === "particles-canvas" ? canvas : null),
       addEventListener: () => {},
     },
     globals: {
+      MutationObserver: class {
+        constructor(callback) {
+          bodyMutationCallback = callback;
+        }
+        observe() {}
+      },
       performance: createFrameClock(frameCostMs),
     },
   });
@@ -94,6 +101,9 @@ function createParticleRuntime({
   return {
     ...runtime,
     canvas,
+    triggerBodyPageMutation() {
+      bodyMutationCallback?.();
+    },
     flushBootstrap() {
       flushNextFrame(0);
     },
@@ -162,5 +172,14 @@ export function runParticleRuntimeChecks() {
     "sustained expensive particle frames should step down one tier",
   );
   assert.equal(slowDesktop.window.ParticlesRuntime.getProfile().reason, "frame-pressure");
+  assert.equal(slowDesktop.canvas.dataset.particlesCount, "220");
+
+  slowDesktop.triggerBodyPageMutation();
+  slowDesktop.flushAnimationFrames(3);
+  assert.equal(
+    slowDesktop.window.ParticlesRuntime.getProfile().tier,
+    "balanced",
+    "SPA data-page mutations must not reset adaptive particle tier or crash drawPool",
+  );
   assert.equal(slowDesktop.canvas.dataset.particlesCount, "220");
 }

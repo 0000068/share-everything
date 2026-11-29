@@ -52,8 +52,7 @@
     latestPointerX = event.clientX;
     latestPointerY = event.clientY;
     syncParticlePointer(latestPointerX, latestPointerY);
-
-    if (mouseAF) return;
+    if (!cursorGlow || !cursorTrackingEnabled || mouseAF) return;
     mouseAF = requestAnimationFrame(() => {
       if (cursorGlow && cursorTrackingEnabled) {
         cursorGlow.style.transform = `translate(${latestPointerX - 200}px, ${latestPointerY - 200}px)`;
@@ -121,8 +120,8 @@
   syncCursorGlowState();
 
   document.addEventListener("mousedown", (event) => {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest(".post-content")) return;
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.target.closest(".post-content, .post-header")) return;
     if (event.target.closest("input, textarea, select, button, a, [contenteditable='true']")) return;
 
     const selection = window.getSelection?.();

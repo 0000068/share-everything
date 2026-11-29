@@ -11,7 +11,11 @@ const publicDirectories = new Map([
 ]);
 
 function collectFiles(root, directory, extensions) {
-  return fs.readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap((entry) => {
+  const fullDir = path.join(root, directory);
+  if (fs.lstatSync(fullDir).isSymbolicLink()) {
+    throw new Error(`Public asset directory must not be a symlink: ${directory}`);
+  }
+  return fs.readdirSync(fullDir, { withFileTypes: true }).flatMap((entry) => {
     if (entry.isSymbolicLink()) throw new Error(`Public assets must not be symlinks: ${directory}/${entry.name}`);
     if (entry.name.startsWith(".")) return [];
     const relative = path.join(directory, entry.name);
@@ -23,9 +27,19 @@ function collectFiles(root, directory, extensions) {
 export function buildStaticSite(rootDir) {
   const root = fs.realpathSync(rootDir);
   const destination = path.resolve(root, "dist");
-  // Verify the exact absolute deletion target and refuse a linked output dir.
-  if (path.dirname(destination) !== root || path.basename(destination) !== "dist"
-    || (fs.existsSync(destination) && fs.realpathSync(destination) !== destination)) {
+  // Verify the exact absolute deletion target and refuse a linked output dir (including dangling symlinks).
+  let destLstat = null;
+  try {
+    destLstat = fs.lstatSync(destination);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  if (
+    path.dirname(destination) !== root
+    || path.basename(destination) !== "dist"
+    || destLstat?.isSymbolicLink()
+    || (destLstat && fs.realpathSync(destination) !== destination)
+  ) {
     throw new Error("Static output must be the project's own dist directory");
   }
   if (readAssetVersion(root) !== computeExpectedAssetVersion(root)) {
@@ -38,7 +52,7 @@ export function buildStaticSite(rootDir) {
   for (const file of files) {
     if (!fs.lstatSync(path.join(root, file)).isFile()) throw new Error(`Invalid public file: ${file}`);
   }
-  fs.rmSync(destination, { recursive: true, force: true });
+  fs.rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   for (const file of files) {
     const target = path.join(destination, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });

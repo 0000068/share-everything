@@ -131,6 +131,40 @@ async function checkConcurrentQueries() {
     { name: "AbortError", code: "single_flight_request_aborted" },
     "createKeyedSingleFlight must reject with AbortError when signal.reason is undefined",
   );
+
+  const { createSingleFlight } = loadCommonJsModule("server/cache-store.js");
+  const singleFlight = createSingleFlight();
+  const sfStarted = deferred();
+  const sfAbort = new AbortController();
+  const sfRun = singleFlight.run(async ({ signal }) => {
+    sfStarted.resolve();
+    await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  }, { signal: sfAbort.signal });
+  const sfRejectCheck = assert.rejects(sfRun, { name: "AbortError" });
+  await sfStarted.promise;
+  sfAbort.abort();
+  assert.equal(singleFlight.get(), null, "singleFlight.get() must not expose an aborted pending load");
+  await sfRejectCheck;
+
+  const warmHarness = queryHarness(async () => createJsonResponse({
+    results: [{
+      id: "11111111111111111111111111111111",
+      properties: {
+        Name: { id: "title", name: "Name", type: "title", title: [{ plain_text: "Warm Cache Post" }] },
+        Category: { id: "category", name: "Category", type: "select", select: { name: "Tech" } },
+      },
+    }],
+    has_more: false,
+  }));
+  const allWarm = await warmHarness.service.queryPublicPosts({});
+  assert.equal(allWarm.total, 1);
+  assert.equal(warmHarness.count, 1);
+  const techWarm = await warmHarness.service.queryPublicPosts({ category: "Tech" });
+  assert.equal(techWarm.total, 1);
+  assert.equal(warmHarness.count, 1, "category query should filter directly against warm full-summary cache without extra Notion queries");
+  const unknownWarm = await warmHarness.service.queryPublicPosts({ category: "UnknownCategory" });
+  assert.equal(unknownWarm.total, 0);
+  assert.equal(warmHarness.count, 1, "unknown category query should short-circuit against warm summary cache");
 }
 
 async function checkArticleRequestSharing() {

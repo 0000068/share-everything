@@ -492,6 +492,53 @@ export function runContentModuleChecks(context) {
     "<mo>]</mo>",
     "notion-content.js must not swallow closing bracket as an operator token",
   );
+  assert.equal(
+    notionContentUrlHelpers.resolveDisplayImageUrl("blob:https://example.com/1234", "https://example.com"),
+    null,
+    "notion-content-url.js must reject blob: URLs even when same-origin",
+  );
+  for (const invalidEmbed of [
+    "https://www.player.bilibili.com/player.html?bvid=BV1xx",
+    "https://player.bilibili.com:8443/player.html?bvid=BV1xx",
+    "https://player.bilibili.com/other?bvid=BV1xx",
+    "https://www.youtube.com/watch?v=..",
+  ]) {
+    assert.equal(
+      notionContentUrlHelpers.resolveEmbeddableUrl(invalidEmbed, "https://example.com"),
+      null,
+      `notion-content-url.js must reject malformed or unsafe embed URL: ${invalidEmbed}`,
+    );
+  }
+  assert.equal(
+    notionContentUrlHelpers.resolveEmbeddableUrl("https://player.vimeo.com/video/123456789?h=abcdef123", "https://example.com"),
+    "https://player.vimeo.com/video/123456789?h=abcdef123",
+    "notion-content-url.js should accept direct player.vimeo.com embed URLs",
+  );
+  const trailingSuperscriptFrac = notionContentHelpers.renderMathExpression("\\frac{x^}{y}");
+  expectNotIncludes(trailingSuperscriptFrac, "<mo>}</mo>", "empty superscript before } must not swallow closing brace");
+  expectIncludes(trailingSuperscriptFrac, "<mfrac>", "empty superscript inside \\frac must still render fraction");
+  const nestedBracketRoot = notionContentHelpers.renderMathExpression("\\sqrt[a[b]]{x}");
+  expectIncludes(nestedBracketRoot, "<mroot>", "nested brackets inside \\sqrt optional index must parse cleanly");
+  expectIncludes(nestedBracketRoot, "<mi>b</mi>", "nested bracket token inside \\sqrt optional index must be preserved");
+  const limitsSumHtml = notionContentHelpers.renderMathExpression("\\sum\\limits_{i=1}^n i");
+  expectNotIncludes(limitsSumHtml, "<mi>limits</mi>", "\\limits modifier must not leak as an identifier");
+  const arrayMathHtml = notionContentHelpers.renderMathExpression("\\begin{array}{cc}a&b\\\\[6pt]c&d\\end{array}", { display: true });
+  expectIncludes(arrayMathHtml, "<mtable>", "array environment should render as a MathML table");
+  expectNotIncludes(arrayMathHtml, "<mi>cc</mi>", "array column specifiers should not render as table content");
+  expectNotIncludes(arrayMathHtml, "<mn>6</mn>", "row-break spacing hints like \\\\[6pt] should be stripped from rendered MathML");
+  const casesMathHtml = notionContentHelpers.renderMathExpression("\\begin{cases}1&x>0\\\\0&x\\le 0\\end{cases}", { display: true });
+  expectIncludes(casesMathHtml, "<mo>{</mo><mtable>", "cases environment should emit a left brace delimiter");
+  const casesBracketRowHtml = notionContentHelpers.renderMathExpression("\\begin{cases}0&x<0\\\\\n[0, 1]&x=0\\end{cases}", { display: true });
+  expectIncludes(casesBracketRowHtml, "<mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo>", "row-start bracket intervals like [0, 1] after \\\\ must not be mistaken for TeX row spacing");
+  const repeatedScriptHtml = notionContentHelpers.renderMathExpression("x_1_2^3");
+  expectIncludes(repeatedScriptHtml, "<msubsup><mi>x</mi><mrow><mn>1</mn><mn>2</mn></mrow><mn>3</mn></msubsup>", "repeated subscripts/superscripts must wrap in <mrow> to keep valid MathML child counts");
+  const mathVariantHtml = notionContentHelpers.renderMathExpression("\\mathbb R + \\mathcal{F}");
+  expectIncludes(mathVariantHtml, 'mathvariant="double-struck"><mi>R</mi>', "unbraced \\mathbb argument should receive mathvariant");
+  expectIncludes(mathVariantHtml, 'mathvariant="script">F</mi>', "braced \\mathcal argument should receive mathvariant");
+  const multiInlineDollarHtml = notionContentHelpers.renderMathExpression("$a$ + $b$");
+  expectIncludes(multiInlineDollarHtml, "<mi>a</mi>", "multiple $...$ spans should not strip outer delimiters erroneously");
+  expectIncludes(multiInlineDollarHtml, "<mi>b</mi>", "second $...$ span should remain intact");
+
   const articleHtml = notionArticleRendererHelpers.createPostArticleRenderer({
     DEFAULT_CATEGORY_COLOR: notionContentSharedHelpers.DEFAULT_CATEGORY_COLOR,
     escapeHtml: notionContentUtilsHelpers.escapeHtml,

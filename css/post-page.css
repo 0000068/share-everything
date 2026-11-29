@@ -83,13 +83,18 @@
   letter-spacing: -0.03em;
   line-height: 1.2;
   margin-bottom: 20px;
-  padding-bottom: 0.08em;
+  padding-bottom: 0.12em;
   background: linear-gradient(135deg, #fff 50%, var(--accent-cyan));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+
+.post-title::selection {
+  -webkit-text-fill-color: #fff;
+  color: #fff;
 }
 
 .post-meta {
@@ -220,7 +225,7 @@
   color: inherit;
 }
 
-.post-content img {
+.post-content img:not(.post-figure-media) {
   max-width: 100%;
   border-radius: var(--radius-sm);
   margin: 28px 0;
@@ -293,7 +298,8 @@
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.fab-bookmark:hover {
+.fab-bookmark:hover,
+.fab-bookmark:focus-visible {
   width: 108px;
   gap: 6px;
   background: var(--glass-bg-hover);
@@ -318,7 +324,8 @@
   transition: all 0.4s var(--transition-smooth);
 }
 
-.fab-bookmark:hover .fab-bookmark-label {
+.fab-bookmark:hover .fab-bookmark-label,
+.fab-bookmark:focus-visible .fab-bookmark-label {
   opacity: 1;
   width: auto;
 }
@@ -341,15 +348,7 @@
   box-shadow: 0 8px 32px var(--accent-bookmark-glow);
 }
 
-/* Bounce animation on toggle */
-@keyframes fabBounce {
-  0% { transform: scale(1); }
-  30% { transform: scale(1.25); }
-  50% { transform: scale(0.9); }
-  70% { transform: scale(1.1); }
-  100% { transform: scale(1); }
-}
-
+/* Bounce animation on toggle (keyframes fabBounce shared in style.css) */
 .fab-bookmark.bounce .fab-bookmark-icon {
   animation: fabBounce 0.5s var(--transition-smooth);
 }
@@ -595,7 +594,6 @@
 }
 
 .post-math-inline {
-  display: inline-block;
   max-width: 100%;
   overflow-x: auto;
   padding-block: 0.12em;
@@ -604,10 +602,17 @@
 }
 
 .post-math-display {
-  display: block;
   min-width: max-content;
   font-size: 1.16rem;
   line-height: 1.45;
+}
+
+.post-math-fallback.post-math-inline {
+  display: inline-block;
+}
+
+.post-math-fallback.post-math-display {
+  display: block;
 }
 
 .post-math annotation {
@@ -720,7 +725,7 @@
 
   .post-title {
     font-size: clamp(2rem, 9.5vw, 2.8rem);
-    line-height: 1.15;
+    line-height: 1.2;
   }
 
   .post-meta {
@@ -835,7 +840,7 @@
 @media (max-width: 540px) {
   .post-title {
     font-size: clamp(1.85rem, 10vw, 2.3rem);
-    line-height: 1.14;
+    line-height: 1.2;
   }
 
   .post-content pre {

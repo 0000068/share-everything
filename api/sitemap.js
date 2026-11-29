@@ -3,6 +3,7 @@ const {
   getSiteOrigin,
   queryPublicPages,
 } = require("../server/notion-server");
+const { hasCanonicalRequestSearch } = require("../server/canonical-query");
 const {
   applyPublicErrorHeaders,
   getPublicContentErrorStatus,
@@ -33,6 +34,13 @@ function formatUrlEntry(loc, { lastmod, changefreq, priority } = {}) {
 module.exports = async function handler(req, res) {
   if (rejectUnsupportedReadMethod(req, res)) {
     return undefined;
+  }
+  if (
+    (typeof req?.url === "string" && req.url && !hasCanonicalRequestSearch(req, []))
+    || Object.keys(req?.query || {}).length > 0
+  ) {
+    applyPublicErrorHeaders(res);
+    return res.status(400).json({ error: "Invalid sitemap request URL" });
   }
 
   const lifecycle = createRequestLifecycle(req, res);

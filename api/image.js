@@ -79,7 +79,7 @@ function validateImageBytes(buffer) {
   throw createImageProxyError(message, 415);
 }
 
-function pipeValidatedImageResponse(response, res, expectedContentLength = null) {
+function pipeValidatedImageResponse(response, res, expectedContentLength = null, { signal } = {}) {
   const stream = response.stream;
   if (!stream || typeof stream.on !== "function" || typeof res.write !== "function") {
     return null;
@@ -90,11 +90,18 @@ function pipeValidatedImageResponse(response, res, expectedContentLength = null)
     let bufferedBytes = 0;
     let totalBytes = 0;
     let didFlush = false;
+    let waitingForDrain = false;
     let settled = false;
+
+    const onSignalAbort = () => {
+      const error = signal.reason || createImageProxyError("Image request aborted", 499);
+      rejectWith(error);
+    };
 
     function settle(callback, value) {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener?.("abort", onSignalAbort);
       response.cleanup?.();
       callback(value);
     }
@@ -104,19 +111,49 @@ function pipeValidatedImageResponse(response, res, expectedContentLength = null)
       settle(reject, error);
     }
 
+    if (response.streamState?.error || stream.errored) {
+      settle(reject, response.streamState?.error || stream.errored);
+      return;
+    }
+    if (signal?.aborted) {
+      onSignalAbort();
+      return;
+    }
+    if (response.streamState?.aborted) {
+      settle(reject, createImageProxyError("Image response was interrupted", 502));
+      return;
+    }
+    if ((response.streamState?.closed || stream.destroyed || stream.closed) && !stream.readableEnded) {
+      settle(reject, createImageProxyError("Image response closed before completion", 502));
+      return;
+    }
+
+    signal?.addEventListener?.("abort", onSignalAbort, { once: true });
+
     function writeChunk(chunk) {
-      const canContinue = res.write(chunk);
+      if (settled) return false;
+      let canContinue;
+      try {
+        canContinue = res.write(chunk);
+      } catch (error) {
+        rejectWith(error);
+        return false;
+      }
       if (
         canContinue === false
+        && !waitingForDrain
         && typeof stream.pause === "function"
         && typeof stream.resume === "function"
         && typeof res.once === "function"
       ) {
+        waitingForDrain = true;
         stream.pause();
         res.once("drain", () => {
+          waitingForDrain = false;
           if (!settled) stream.resume();
         });
       }
+      return true;
     }
 
     function flushBufferedChunks() {
@@ -133,7 +170,9 @@ function pipeValidatedImageResponse(response, res, expectedContentLength = null)
       didFlush = true;
       applyImageSuccessHeaders(res, detectedContentType, expectedContentLength);
       res.status(200);
-      bufferedChunks.forEach(writeChunk);
+      for (const chunk of bufferedChunks) {
+        if (!writeChunk(chunk)) return false;
+      }
       bufferedChunks.length = 0;
       bufferedBytes = 0;
       return true;
@@ -206,7 +245,9 @@ function pipeValidatedImageResponse(response, res, expectedContentLength = null)
 async function handler(req, res) {
   if (rejectUnsupportedReadMethod(req, res)) return undefined;
 
-  const authorization = authorizeImageSourceQuery(req.query, IMAGE_PROXY_ALLOWED_QUERY_KEYS);
+  const authorization = authorizeImageSourceQuery(req.query, IMAGE_PROXY_ALLOWED_QUERY_KEYS, {
+    scopes: ["block", "image", "cover"],
+  });
   if (!authorization.ok) {
     return sendImageError(res, authorization.status, null, authorization.error);
   }
@@ -277,7 +318,7 @@ async function handler(req, res) {
     }
 
     const streamingResponse = contentLength !== null
-      ? pipeValidatedImageResponse(response, res, contentLength)
+      ? pipeValidatedImageResponse(response, res, contentLength, { signal: lifecycle.signal })
       : null;
     if (streamingResponse) {
       await streamingResponse;

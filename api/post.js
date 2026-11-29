@@ -23,7 +23,12 @@ const {
   readPublicPostId,
 } = require("../server/public-content");
 const { escapeHtmlAttribute } = require("../server/html-escape");
-const { applyHtmlSecurityHeaders, createCspNonce } = require("../server/security-policy");
+const { applyHtmlSecurityHeaders } = require("../server/security-policy");
+const {
+  createFixedWindowRateLimiter,
+  readClientKey,
+  readPositiveIntegerEnv,
+} = require("../server/request-guard");
 const { createRequestLifecycle } = require("../server/request-lifecycle");
 
 let templatePromise = null;
@@ -33,6 +38,8 @@ const HEAD_META_BLOCK_START = "<!--SSR_HEAD_META_START-->";
 const HEAD_META_BLOCK_END = "<!--SSR_HEAD_META_END-->";
 const POST_HTML_CACHE_CONTROL = "public, max-age=0, s-maxage=300, stale-while-revalidate=600";
 const POST_CANONICAL_REDIRECT_CACHE_CONTROL = "public, max-age=0, s-maxage=3600, must-revalidate";
+const POST_HTML_RATE_LIMIT_PER_MINUTE = readPositiveIntegerEnv("POST_HTML_RATE_LIMIT_PER_MINUTE", 120);
+const postHtmlRateLimiter = createFixedWindowRateLimiter({ limit: POST_HTML_RATE_LIMIT_PER_MINUTE });
 
 function shouldRedirectToCanonicalPost(req, routeId) {
   let requestUrl = null;
@@ -444,6 +451,7 @@ function buildInitialPostPayload(post) {
 
 function buildNotFoundContent(siteName = getSiteName()) {
   return {
+    emptyKind: "not-found",
     title: formatFallbackTitle("文章不存在", siteName),
     description: "未找到对应的文章内容。",
     message: "文章不存在",
@@ -455,6 +463,7 @@ function buildNotFoundContent(siteName = getSiteName()) {
 
 function buildUnavailableContent(siteName = getSiteName()) {
   return {
+    emptyKind: "unavailable",
     title: formatFallbackTitle("文章暂时不可用", siteName),
     description: "文章内容暂时无法加载，请稍后再试。",
     message: "文章暂时不可用",
@@ -492,8 +501,15 @@ function replaceStartTag(editor, node, updates, label) {
   return editor.addPatch({ ...range, markup: `<${node.tagName}${attrs}>` });
 }
 
+function stripContentSecurityPolicyMeta(editor) {
+  const cspMeta = findMeta(editor.doc, "http-equiv", "Content-Security-Policy");
+  if (!cspMeta) return editor;
+  return replaceElement(editor, cspMeta, "", "cspMeta");
+}
+
 async function renderFallbackPage(html, fallback, { url, canonicalUrl, image, imageAlt }) {
   const editor = await createTemplateEditor(html);
+  stripContentSecurityPolicyMeta(editor);
   replaceHeadMeta(editor, {
     title: fallback.title,
     description: fallback.description,
@@ -509,7 +525,19 @@ async function renderFallbackPage(html, fallback, { url, canonicalUrl, image, im
     linkText: fallback.linkText,
   });
   setElementDisplay(editor, "postSkeleton", "none", "fallback:postSkeleton");
-  setElementDisplay(editor, "postEmpty", "flex", "fallback:postEmpty");
+  const postBackNode = findElementById(editor.doc, "postBack");
+  if (postBackNode) {
+    replaceStartTag(editor, postBackNode, { style: "display: none;" }, "fallback:postBack");
+  }
+  const postEmptyNode = findElementById(editor.doc, "postEmpty");
+  if (postEmptyNode) {
+    replaceStartTag(editor, postEmptyNode, {
+      style: "display: flex;",
+      ...(fallback.emptyKind ? { "data-ssr-empty": fallback.emptyKind } : {}),
+    }, "fallback:postEmpty");
+  } else {
+    setElementDisplay(editor, "postEmpty", "flex", "fallback:postEmpty");
+  }
   return editor.apply();
 }
 
@@ -530,25 +558,40 @@ module.exports = async function handler(req, res) {
     return res.status(308).end();
   }
 
-  let html = await getTemplate();
-
-  if (!routeId) {
-    const fallback = buildNotFoundContent(siteName);
-    html = await renderFallbackPage(html, fallback, {
-      url: `${siteOrigin}/post.html`,
-      canonicalUrl: `${siteOrigin}/post.html`,
-      image: defaultShareImageUrl,
-      imageAlt: siteName,
-    });
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("Cache-Control", "no-store");
-    applyHtmlSecurityHeaders(res);
-    return res.status(404).send(html);
-  }
-
   const lifecycle = createRequestLifecycle(req, res);
+  let html = "";
   try {
-    const scriptNonce = createCspNonce();
+    if (lifecycle.abortKind === "client") return undefined;
+    html = await getTemplate();
+    if (lifecycle.abortKind === "client") return undefined;
+
+    if (!routeId) {
+      const fallback = buildNotFoundContent(siteName);
+      html = await renderFallbackPage(html, fallback, {
+        url: `${siteOrigin}/post.html`,
+        canonicalUrl: `${siteOrigin}/post.html`,
+        image: defaultShareImageUrl,
+        imageAlt: siteName,
+      });
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      applyHtmlSecurityHeaders(res);
+      return res.status(404).send(html);
+    }
+
+    const rateLimit = postHtmlRateLimiter.consume(readClientKey(req));
+    if (!rateLimit.allowed) {
+      applyPublicErrorHeaders(res, { retryAfter: String(rateLimit.retryAfterSeconds) });
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      applyHtmlSecurityHeaders(res);
+      return res.status(429).send(await renderFallbackPage(html, buildUnavailableContent(siteName), {
+        url: buildPostUrl(routeId),
+        canonicalUrl: buildPostUrl(routeId),
+        image: defaultShareImageUrl,
+        imageAlt: siteName,
+      }));
+    }
+
     const post = await fetchPublicPost(routeId, { signal: lifecycle.signal });
     const postUrl = buildPostUrl(post.id);
     const pageTitle = formatPostTitle(post.title, siteName);
@@ -558,6 +601,7 @@ module.exports = async function handler(req, res) {
     const renderedContent = renderPostContent(post, { baseOrigin: siteOrigin });
 
     const editor = await createTemplateEditor(html);
+    stripContentSecurityPolicyMeta(editor);
     replaceHeadMeta(editor, {
       title: pageTitle,
       description: pageDescription,
@@ -579,7 +623,7 @@ module.exports = async function handler(req, res) {
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", POST_HTML_CACHE_CONTROL);
-    applyHtmlSecurityHeaders(res, { scriptNonce });
+    applyHtmlSecurityHeaders(res);
     return res.status(200).send(html);
   } catch (error) {
     if (lifecycle.abortKind === "client") return undefined;
@@ -590,15 +634,17 @@ module.exports = async function handler(req, res) {
     }
 
     applyPublicErrorHeaders(res, error);
-    html = await renderFallbackPage(html, fallback, {
-      url: buildPostUrl(routeId),
-      canonicalUrl: buildPostUrl(routeId),
-      image: defaultShareImageUrl,
-      imageAlt: siteName,
-    });
+    if (html) {
+      html = await renderFallbackPage(html, fallback, {
+        url: buildPostUrl(routeId),
+        canonicalUrl: buildPostUrl(routeId),
+        image: defaultShareImageUrl,
+        imageAlt: siteName,
+      });
+    }
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     applyHtmlSecurityHeaders(res);
-    return res.status(status).send(html);
+    return res.status(status).send(html || fallback.message);
   } finally {
     lifecycle.dispose();
   }

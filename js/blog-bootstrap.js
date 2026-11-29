@@ -1,8 +1,3 @@
-/**
- * Starts the first public-list request before the heavier rendering chain is
- * ready. The resolved JSON is consumed exactly once by notion-api.js.
- */
-
 const ALL_CATEGORY = "全部";
 const BOOKMARK_HASH_PREFIX = "#bookmarks";
 const CATEGORY_MAX_LENGTH = 128;
@@ -12,8 +7,6 @@ const COVER_SIZES = "(max-width: 768px) 50vw, (max-width: 900px) 100vw, (max-wid
 const COVER_SIG_RE = /^[A-Za-z0-9_-]{43}$/;
 const COVER_WIDTHS = [320, 640, 960];
 const EAGER_COVER_PRELOAD_COUNT = 3;
-// Keep this synchronized with notion-api.js and above the server's complete
-// NOTION_OPERATION_TIMEOUT_MS default, because bootstrap owns the initial fetch.
 const PUBLIC_CONTENT_REQUEST_TIMEOUT_MS = 35000;
 
 function normalizeBoundedString(value, maxLength) {
@@ -79,9 +72,6 @@ function requestInitialData(requestUrl, controller) {
     if (!response.ok) {
       const error = new Error(`HTTP ${response.status}`);
       error.status = response.status;
-      // Preserve the same server diagnostics as the full API client. The
-      // bootstrap response is consumed directly, so dropping these fields
-      // would turn configuration/permission errors into a generic failure.
       const payload = typeof response.json === "function"
         ? await response.json().catch(() => null)
         : null;
@@ -127,14 +117,30 @@ function resolveCoverPreload(post) {
   try {
     const parsed = new URL(raw, window.location.origin);
     if (parsed.username || parsed.password) return null;
-    if (parsed.origin === window.location.origin) return { href: parsed.href, srcSet: "" };
-    if (parsed.protocol !== "https:") return null;
-    parsed.hash = "";
-    const sig = typeof post.coverImageSignature === "string" ? post.coverImageSignature.trim() : "";
-    if (!COVER_SIG_RE.test(sig)) return { href: parsed.href, srcSet: "" };
+    const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
+    let sourceHref = "";
+    let sig = typeof post.coverImageSignature === "string" ? post.coverImageSignature.trim() : "";
+    if (isHttp && parsed.origin === window.location.origin) {
+      if (parsed.pathname === "/api/image" || parsed.pathname === "/api/cover") {
+        const inner = parsed.searchParams.get("src") || "";
+        const innerUrl = inner ? new URL(inner, window.location.origin) : null;
+        if (innerUrl?.protocol === "https:" && innerUrl.origin !== window.location.origin && !innerUrl.username && !innerUrl.password) {
+          innerUrl.hash = "";
+          sourceHref = innerUrl.href;
+          sig = sig || (parsed.searchParams.get("sig") || "").trim();
+        }
+      }
+      if (!sourceHref) return { href: parsed.href, srcSet: "" };
+    } else if (parsed.protocol === "https:") {
+      parsed.hash = "";
+      sourceHref = parsed.href;
+    } else {
+      return null;
+    }
+    if (!COVER_SIG_RE.test(sig)) return { href: sourceHref, srcSet: "" };
     return {
-      href: coverUrlFor(parsed.href, sig, 640),
-      srcSet: COVER_WIDTHS.map((w) => `${coverUrlFor(parsed.href, sig, w)} ${w}w`).join(", "),
+      href: coverUrlFor(sourceHref, sig, 640),
+      srcSet: COVER_WIDTHS.map((w) => `${coverUrlFor(sourceHref, sig, w)} ${w}w`).join(", "),
     };
   } catch {
     return null;
@@ -237,9 +243,10 @@ function ensure(rawUrl = window.location.href, { signal } = {}) {
     entry.settled = true;
     entry.failed = true;
     abortBridge.cleanup();
+    if (bootstrapState.blogInitialData === entry) {
+      bootstrapState.blogInitialData = null;
+    }
   });
-  // See app.js: the consumer may not be installed until the rendering modules
-  // finish evaluating, so observe early failures without changing the promise.
   entry.promise.catch(() => {});
 
   bootstrapState.blogInitialData = entry;

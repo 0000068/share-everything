@@ -266,6 +266,8 @@
         });
       }
       window.StructuredData?.clear?.("post-article");
+      const spaContent = document.getElementById("spa-content");
+      if (spaContent) delete spaContent.dataset.pendingFocus;
     }
 
     function initBookmark(post) {
@@ -340,6 +342,10 @@
         showEmpty("not-found");
         return;
       }
+      if (emptyEl?.dataset?.ssrEmpty === "not-found" && !hasServerRenderedContent()) {
+        showEmpty("not-found");
+        return;
+      }
 
       let loadController = null;
       try {
@@ -408,14 +414,14 @@
           window.StructuredData?.clear?.("post-article");
         }
         const spaContent = document.getElementById("spa-content");
-        // Client-rendered headings do not exist at the router's initial scroll.
-        // Resolve the fragment again when this post's content becomes readable.
-        window.requestAnimationFrame(() => {
-          if (!isDisposed) window.scrollToPageFragment?.();
-        });
+        if (!shouldReuseServerMarkup) {
+          window.requestAnimationFrame(() => {
+            if (!isDisposed) window.scrollToPageFragment?.();
+          });
+        }
         if (spaContent?.dataset.pendingFocus) {
           window.requestAnimationFrame(() => {
-            if (!isDisposed) {
+            if (!isDisposed && spaContent.dataset.pendingFocus) {
               window.focusSpaContent?.({
                 root: spaContent,
                 preferredSelectors: [".post-title"],

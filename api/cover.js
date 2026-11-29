@@ -34,7 +34,7 @@ const { hasCanonicalRequestSearch } = require("../server/canonical-query");
 const COVER_IMAGE_WIDTHS = Object.freeze([320, 640, 960]);
 const COVER_IMAGE_ASPECT_WIDTH = 16;
 const COVER_IMAGE_ASPECT_HEIGHT = 9;
-const COVER_IMAGE_MAX_INPUT_PIXELS = 48_000_000;
+const COVER_IMAGE_MAX_INPUT_PIXELS = 24_000_000;
 const COVER_IMAGE_QUALITY = 76;
 const COVER_IMAGE_CACHE_CONTROL = "public, max-age=86400, s-maxage=2592000, stale-while-revalidate=604800";
 const COVER_IMAGE_ALLOWED_QUERY_KEYS = new Set([
@@ -112,7 +112,12 @@ async function optimizeCoverImage(body, {
   format,
   timeoutSeconds = Math.ceil(IMAGE_PROXY_TIMEOUT_MS / 1_000),
 }) {
-  const outputFormat = COVER_IMAGE_FORMATS[format];
+  const outputFormat = Object.hasOwn(COVER_IMAGE_FORMATS, format)
+    ? COVER_IMAGE_FORMATS[format]
+    : null;
+  if (!outputFormat) {
+    throw createImageProxyError("Unsupported cover image format", 400);
+  }
   const pipeline = sharp(body, {
     failOn: "truncated",
     limitInputPixels: COVER_IMAGE_MAX_INPUT_PIXELS,
@@ -173,7 +178,9 @@ async function handler(req, res) {
   if (!width || !selectedFormat) {
     return sendCoverError(res, 400, null, "Invalid cover image request");
   }
-  const authorization = authorizeImageSourceQuery(req.query, COVER_IMAGE_ALLOWED_QUERY_KEYS);
+  const authorization = authorizeImageSourceQuery(req.query, COVER_IMAGE_ALLOWED_QUERY_KEYS, {
+    scopes: ["cover", "image"],
+  });
   if (!authorization.ok) {
     return sendCoverError(res, authorization.status, null, authorization.error);
   }

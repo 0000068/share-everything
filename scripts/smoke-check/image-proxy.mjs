@@ -192,18 +192,28 @@ export async function runImageProxyChecks(context) {
   );
   const signedSummary = signedPolicy.withCoverImageSignature({ coverImage: signedSource });
   assert.equal(
-    signedPolicy.verifyImageSourceSignature(signedSource, signedSummary.coverImageSignature),
+    signedPolicy.verifyImageSourceSignature(signedSource, signedSummary.coverImageSignature, { scopes: ["cover"] }),
     true,
-    "public post summaries should carry a valid cover source signature",
+    "public post summaries should carry a valid cover-scoped source signature",
+  );
+  assert.equal(
+    signedPolicy.verifyImageSourceSignature(signedSource, signedSummary.coverImageSignature, { scopes: ["block"] }),
+    false,
+    "cover-scoped signatures should not verify under the block scope",
   );
   const [signedImageBlock] = signedPolicy.withBlockImageSignatures([{
     type: "image",
     url: signedSource,
   }]);
   assert.equal(
-    signedPolicy.verifyImageSourceSignature(signedSource, signedImageBlock.imageProxySignature),
+    signedPolicy.verifyImageSourceSignature(signedSource, signedImageBlock.imageProxySignature, { scopes: ["block"] }),
     true,
-    "mapped article image blocks should carry a valid proxy signature",
+    "mapped article image blocks should carry a valid block-scoped proxy signature",
+  );
+  assert.equal(
+    signedPolicy.verifyImageSourceSignature(signedSource, signedImageBlock.imageProxySignature, { scopes: ["cover", "image"] }),
+    false,
+    "block-scoped inline image signatures must not be accepted by the /api/cover Sharp endpoint",
   );
 
   const requestGuardHelpers = loadCommonJsModule("server/request-guard.js");
@@ -882,4 +892,152 @@ export async function runImageProxyChecks(context) {
   const coverProxyMethodRes = createApiResponseRecorder();
   await apiCoverHandler({ method: "POST", query: {} }, coverProxyMethodRes);
   assert.equal(coverProxyMethodRes.statusCode, 405);
+
+  const blockScopedReplayCoverModule = loadSignedModule("api/cover.js", {
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__: createImageRequestMock({
+      onRequest() {
+        throw new Error("block-scoped signature must be rejected before upstream fetch");
+      },
+    }),
+  });
+  const blockScopedReplayRes = createApiResponseRecorder();
+  await blockScopedReplayCoverModule.handler({
+    method: "GET",
+    headers: {},
+    query: {
+      format: "webp",
+      src: successfulImageUrl,
+      sig: blockScopedReplayCoverModule.sign(successfulImageUrl, { scope: "block" }),
+      w: "320",
+    },
+  }, blockScopedReplayRes);
+  assert.equal(
+    blockScopedReplayRes.statusCode,
+    403,
+    "cover endpoint must reject inline block-scoped signatures to prevent Sharp replay",
+  );
+
+  const nonDefaultPortUrl = "https://assets.example.com:8443/private.png";
+  const nonDefaultPortRes = createApiResponseRecorder();
+  await blockedImageModule.handler({
+    method: "GET",
+    headers: {},
+    query: {
+      src: nonDefaultPortUrl,
+      sig: blockedImageModule.sign(nonDefaultPortUrl),
+    },
+  }, nonDefaultPortRes);
+  assert.equal(nonDefaultPortRes.statusCode, 400, "image proxy must reject non-default HTTPS ports");
+
+  for (const blockedExtraAddress of [
+    "64:ff9b:1::8.8.8.8",
+    "::8.8.8.8",
+    "2002:0808:0808::1",
+    "::ffff:127.0.0.1%eth0",
+    "not-an-ip",
+    "",
+  ]) {
+    assert.equal(
+      imageProxyHelpers.isBlockedIpAddress(blockedExtraAddress),
+      true,
+      `${JSON.stringify(blockedExtraAddress)} must fail closed in isBlockedIpAddress`,
+    );
+  }
+
+  const blankEnvImageProxy = withEnvOverrides({
+    IMAGE_PROXY_MAX_REDIRECTS: "   ",
+  }, () => loadCommonJsModule("server/image-proxy.js", ["IMAGE_PROXY_MAX_REDIRECTS"]));
+  assert.equal(
+    blankEnvImageProxy.IMAGE_PROXY_MAX_REDIRECTS,
+    4,
+    "blank IMAGE_PROXY_MAX_REDIRECTS env must fall back to default rather than coercing to 0",
+  );
+
+  let earlyErrorCallbackRan = false;
+  let earlyErrorEmitted = false;
+  const earlyErrorImageModule = loadSignedModule("api/image.js", {
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__(_url, _options, onResponse) {
+      const req = new EventEmitter();
+      req.setTimeout = () => {};
+      req.destroy = () => {};
+      req.end = () => {
+        const upstreamRes = new EventEmitter();
+        upstreamRes.statusCode = 200;
+        upstreamRes.headers = { "content-type": "image/png" };
+        upstreamRes.resume = () => {};
+        upstreamRes.destroy = () => {};
+        upstreamRes.pause = () => {};
+        earlyErrorCallbackRan = true;
+        onResponse(upstreamRes);
+        upstreamRes.emit("error", new Error("early upstream reset"));
+        earlyErrorEmitted = true;
+      };
+      return req;
+    },
+  });
+  const earlyErrorRes = createApiResponseRecorder();
+  await earlyErrorImageModule.handler({
+    method: "GET",
+    headers: {},
+    query: {
+      src: successfulImageUrl,
+      sig: earlyErrorImageModule.sign(successfulImageUrl, { scope: "block" }),
+    },
+  }, earlyErrorRes);
+  assert.equal(earlyErrorCallbackRan, true, "early-error test mock must invoke requestImage response callback");
+  assert.equal(earlyErrorEmitted, true, "early-error event must complete without unhandled EventEmitter crash");
+  assert.equal(
+    earlyErrorRes.statusCode,
+    502,
+    "early upstream response error must be captured cleanly without unhandled EventEmitter crash",
+  );
+
+  let earlyStreamCloseCallbackRan = false;
+  const earlyStreamCloseImageModule = loadSignedModule("api/image.js", {
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__(_url, _options, onResponse) {
+      const req = new EventEmitter();
+      req.setTimeout = () => {};
+      req.destroy = () => {};
+      req.end = () => {
+        const upstreamRes = new EventEmitter();
+        upstreamRes.statusCode = 200;
+        upstreamRes.headers = {
+          "content-type": "image/png",
+          "content-length": String(coverSourcePng.length),
+        };
+        upstreamRes.resume = () => {};
+        upstreamRes.destroy = () => {};
+        upstreamRes.pause = () => {};
+        earlyStreamCloseCallbackRan = true;
+        onResponse(upstreamRes);
+        upstreamRes.emit("close");
+      };
+      return req;
+    },
+  });
+  const earlyStreamCloseRes = createApiResponseRecorder();
+  await earlyStreamCloseImageModule.handler({
+    method: "GET",
+    headers: {},
+    query: {
+      src: successfulImageUrl,
+      sig: earlyStreamCloseImageModule.sign(successfulImageUrl, { scope: "block" }),
+    },
+  }, earlyStreamCloseRes);
+  assert.equal(earlyStreamCloseCallbackRan, true, "streaming early-close test must invoke requestImage response callback");
+  assert.equal(
+    earlyStreamCloseRes.statusCode,
+    502,
+    "streaming response that closes before pipeValidatedImageResponse attaches listeners must fail cleanly instead of hanging",
+  );
+
+  const preAbortedReq = Object.assign(new EventEmitter(), { aborted: true });
+  const preAbortedRes = Object.assign(new EventEmitter(), { writableEnded: false, finished: false });
+  const preAbortedLifecycle = requestLifecycleHelpers.createRequestLifecycle(preAbortedReq, preAbortedRes);
+  assert.equal(preAbortedLifecycle.signal.aborted, true, "pre-aborted request should abort lifecycle immediately");
+  assert.equal(preAbortedLifecycle.abortKind, "client");
+  preAbortedLifecycle.dispose();
 }

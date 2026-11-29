@@ -1,6 +1,4 @@
 (() => {
-  // URL helpers load after this module on both listing and article routes.
-  // Resolve them at call time without requiring the full article renderer.
   const sharedConstants = window.NotionContentShared || {};
   function getNotionContent() {
     return window.NotionContentUrl || window.NotionContent || sharedConstants;
@@ -104,7 +102,9 @@
 
     try {
       const parsed = new URL(candidate, window.location.origin);
-      return parsed.protocol === "https:" || parsed.origin === window.location.origin
+      if (parsed.username || parsed.password) return null;
+      const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
+      return parsed.protocol === "https:" || (isHttp && parsed.origin === window.location.origin)
         ? parsed.href
         : null;
     } catch (error) {
@@ -112,8 +112,6 @@
     }
   }
 
-  // Client-side simplified alias. Uses window.location.origin internally
-  // instead of the shared NotionContent module's baseOrigin parameter.
   const resolveDisplayImageUrl = sanitizeImageUrl;
 
   function resolveProxiedDisplayImageUrl(candidate) {
@@ -156,7 +154,8 @@
     if (typeof value !== "string") return fallback;
 
     const trimmed = value.trim();
-    const match = /^(linear-gradient|radial-gradient)\(([#(),.%\sa-zA-Z0-9+-]+)\)$/.exec(trimmed);
+    if (/\/\*|\*\//.test(trimmed)) return fallback;
+    const match = /^(linear-gradient|radial-gradient)\(([#(),.%\sa-zA-Z0-9+\-/]+)\)$/.exec(trimmed);
     if (!match) return fallback;
     let depth = 0;
     for (let i = match[1].length; i < trimmed.length; i += 1) {
@@ -265,7 +264,7 @@
     }
 
     const parsed = Number(rawValue);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : normalizedFallback;
+    return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 10_000 ? parsed : normalizedFallback;
   }
 
   function normalizeBookmarkSearch(value) {
@@ -327,7 +326,10 @@
   function isBlogPageUrl(url = window.location.href) {
     try {
       const resolved = new URL(url, window.location.origin);
-      if (resolved.origin !== window.location.origin) {
+      if (
+        (resolved.protocol !== "http:" && resolved.protocol !== "https:")
+        || resolved.origin !== window.location.origin
+      ) {
         return false;
       }
 
@@ -383,7 +385,7 @@
       try {
         return new URL(document.referrer, window.location.origin).href;
       } catch (error) {
-        // Ignore invalid referrer and fall through to the default route.
+        // ignore invalid referrer
       }
     }
 

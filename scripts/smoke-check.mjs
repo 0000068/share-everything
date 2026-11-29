@@ -324,8 +324,11 @@ const skippedScanDirectories = new Set([
   ".claude",
   ".idea",
   ".vscode",
+  ".playwright-cli",
   "dist",
   ".output",
+  "output",
+  "tmp",
   "node_modules",
 ]);
 const skippedScanExtensions = new Set([".ico", ".jpeg", ".jpg", ".png", ".webp"]);
@@ -942,7 +945,7 @@ expectIncludes(releaseCheckJs, 'stopRunningChildren("SIGTERM")', "release check 
 expectIncludes(releaseCheckJs, "firstFailureResult || results.find", "release check should report the original failing child instead of a sibling killed during cleanup");
 expectNotIncludes(releaseCheckJs, "spawnSync", "release check should not serialize smoke and visual checks through spawnSync");
 expectIncludes(releaseCheckWorkflowYml, "concurrency:", "release workflow should cancel stale runs for the same ref");
-expectIncludes(releaseCheckWorkflowYml, "cancel-in-progress: true", "release workflow should cancel in-progress stale runs");
+expectIncludes(releaseCheckWorkflowYml, "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "release workflow should cancel stale PR runs without dropping main verification");
 expectIncludes(releaseCheckWorkflowYml, "timeout-minutes: 10", "release workflow should bound CI runtime");
 assert.equal(
   packageMetadata.engines?.node,
@@ -1000,7 +1003,7 @@ expectNotIncludes(releaseCheckWorkflowYml, "master", "release workflow should no
 expectIncludes(localServerJs, 'await loadDotEnvFile(path.join(rootDir, ".env"));', "local server should load .env before reading runtime configuration");
 expectIncludes(localServerJs, 'import { loadDotEnvFile } from "./lib/dotenv.mjs";', "local server should delegate .env parsing to the shared helper");
 const dotenvHelperJs = read("scripts/lib/dotenv.mjs");
-expectIncludes(dotenvHelperJs, "Object.prototype.hasOwnProperty.call(env, key)", "shared dotenv helper should not override shell-provided environment variables with .env values");
+expectIncludes(dotenvHelperJs, "preExistingKeys.has(key)", "shared dotenv helper should not override shell-provided environment variables with .env values while supporting duplicate keys");
 expectIncludes(localServerJs, '["/api/cover", "../api/cover.js"]', "local server should expose the cover thumbnail handler");
 expectIncludes(localServerJs, '["/api/robots", "../api/robots.js"]', "local server should expose the dynamic robots handler");
 expectIncludes(localServerJs, "write(payload)", "local server response shim should support streaming API handlers");
@@ -1010,8 +1013,8 @@ expectIncludes(localServerJs, "get finished()", "local server response shim shou
 expectIncludes(localServerJs, "removeListener(eventName, listener)", "local server response shim should allow request lifecycles to detach close listeners");
 expectIncludes(localServerJs, "function getApiHandler", "local server should lazy-load API handlers by route");
 expectNotIncludes(localServerJs, '["/api/post", require("../api/post.js")]', "local server should not eager-load every API handler at startup");
-expectIncludes(localServerJs, "function isDeniedStaticPath", "local server should centralize static denylist checks");
-expectIncludes(localServerJs, 'new Set(["api", "dist", "node_modules", "output", "scripts", "server", "tmp"])', "local server should deny source, build, and temporary directories from static serving");
+expectIncludes(localServerJs, "function isAllowedStaticPath", "local server should enforce a static allowlist mirroring build-static");
+expectIncludes(localServerJs, 'new Set(["js", "css", "assets"])', "local server should restrict static directories to shipped public assets");
 expectIncludes(localServerJs, 'segment.startsWith(".")', "local server should deny dotfiles including .env and .git paths");
 expectIncludes(localServerJs, 'url.pathname === "/robots.txt"', "local server should map robots.txt to the dynamic handler");
 expectIncludes(localServerJs, "VISUAL_REGRESSION_STATIC_TEMPLATES", "local server should expose static templates only for visual regression");
@@ -1189,7 +1192,7 @@ expectNotIncludes(postPageCss, "spa-route-entering", "post-page.css should not a
 expectIncludes(styleCss, "prefers-reduced-motion: reduce", "CSS should reduce ambient and route motion when the user requests it");
 expectIncludes(spaRouterJs, "pointerEvents = \"none\"", "SPA router should avoid interactions during route transitions");
 expectIncludes(spaRouterJs, "content.style.pointerEvents = \"\"", "SPA navigation recovery should restore interactions on the existing page");
-expectIncludes(spaRouterJs, "url: targetUrl.href,\n                signal: navigationController.signal", "SPA page loaders should receive the target URL and cancellation signal");
+assert.match(spaRouterJs, /url:\s*targetUrl\.href,\s*signal:\s*navigationController\.signal/, "SPA page loaders should receive the target URL and cancellation signal");
 expectNotIncludes(spaRouterJs, "window.location.href = getNavigationFallbackUrl", "SPA failures should keep the current page instead of forcing a second navigation");
 assert.ok(
   !spaRouterJs.includes("SHARED_RUNTIME_SCRIPT_NAMES"),
@@ -2605,10 +2608,10 @@ expectIncludes(apiPostJs, "insertBeforeEndTag", "article HTML route should centr
 expectNotIncludes(apiPostJs, "result !== html", "article HTML route should track replacement matches explicitly instead of comparing final strings");
 expectIncludes(apiPostJs, "resolveShareImageUrl(post.coverImage, defaultShareImageUrl, siteOrigin)", "article HTML route should resolve og:image against the site origin consistently");
 expectIncludes(apiPostJs, "../server/security-policy", "article HTML route should reuse the shared security policy builder");
-expectIncludes(apiPostJs, "createCspNonce", "article HTML route should generate a per-request CSP nonce for the response header even though current templates only contain inert data blocks");
-expectIncludes(apiPostJs, "applyHtmlSecurityHeaders(res, { scriptNonce })", "article HTML route should pass the generated nonce into the response header on the SSR success path");
-expectIncludes(apiPostJs, "applyHtmlSecurityHeaders", "article HTML route should emit CSP headers from the SSR function");
-expectNotIncludes(apiPostJs, "replaceContentSecurityPolicyMeta", "article HTML route should leave template CSP meta static while response headers carry CSP");
+expectNotIncludes(apiPostJs, "createCspNonce", "publicly CDN-cached article HTML route should not emit per-request CSP nonces");
+expectIncludes(apiPostJs, "applyHtmlSecurityHeaders(res)", "article HTML route should emit CSP headers from the SSR function without cached nonces");
+expectIncludes(apiPostJs, "stripContentSecurityPolicyMeta", "article HTML route should strip static CSP meta tags when sending authoritative HTTP CSP headers");
+expectNotIncludes(apiPostJs, "replaceContentSecurityPolicyMeta", "article HTML route should strip rather than rewrite template CSP meta tags");
 expectIncludes(postHtml, "<!--SSR_HEAD_META_START-->", "post template should mark the SSR-owned head metadata block explicitly");
 expectIncludes(postHtml, "<!--SSR_HEAD_META_END-->", "post template should keep a closing marker for the SSR-owned head metadata block");
 expectIncludes(postHtml, '<div id="postContent"', "post template should keep the postContent placeholder div for SSR replacement and client hydration");
@@ -2702,30 +2705,20 @@ expectIncludes(
   "script-src 'self'",
   "article HTML route should send CSP through the HTTP response header",
 );
-expectIncludes(
-  nonceHeaderFallbackRes.textBody,
-  '<meta http-equiv="Content-Security-Policy"',
-  "article HTML route should keep the static template CSP meta tag in the body",
-);
-assert.equal(
-  (nonceHeaderFallbackRes.textBody.match(/http-equiv="Content-Security-Policy"/g) || []).length,
-  1,
-  "article HTML route should preserve exactly one static CSP meta tag",
+expectNotIncludes(
+  nonceHeaderFallbackRes.getHeader("content-security-policy"),
+  "nonce-",
+  "article HTML route should not emit per-request nonces on cached SSR responses",
 );
 expectNotIncludes(
-  nonceHeaderFallbackRes.textBody.match(/<meta http-equiv="Content-Security-Policy"[^>]*>/)?.[0] || "",
-  "nonce-",
-  "article HTML route should not mirror response nonces into the CSP meta tag",
+  nonceHeaderFallbackRes.textBody,
+  'http-equiv="Content-Security-Policy"',
+  "article HTML route should strip the static template CSP meta tag so the HTTP CSP header is authoritative",
 );
 expectIncludes(
-  apiPostJs,
-  "const scriptNonce = createCspNonce();",
-  "SSR success path source should generate a per-request CSP nonce",
-);
-expectIncludes(
-  apiPostJs,
-  "applyHtmlSecurityHeaders(res, { scriptNonce })",
-  "SSR success path source should pass the generated nonce into the response header",
+  nonceHeaderFallbackRes.textBody,
+  'data-ssr-empty="not-found"',
+  "404 SSR fallback should mark #postEmpty so client post-page short-circuits without refetching /api/post-data",
 );
 
 const replacedHeadMeta = await apiPostHelpers.replaceHeadMeta(`<!doctype html><html><head>

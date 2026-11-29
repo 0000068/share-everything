@@ -224,6 +224,17 @@ export async function runLocalServerIntegrationChecks({ assert }) {
 
     const nestedPostResponse = await request(origin, "/posts/123456781234123412341234567890ab/extra");
     assert.equal(nestedPostResponse.statusCode, 404, "local server should reject non-canonical nested post routes");
+
+    const uppercaseTemplateRes = await request(origin, "/POST.HTML");
+    assert.notEqual(uppercaseTemplateRes.statusCode, 200, "local server must not leak private post.html via case variation");
+    const directoryRes = await request(origin, "/js");
+    assert.equal(directoryRes.statusCode, 404, "local server should return 404 rather than 500 for directory paths");
+    const nullByteRes = await request(origin, "/%00");
+    assert.equal(nullByteRes.statusCode, 400, "local server should reject NUL bytes in request paths");
+    const doubleSlashRes = await request(origin, "//evil.example/index.html");
+    assert.equal(doubleSlashRes.statusCode, 400, "local server should reject protocol-relative request targets");
+    const postStaticRes = await request(origin, "/index.html", { method: "POST" });
+    assert.equal(postStaticRes.statusCode, 405, "local server should reject POST on static HTML files");
   } finally {
     await stopServer(child);
   }

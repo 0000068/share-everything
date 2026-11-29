@@ -23,6 +23,8 @@ function createBookmarkHarness(entries, {
   const localStorage = createStorageMock({
     [BOOKMARK_KEY]: JSON.stringify(entries),
   });
+  const windowListeners = new Map();
+  const dispatchedEvents = [];
   const harness = loadBrowserScript("js/bookmark.js", {
     localStorage,
     window: {
@@ -30,8 +32,15 @@ function createBookmarkHarness(entries, {
         escape: (value) => String(value),
       },
       CustomEvent: BookmarkCustomEvent,
-      addEventListener: () => {},
-      dispatchEvent: () => true,
+      addEventListener: (type, handler) => {
+        const list = windowListeners.get(type) || [];
+        list.push(handler);
+        windowListeners.set(type, list);
+      },
+      dispatchEvent: (event) => {
+        dispatchedEvents.push(event);
+        return true;
+      },
       NotionAPI: {
         getPostSummary,
         getPost,
@@ -57,6 +66,11 @@ function createBookmarkHarness(entries, {
   });
 
   return {
+    dispatchedEvents,
+    dispatchStorageEvent: (event) => {
+      (windowListeners.get("storage") || []).forEach((handler) => handler(event));
+    },
+    localStorage,
     manager: harness.window.BookmarkManager,
     readPersisted: () => JSON.parse(localStorage.getItem(BOOKMARK_KEY)),
     writePersisted: (nextEntries) => {
@@ -306,6 +320,91 @@ async function runBookmarkRotationChecks() {
     1,
     "legacy UUID aliases should collapse to one in-memory bookmark during migration",
   );
+
+  let permanent404Fetches = 0;
+  const deletedBookmark = {
+    ...staleEntry,
+    id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  };
+  const permanent404Harness = createBookmarkHarness([deletedBookmark], {
+    async getPost() {
+      permanent404Fetches += 1;
+      throw Object.assign(new Error("Not found"), { status: 404 });
+    },
+  });
+  await permanent404Harness.manager.hydrateMissingMetadata();
+  assert.equal(permanent404Fetches, 1);
+  assert.equal(
+    permanent404Harness.manager.hasStaleMetadata(),
+    false,
+    "permanently 404 bookmarks should not trigger endless hydration retry loops",
+  );
+  await permanent404Harness.manager.hydrateMissingMetadata();
+  assert.equal(permanent404Fetches, 1, "permanently 404 bookmarks should not be refetched in the same session");
+
+  const clearEventHarness = createBookmarkHarness([persistentEntry]);
+  assert.equal(clearEventHarness.manager.getAll().length, 1);
+  clearEventHarness.localStorage.clear();
+  clearEventHarness.dispatchStorageEvent({ key: null });
+  assert.equal(clearEventHarness.manager.getAll().length, 0, "storage event with key === null should clear cached bookmarks");
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  assert.ok(
+    clearEventHarness.dispatchedEvents.some((event) => event.type === "bookmarks:updated"),
+    "storage clear event should notify listeners of bookmark changes",
+  );
+
+  const olderSummaryEntry = {
+    ...persistentEntry,
+    id: "older-summary-loop-check",
+    coverImageSignature: currentSignature,
+    metadataRefreshedAt: now,
+  };
+  let olderSummaryGetPostCalls = 0;
+  const olderSummaryStorage = createStorageMock({
+    [BOOKMARK_KEY]: JSON.stringify([olderSummaryEntry]),
+  });
+  const olderSummaryHarness = loadBrowserScript("js/bookmark.js", {
+    localStorage: olderSummaryStorage,
+    window: {
+      CSS: { escape: (value) => String(value) },
+      CustomEvent: BookmarkCustomEvent,
+      addEventListener: () => {},
+      dispatchEvent: () => true,
+      NotionAPI: {
+        getPostSummary: () => ({
+          id: olderSummaryEntry.id,
+          coverImage,
+          coverImageSignature: oldSignature,
+        }),
+        getPostSummarySnapshot: () => ({
+          summary: { id: olderSummaryEntry.id, coverImage, coverImageSignature: oldSignature },
+          timestamp: now - 5_000,
+        }),
+        getPost: async () => {
+          olderSummaryGetPostCalls += 1;
+          return null;
+        },
+      },
+      SiteUtils: {
+        resolveDisplayImageUrl: (value) => (typeof value === "string" && value.startsWith("https://") ? value : null),
+        sanitizeImageUrl: () => null,
+        sanitizeCoverBackground: (value) => value,
+        normalizeImageProxySignature: (value) => (typeof value === "string" ? value.trim() : ""),
+        normalizePostId: () => null,
+      },
+    },
+  });
+  assert.equal(
+    olderSummaryHarness.window.BookmarkManager.hasStaleMetadata(),
+    false,
+    "a cached NotionAPI summary older than bookmark.metadataRefreshedAt must not mark a fresher bookmark stale",
+  );
+  assert.equal(
+    await olderSummaryHarness.window.BookmarkManager.hydrateMissingMetadata(),
+    false,
+    "older cached summaries must not trigger no-op hydration writes or re-render loops",
+  );
+  assert.equal(olderSummaryGetPostCalls, 0);
 }
 
 export { runBookmarkRotationChecks };

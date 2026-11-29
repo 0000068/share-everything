@@ -7,7 +7,11 @@ const { readPositiveIntegerEnv } = require("./request-guard");
 const { createAbortError, waitForPromiseWithSignal } = require("./request-lifecycle");
 
 function readNonNegativeEnvInteger(key, fallback) {
-  const value = Number(process.env[key]);
+  const raw = process.env[key];
+  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) {
+    return fallback;
+  }
+  const value = Number(raw);
   return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 }
 
@@ -144,18 +148,12 @@ function isBlockedIpv6Address(address) {
     && segments.slice(3, 6).every((segment) => segment === 0);
   const is6to4 = segments[0] === 0x2002;
 
-  if (isIpv4Mapped || isIpv4Compatible || isWellKnownNat64 || isLocalNat64) {
-    return isBlockedIpv4Address(getIpv4AddressFromIpv6Tail(segments));
+  if (isLocalNat64 || isIpv4Compatible || is6to4) {
+    return true;
   }
 
-  if (is6to4) {
-    const embeddedIpv4 = [
-      (segments[1] >> 8) & 0xff,
-      segments[1] & 0xff,
-      (segments[2] >> 8) & 0xff,
-      segments[2] & 0xff,
-    ].join(".");
-    return isBlockedIpv4Address(embeddedIpv4);
+  if (isIpv4Mapped || isWellKnownNat64) {
+    return isBlockedIpv4Address(getIpv4AddressFromIpv6Tail(segments));
   }
 
   const isOutsideGlobalUnicast = (segments[0] & 0xe000) !== 0x2000;
@@ -185,8 +183,11 @@ function isBlockedIpv6Address(address) {
 }
 
 function isBlockedIpAddress(address) {
-  const normalizedAddress = normalizeHostname(address);
-  return isBlockedIpv4Address(normalizedAddress) || isBlockedIpv6Address(normalizedAddress);
+  const normalizedAddress = normalizeHostname(address).replace(/%.*$/, "");
+  const family = net.isIP(normalizedAddress);
+  if (family === 4) return isBlockedIpv4Address(normalizedAddress);
+  if (family === 6) return isBlockedIpv6Address(normalizedAddress);
+  return true;
 }
 
 function isBlockedImageHost(hostname) {
@@ -198,7 +199,10 @@ function isBlockedImageHost(hostname) {
     || normalizedHostname.endsWith(".localhost")
     || normalizedHostname.endsWith(".home.arpa")
   ) return true;
-  return isBlockedIpAddress(normalizedHostname);
+  if (net.isIP(normalizedHostname.replace(/%.*$/, "")) !== 0 || normalizedHostname.includes(":")) {
+    return isBlockedIpAddress(normalizedHostname);
+  }
+  return false;
 }
 
 function getDnsLookup() {
@@ -221,13 +225,13 @@ function createImageProxyError(message, status, cause) {
 }
 
 function normalizeResolvedAddressRecord(record) {
-  const address = typeof record === "string" ? record : record?.address;
-  const detectedFamily = typeof address === "string" ? net.isIP(address) : 0;
-  const family = Number(typeof record === "string" ? detectedFamily : record?.family || detectedFamily);
+  const rawAddress = typeof record === "string" ? record : record?.address;
+  if (typeof rawAddress !== "string") return null;
+  const cleanedAddress = normalizeHostname(rawAddress).replace(/%.*$/, "");
+  const detectedFamily = net.isIP(cleanedAddress);
+  if (detectedFamily !== 4 && detectedFamily !== 6) return null;
 
-  return typeof address === "string" && family > 0
-    ? { address: normalizeHostname(address), family }
-    : null;
+  return { address: cleanedAddress, family: detectedFamily };
 }
 
 async function resolvePublicImageHost(hostname, { signal } = {}) {
@@ -318,18 +322,48 @@ function createResponseHeaders(headers = {}) {
   };
 }
 
-function collectResponseBuffer(response, maxBytes, cleanup) {
+function collectResponseBuffer(response, maxBytes, cleanup, { signal, streamState } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let totalBytes = 0;
     let settled = false;
 
+    const onSignalAbort = () => {
+      const error = signal.reason || createAbortError("Image request aborted", "image_request_aborted");
+      response.destroy?.(error);
+      settle(reject, error);
+    };
+
     function settle(callback, value) {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener?.("abort", onSignalAbort);
       cleanup();
       callback(value);
     }
+
+    if (streamState?.error || response.errored) {
+      settle(reject, streamState?.error || response.errored);
+      return;
+    }
+    if (signal?.aborted) {
+      onSignalAbort();
+      return;
+    }
+    if (streamState?.aborted) {
+      settle(reject, createImageProxyError("Image response was interrupted", 502));
+      return;
+    }
+    if ((streamState?.closed || response.destroyed || response.closed) && !response.readableEnded) {
+      settle(reject, createImageProxyError("Image response closed before completion", 502));
+      return;
+    }
+    if (response.readableEnded) {
+      settle(resolve, Buffer.alloc(0));
+      return;
+    }
+
+    signal?.addEventListener?.("abort", onSignalAbort, { once: true });
 
     response.on("data", (chunk) => {
       if (settled) return;
@@ -357,12 +391,12 @@ function collectResponseBuffer(response, maxBytes, cleanup) {
   });
 }
 
-function createImageResponse(response, cleanup) {
+function createImageResponse(response, cleanup, { signal, streamState } = {}) {
   let bodyBufferPromise = null;
 
   function readBuffer(maxBytes = Number.POSITIVE_INFINITY) {
     if (!bodyBufferPromise) {
-      bodyBufferPromise = collectResponseBuffer(response, maxBytes, cleanup);
+      bodyBufferPromise = collectResponseBuffer(response, maxBytes, cleanup, { signal, streamState });
     }
     return bodyBufferPromise;
   }
@@ -372,6 +406,7 @@ function createImageResponse(response, cleanup) {
     status: Number(response.statusCode) || 0,
     headers: createResponseHeaders(response.headers),
     stream: response,
+    streamState,
     cleanup,
     readBuffer,
     discardBody() {
@@ -425,9 +460,23 @@ function requestImage(source, { signal, method = "GET" } = {}) {
           callback(null, source.resolvedHost.address, source.resolvedHost.family);
         },
       }, (incomingResponse) => {
+        const streamState = { error: null, closed: false, aborted: false };
+        incomingResponse.on?.("error", (error) => {
+          if (!streamState.error) streamState.error = error;
+        });
+        incomingResponse.on?.("aborted", () => {
+          streamState.aborted = true;
+        });
+        incomingResponse.on?.("close", () => {
+          streamState.closed = true;
+        });
+        if (settled || signal?.aborted) {
+          incomingResponse.destroy?.();
+          return;
+        }
         response = incomingResponse;
         settled = true;
-        resolve(createImageResponse(incomingResponse, cleanup));
+        resolve(createImageResponse(incomingResponse, cleanup, { signal, streamState }));
       });
     } catch (error) {
       cleanup();

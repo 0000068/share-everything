@@ -94,7 +94,7 @@ function expectStaticGradientTitle(assert, source, selector, label) {
     "white-space": "nowrap",
     "overflow-wrap": "normal",
     "word-break": "normal",
-    "font-size": "2.44rem",
+    "font-size": "clamp(1.95rem, 9.2vw, 2.44rem)",
     "line-height": "1.2",
     "letter-spacing": "0",
     "background-size": "100% auto",
@@ -283,7 +283,7 @@ export function runMobileLayoutChecks(context) {
     "padding": "10px 58px 10px 16px",
   }, "narrow-viewport home search field");
   expectDeclarations(assert, compactViewportStyle, ".hero-title", {
-    "font-size": "2.44rem",
+    "font-size": "clamp(1.95rem, 9.2vw, 2.44rem)",
     "letter-spacing": "0",
   }, "compact-viewport home");
   expectDeclarations(assert, compactViewportStyle, ".hero-search input", {

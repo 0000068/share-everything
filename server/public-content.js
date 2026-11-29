@@ -43,11 +43,11 @@ function applyPublicErrorHeaders(res, error) {
       res.removeHeader?.(name);
     });
     res.setHeader("Content-Type", "application/json; charset=utf-8");
-  }
-  res.setHeader("Cache-Control", "no-store");
-  const retryAfter = readRetryAfter(error);
-  if (retryAfter) {
-    res.setHeader("Retry-After", retryAfter);
+    res.setHeader("Cache-Control", "no-store");
+    const retryAfter = readRetryAfter(error);
+    if (retryAfter) {
+      res.setHeader("Retry-After", retryAfter);
+    }
   }
 }
 

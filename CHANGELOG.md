@@ -2,6 +2,27 @@
 
 All notable changes to this project are tracked here.
 
+## 8.15.0 - 2026-11-29
+
+全量深度审查修复与全链路加固
+
+- **服务端流安全、SSRF、缓存与安全头加固**：
+  - `server/image-proxy.js` 与 `api/image.js` 在收到上游响应瞬间即挂载早期 `error`/`aborted`/`close` 状态监听并向流式管道透传请求 `signal`，杜绝窗口期内未捕获 `EventEmitter` 崩溃与断连挂起；封禁非标准端口、IPv6 本地 NAT64（`64:ff9b:1::/48`）、IPv4 兼容地址（`::/96`）与 6to4（`2002::/16`），并对非 IP 输入 fail-closed；`readNonNegativeEnvInteger` 拒绝空串回退默认值。
+  - `server/image-source-policy.js` 为封面与正文图片签名引入端点域隔离（`cover` / `block`，向后兼容 `image`），`api/cover.js` 拒绝正文 `block` 签名重放至 Sharp 转码端点并将输入像素上限降至 `24,000,000`、对格式字典使用自有属性校验。
+  - `api/post.js` 移除公开 CDN 缓存 SSR 响应中的每请求 CSP nonce 并通过 `stripContentSecurityPolicyMeta` 剥离静态 `<meta>` CSP，确保 HTTP CSP 响应头为唯一权威策略；将 `createRequestLifecycle` 提前至模板读取前；为 `api/post.js` 与 `api/post-data.js` 增设单实例客户端限流（默认 120 req/min）；`api/robots.js` 与 `api/sitemap.js` 拒绝任意冗余查询参数防止 CDN 缓存碎片化。
+  - `server/post-service.js` 在全量摘要缓存命中时直接内存过滤，避免按分类重复缓存 24 份数据集，并修复未知分类缓存污染与冷/热回退分歧；`server/cache-store.js` 阻止 `createSingleFlight().get()` 暴露已取消任务并优先淘汰无错误冷却的空闲槽位；`server/block-service.js` 跳过 `child_page`/`child_database` 递归；`server/request-guard.js` 在非 Vercel 环境优先使用 `req.socket.remoteAddress` 防 `X-Forwarded-For` 伪造；`server/request-lifecycle.js` 识别预中止请求；`server/public-content.js` 将错误缓存头移入 `!res.headersSent` 保护；`server/notion-config.js` 拒绝空白与布尔值环境变量 coercion。
+- **前端路由、引导、安全白名单与 LaTeX/MathML 修复**：
+  - `js/notion-content-url.js`、`js/site-utils.js`、`js/blog-bootstrap.js` 与 `js/spa-router.js` 全面拦截同源 `blob:` URL 绕过；收紧 YouTube/Bilibili 嵌入白名单并支持 `player.vimeo.com/video/:id`；`sanitizeCoverBackground` 放行 CSS Color 4 `/` 透明度语法并拒绝注释标记；`normalizePageNumber` 对齐 `10,000` 上限。
+  - `js/spa-router.js` 识别渲染态 SSR 404 文章页避免二次拉取与误弹网络错误提示，修复同页带 hash 的 `hardNavigateOnce` 刷新、hash-only `popstate` 中止在途导航、退出动画与 HTML 抓取并行（尊重 `prefers-reduced-motion`），并在 `<=768px` 跳过 `#spa-content` transform 防止移动端固定顶栏抖动。
+  - `js/blog-page.js` 不再在 300ms 搜索防抖中改写输入框值（避免吞空格与打断 IME），并在筛选/分页/hash 切换时清理定时器；`js/bookmark.js` 对 404/400 永久失效书签停止 60s 无限轮询、正确响应 `localStorage.clear()` 的 `storage` 事件、复用摘要真实时间戳并导出 `NotionAPI.getPostSummarySnapshot`；`js/notion-api.js` 跳过已失败/取消的 bootstrap 且写入文章详情时不覆盖已有分类色卡。
+  - `js/common.js`、`js/ui-effects.js`、`js/runtime-core.js` 与 `js/post-page.js` 修复粒子速度卡滞/后台定时器泄漏/同配置重随机、`post-header` 点击误触发波纹、`cleanupTemporaryFocus` 竞态与 `PageProgress.finish` rAF 泄漏。
+  - `js/notion-content.js` 加固 LaTeX 解析器（空上下标不吞 `}`、嵌套 `[` `]` 可选参数、`cases` 左侧大括号、`array` 列格式与 `\\[6pt]` 清理、`\limits`/`\nolimits`、无花括号数学变体及多 `$...$` 片段安全识别）。
+- **样式、排版、无障碍与关键资源预算**：
+  - `post.html` 将 `#fabBookmark` 与 `#postStatus` 移出带动画 transform 的 `#pageWrapper`，恢复文章页悬浮收藏按钮视口固定；`css/style.css` 将 `@keyframes pageFadeIn` 终态改为 `transform: none` 并共享 `@keyframes fabBounce`。
+  - 修复 `.page-title` / `.post-title` 下伸字母裁切与选中态可读性；移动端 `.hero-title` 改为流式 `clamp(1.95rem, 9.2vw, 2.44rem)`；移动端搜索输入框升至 `1rem` 防止 iOS 自动缩放；补全键盘 `:focus-visible` 焦点环与装饰性 SVG `aria-hidden="true"`；为 `.post-math-inline`/`.post-math-display` 启用标准 MathML `display`；扁平化 `js/bookmark.js`/`js/notion-api.js`/`js/spa-router.js` 冗余双重 IIFE，为 `blog.html` 回收约 5 KiB 预算余量。
+- **工具链、开发服务器、CI 与文档**：
+  - `scripts/local-server.mjs` 加固大小写不敏感路径隔离、静态目录返回 404、拒绝 NUL 字节与协议相对路径、静态路由限定 `GET`/`HEAD`；`scripts/build-static.mjs` 与 `scripts/lib/asset-fingerprint.mjs` 改为有序全量拷贝与真实递归扫描；`scripts/inject-site-meta.mjs` 修复连续缺失 meta 标签插入覆盖；`scripts/lib/dotenv.mjs`、`scripts/lib/pixel-diff.mjs`、`scripts/visual-regression.mjs`（RFC 6455 分片帧与断连清理）、`scripts/release-check.mjs`、`.gitattributes`、`eslint.config.mjs`、`.github/workflows/release-check.yml`、`README.md` 与 `SITE_ARCHITECTURE.md` 全量对齐。
+
 ## 8.14.2 - 2026-11-29
 
 深度对抗审查安全与边界加固

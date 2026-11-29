@@ -351,6 +351,7 @@
     dot: ".",
   });
   const MATH_ENVIRONMENT_DELIMITERS = Object.freeze({
+    cases: ["{", ""],
     pmatrix: ["(", ")"],
     bmatrix: ["[", "]"],
     Bmatrix: ["{", "}"],
@@ -369,12 +370,16 @@
 
   function normalizeLatexExpression(expression) {
     let source = String(expression || "").trim();
-    if ((source.startsWith("$$") && source.endsWith("$$")) || (source.startsWith("\\[") && source.endsWith("\\]"))) {
+    if ((source.startsWith("$$") && source.endsWith("$$") && source.length >= 4)
+      || (source.startsWith("\\[") && source.endsWith("\\]") && source.length >= 4)) {
       source = source.slice(2, -2).trim();
-    } else if (source.startsWith("\\(") && source.endsWith("\\)")) {
+    } else if (source.startsWith("\\(") && source.endsWith("\\)") && source.length >= 4) {
       source = source.slice(2, -2).trim();
-    } else if (source.startsWith("$") && source.endsWith("$")) {
-      source = source.slice(1, -1).trim();
+    } else if (source.startsWith("$") && source.endsWith("$") && source.length >= 2) {
+      const inner = source.slice(1, -1);
+      if (findUnescapedToken(inner, "$", 0) === -1) {
+        source = inner.trim();
+      }
     }
 
     return source;
@@ -477,6 +482,8 @@
           if (delimiter === "\\\\" && braceDepth === 0 && envDepth === 0) {
             parts.push(text.slice(partStart, index));
             index += 2;
+            const spacingMatch = /^\s*\[[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|px|em|ex|cm|mm|in|pc|bp|dd|cc|sp|mu)\s*\]/i.exec(text.slice(index));
+            if (spacingMatch) index += spacingMatch[0].length;
             partStart = index;
             continue;
           }
@@ -573,8 +580,11 @@
     return parseLatexSequence(state);
   }
 
-  function parseLatexRequiredArgument(state) {
+  function parseLatexRequiredArgument(state, stopCharacter = "") {
     skipLatexSpaces(state);
+    if (stopCharacter && state.source[state.index] === stopCharacter) {
+      return wrapMathRow("");
+    }
     if (state.source[state.index] === "{") {
       state.index += 1;
       const html = parseLatexSequence(state, "}");
@@ -582,28 +592,35 @@
       return wrapMathRow(html);
     }
 
-    return parseLatexAtom(state, { singleToken: true }) || wrapMathRow("");
+    return parseLatexAtom(state, { singleToken: true, stopCharacter }) || wrapMathRow("");
   }
 
-  function parseLatexScriptArgument(state) {
-    skipLatexSpaces(state);
-    if (state.source[state.index] === "{") {
-      state.index += 1;
-      const html = parseLatexSequence(state, "}");
-      if (state.source[state.index] === "}") state.index += 1;
-      return wrapMathRow(html);
-    }
-
-    return parseLatexAtom(state, { singleToken: true }) || wrapMathRow("");
+  function parseLatexScriptArgument(state, stopCharacter = "") {
+    return parseLatexRequiredArgument(state, stopCharacter);
   }
 
   function parseLatexOptionalArgument(state) {
     skipLatexSpaces(state);
     if (state.source[state.index] !== "[") return "";
     state.index += 1;
-    const html = parseLatexSequence(state, "]");
+    let depth = 1;
+    const start = state.index;
+    while (state.index < state.source.length && depth > 0) {
+      const ch = state.source[state.index];
+      if (ch === "\\") {
+        state.index += 2;
+        continue;
+      }
+      if (ch === "[") depth += 1;
+      else if (ch === "]") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+      state.index += 1;
+    }
+    const raw = state.source.slice(start, state.index);
     if (state.source[state.index] === "]") state.index += 1;
-    return wrapMathRow(html);
+    return wrapMathRow(parseLatexFragment(raw, state.depth));
   }
 
   function findUnescapedToken(source, token, startIndex) {
@@ -617,40 +634,64 @@
     return -1;
   }
 
+  function findNextEnvironmentCommand(source, startIndex, commandName, environmentName) {
+    let cursor = startIndex;
+    const needle = `\\${commandName}`;
+    while (cursor < source.length) {
+      const matchIndex = source.indexOf(needle, cursor);
+      if (matchIndex === -1) return null;
+      if (countPrecedingBackslashes(source, matchIndex) % 2 === 0) {
+        const afterCmd = matchIndex + needle.length;
+        if (afterCmd < source.length && isLatexLetter(source[afterCmd])) {
+          cursor = afterCmd;
+          continue;
+        }
+        const temp = { source, index: afterCmd };
+        const parsedName = readRawLatexGroup(temp).trim();
+        if (parsedName === environmentName) {
+          return { start: matchIndex, end: temp.index };
+        }
+      }
+      cursor = matchIndex + 1;
+    }
+    return null;
+  }
+
   function findMatchingEnvironmentEnd(source, startIndex, environmentName) {
-    const beginToken = `\\begin{${environmentName}}`;
-    const endToken = `\\end{${environmentName}}`;
     let depth = 1;
     let cursor = startIndex;
 
     while (cursor < source.length) {
-      const nextBegin = findUnescapedToken(source, beginToken, cursor);
-      const nextEnd = findUnescapedToken(source, endToken, cursor);
-      if (nextEnd === -1) return -1;
+      const nextBegin = findNextEnvironmentCommand(source, cursor, "begin", environmentName);
+      const nextEnd = findNextEnvironmentCommand(source, cursor, "end", environmentName);
+      if (!nextEnd) return null;
 
-      if (nextBegin !== -1 && nextBegin < nextEnd) {
+      if (nextBegin && nextBegin.start < nextEnd.start) {
         depth += 1;
-        cursor = nextBegin + beginToken.length;
+        cursor = nextBegin.end;
       } else {
         depth -= 1;
         if (depth === 0) return nextEnd;
-        cursor = nextEnd + endToken.length;
+        cursor = nextEnd.end;
       }
     }
 
-    return -1;
+    return null;
   }
 
   function parseLatexEnvironment(command, state) {
-    const environmentName = readRawLatexGroup(state);
+    const environmentName = readRawLatexGroup(state).trim();
     if (!environmentName) return createMathIdentifier(command);
 
-    const endToken = `\\end{${environmentName}}`;
-    const endIndex = findMatchingEnvironmentEnd(state.source, state.index, environmentName);
-    if (endIndex === -1) return createMathIdentifier(environmentName);
+    if (environmentName === "array") {
+      readRawLatexGroup(state);
+    }
 
-    const body = state.source.slice(state.index, endIndex);
-    state.index = endIndex + endToken.length;
+    const endMatch = findMatchingEnvironmentEnd(state.source, state.index, environmentName);
+    if (!endMatch) return createMathIdentifier(environmentName);
+
+    const body = state.source.slice(state.index, endMatch.start);
+    state.index = endMatch.end;
     const rows = splitLatexRows(body);
     const tableHtml = `<mtable>${rows.map((row) => `<mtr>${splitLatexCells(row).map((cell) => `<mtd>${wrapMathRow(parseLatexFragment(cell, state.depth))}</mtd>`).join("")}</mtr>`).join("")}</mtable>`;
     const delimiters = hasOwn(MATH_ENVIRONMENT_DELIMITERS, environmentName)
@@ -658,26 +699,48 @@
       : null;
     if (!delimiters) return tableHtml;
 
-    return `<mrow>${createMathOperator(delimiters[0])}${tableHtml}${createMathOperator(delimiters[1])}</mrow>`;
+    const openHtml = delimiters[0] ? createMathOperator(delimiters[0]) : "";
+    const closeHtml = delimiters[1] ? createMathOperator(delimiters[1]) : "";
+    return `<mrow>${openHtml}${tableHtml}${closeHtml}</mrow>`;
   }
 
-  function parseLatexCommand(state) {
+  function parseLatexVariantArgument(state, variant, stopCharacter = "") {
+    skipLatexSpaces(state);
+    if (state.source[state.index] === "{") {
+      const raw = readRawLatexGroup(state);
+      if (!/[\\{}^_]/.test(raw)) {
+        return createMathIdentifier(raw, ` mathvariant="${variant}"`);
+      }
+      return `<mstyle mathvariant="${variant}">${wrapMathRow(parseLatexFragment(raw, state.depth))}</mstyle>`;
+    }
+    if (stopCharacter && state.source[state.index] === stopCharacter) {
+      return createMathIdentifier("", ` mathvariant="${variant}"`);
+    }
+    const token = parseLatexAtom(state, { singleToken: true, stopCharacter });
+    return token ? `<mstyle mathvariant="${variant}">${token}</mstyle>` : createMathIdentifier("", ` mathvariant="${variant}"`);
+  }
+
+  function parseLatexCommand(state, stopCharacter = "") {
     enterLatexParseDepth(state);
     try {
       const command = readLatexCommand(state);
       if (!command) return "";
+
+      if (command === "limits" || command === "nolimits") {
+        return "";
+      }
 
       if (LATEX_SPACING_COMMANDS.has(command)) {
         return command === "!" ? "" : '<mspace width="0.22em"></mspace>';
       }
 
       if (command === "frac" || command === "dfrac" || command === "tfrac") {
-        return `<mfrac>${parseLatexRequiredArgument(state)}${parseLatexRequiredArgument(state)}</mfrac>`;
+        return `<mfrac>${parseLatexRequiredArgument(state, stopCharacter)}${parseLatexRequiredArgument(state, stopCharacter)}</mfrac>`;
       }
 
       if (command === "sqrt") {
         const indexHtml = parseLatexOptionalArgument(state);
-        const radicand = parseLatexRequiredArgument(state);
+        const radicand = parseLatexRequiredArgument(state, stopCharacter);
         return indexHtml ? `<mroot>${radicand}${indexHtml}</mroot>` : `<msqrt>${radicand}</msqrt>`;
       }
 
@@ -686,26 +749,23 @@
       }
 
       if (command === "mathrm" || command === "operatorname") {
-        return createMathIdentifier(readRawLatexGroup(state), ' mathvariant="normal"');
+        return parseLatexVariantArgument(state, "normal", stopCharacter);
       }
 
       if (hasOwn(LATEX_MATH_VARIANTS, command)) {
-        return createMathIdentifier(
-          readRawLatexGroup(state),
-          ` mathvariant="${LATEX_MATH_VARIANTS[command]}"`,
-        );
+        return parseLatexVariantArgument(state, LATEX_MATH_VARIANTS[command], stopCharacter);
       }
 
       if (command === "overline") {
-        return `<mover accent="true">${parseLatexRequiredArgument(state)}<mo stretchy="true">‾</mo></mover>`;
+        return `<mover accent="true">${parseLatexRequiredArgument(state, stopCharacter)}<mo stretchy="true">‾</mo></mover>`;
       }
 
       if (command === "underline") {
-        return `<munder accentunder="true">${parseLatexRequiredArgument(state)}<mo stretchy="true">_</mo></munder>`;
+        return `<munder accentunder="true">${parseLatexRequiredArgument(state, stopCharacter)}<mo stretchy="true">_</mo></munder>`;
       }
 
       if (command === "boxed") {
-        return `<menclose notation="box">${parseLatexRequiredArgument(state)}</menclose>`;
+        return `<menclose notation="box">${parseLatexRequiredArgument(state, stopCharacter)}</menclose>`;
       }
 
       if (command === "begin") {
@@ -714,15 +774,16 @@
 
       if (command === "left" || command === "right" || command === "big" || command === "Big" || command === "bigg" || command === "Bigg") {
         skipLatexSpaces(state);
+        if (stopCharacter && state.source[state.index] === stopCharacter) return "";
         if (state.source[state.index] === ".") {
           state.index += 1;
           return "";
         }
-        return parseLatexAtom(state);
+        return parseLatexAtom(state, { stopCharacter });
       }
 
       if (hasOwn(LATEX_ACCENTS, command)) {
-        return `<mover>${parseLatexRequiredArgument(state)}${createMathOperator(LATEX_ACCENTS[command])}</mover>`;
+        return `<mover>${parseLatexRequiredArgument(state, stopCharacter)}${createMathOperator(LATEX_ACCENTS[command])}</mover>`;
       }
 
       if (hasOwn(LATEX_DELIMITER_COMMANDS, command)) {
@@ -742,8 +803,12 @@
         return '<mspace linebreak="newline"></mspace>';
       }
 
-      if (command === "&") {
-        return createMathOperator("&");
+      if (command === "|") {
+        return createMathOperator("‖");
+      }
+
+      if (command === "{" || command === "}" || command === "&") {
+        return createMathOperator(command);
       }
 
       return createMathIdentifier(command);
@@ -752,13 +817,13 @@
     }
   }
 
-  function parseLatexAtom(state, { singleToken = false } = {}) {
+  function parseLatexAtom(state, { singleToken = false, stopCharacter = "" } = {}) {
     skipLatexSpaces(state);
     const character = state.source[state.index];
-    if (!character) return "";
+    if (!character || (stopCharacter && character === stopCharacter)) return "";
 
     if (character === "\\") {
-      return parseLatexCommand(state);
+      return parseLatexCommand(state, stopCharacter);
     }
 
     if (character === "{") {
@@ -768,11 +833,20 @@
       return wrapMathRow(html);
     }
 
-    if (isLatexDigit(character) || (character === "." && isLatexDigit(state.source[state.index + 1]))) {
+    if (isLatexDigit(character) || (!singleToken && character === "." && isLatexDigit(state.source[state.index + 1]))) {
       const start = state.index;
+      let hasDot = character === ".";
       state.index += 1;
-      while (!singleToken && state.index < state.source.length && /[0-9.]/.test(state.source[state.index])) {
-        state.index += 1;
+      while (!singleToken && state.index < state.source.length) {
+        const next = state.source[state.index];
+        if (isLatexDigit(next)) {
+          state.index += 1;
+        } else if (next === "." && !hasDot && isLatexDigit(state.source[state.index + 1])) {
+          hasDot = true;
+          state.index += 1;
+        } else {
+          break;
+        }
       }
       return `<mn>${escapeHtml(state.source.slice(start, state.index))}</mn>`;
     }
@@ -782,23 +856,29 @@
     return createMathOperator(character);
   }
 
-  function applyLatexScripts(state, baseHtml) {
-    let subscriptHtml = "";
-    let superscriptHtml = "";
+  function applyLatexScripts(state, baseHtml, stopCharacter = "") {
+    const subscripts = [];
+    const superscripts = [];
 
     while (state.index < state.source.length) {
       skipLatexSpaces(state);
       const marker = state.source[state.index];
+      if (marker === "\\" && /^\\(?:no)?limits(?![A-Za-z])/.test(state.source.slice(state.index))) {
+        readLatexCommand(state);
+        continue;
+      }
       if (marker !== "_" && marker !== "^") break;
       state.index += 1;
-      const argument = parseLatexScriptArgument(state);
+      const argument = parseLatexScriptArgument(state, stopCharacter);
       if (marker === "_") {
-        subscriptHtml = argument;
+        subscripts.push(argument);
       } else {
-        superscriptHtml = argument;
+        superscripts.push(argument);
       }
     }
 
+    const subscriptHtml = subscripts.length > 1 ? wrapMathRow(subscripts.join("")) : (subscripts[0] || "");
+    const superscriptHtml = superscripts.length > 1 ? wrapMathRow(superscripts.join("")) : (superscripts[0] || "");
     if (subscriptHtml && superscriptHtml) return `<msubsup>${baseHtml}${subscriptHtml}${superscriptHtml}</msubsup>`;
     if (subscriptHtml) return `<msub>${baseHtml}${subscriptHtml}</msub>`;
     if (superscriptHtml) return `<msup>${baseHtml}${superscriptHtml}</msup>`;
@@ -813,8 +893,8 @@
         skipLatexSpaces(state);
         if (state.index >= state.source.length) break;
         if (stopCharacter && state.source[state.index] === stopCharacter) break;
-        const atom = parseLatexAtom(state);
-        if (atom) nodes.push(applyLatexScripts(state, atom));
+        const atom = parseLatexAtom(state, { stopCharacter });
+        if (atom) nodes.push(applyLatexScripts(state, atom, stopCharacter));
       }
       return nodes.join("");
     } finally {
@@ -880,11 +960,11 @@
   }
 
   function buildHeadingAnchorId(blockId, fallbackText) {
-    const source = typeof blockId === "string" && blockId.trim()
-      ? blockId.trim()
-      : slugifyText(fallbackText) || "section";
+    const sanitize = (text) => String(text || "").replace(/[^a-z0-9\u4e00-\u9fff-]+/gi, "-").replace(/^-+|-+$/g, "");
+    const fromId = typeof blockId === "string" && blockId.trim() ? sanitize(blockId.trim()) : "";
+    const resolved = fromId || slugifyText(fallbackText) || "section";
 
-    return `heading-${source.replace(/[^a-z0-9\u4e00-\u9fff-]+/gi, "-").replace(/^-+|-+$/g, "")}`;
+    return `heading-${resolved}`;
   }
 
   function buildHeadingBlock(type, blockId, richText, options = {}) {
@@ -953,7 +1033,7 @@
         }
       }
 
-      const safeHref = sanitizeUrl(item.href, SAFE_LINK_PROTOCOLS, baseOrigin);
+      const safeHref = sanitizeUrl(item?.href, SAFE_LINK_PROTOCOLS, baseOrigin);
       if (safeHref) {
         const newTabAttributes = shouldOpenLinkInNewTab(safeHref, baseOrigin)
           ? ' target="_blank" rel="noopener"'

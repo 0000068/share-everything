@@ -39,12 +39,19 @@ function encodeNotionPathId(value) {
   return encodeURIComponent(normalized);
 }
 
+function isBlankOrBoolean(value) {
+  return value === undefined || value === null || typeof value === "boolean"
+    || (typeof value === "string" && value.trim() === "");
+}
+
 function normalizePositiveNumber(value, fallback) {
+  if (isBlankOrBoolean(value)) return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function normalizeNonNegativeNumber(value, fallback) {
+  if (isBlankOrBoolean(value)) return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }

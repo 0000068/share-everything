@@ -1,8 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import postcss from "postcss";
 import selectorParser from "postcss-selector-parser";
+
+const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 
 const checkOnly = process.argv.includes("--check");
 const mobileClassName = "is-mobile-device-viewport";
@@ -35,7 +37,14 @@ function splitMediaFeatures(params) {
 }
 
 function isTouchMediaQuery(params) {
-  const features = splitMediaFeatures(params).map(normalizeMediaFeature);
+  const raw = String(params || "");
+  if (raw.includes(",")) {
+    const normalized = normalizeMediaFeature(raw);
+    if (![...touchMediaFeatures].some((feature) => normalized.includes(feature))) {
+      return false;
+    }
+  }
+  const features = splitMediaFeatures(raw).map(normalizeMediaFeature);
   return [...touchMediaFeatures].every((feature) => features.includes(feature));
 }
 
@@ -213,12 +222,13 @@ async function main() {
   const changedFiles = [];
 
   for (const file of targetFiles) {
-    const source = await readFile(file, "utf8");
+    const resolvedFile = path.join(rootDir, file);
+    const source = await readFile(resolvedFile, "utf8");
     const nextSource = buildMobileFallbacks(source, file);
     if (nextSource !== source) {
       changedFiles.push(file);
       if (!checkOnly) {
-        await writeFile(file, nextSource);
+        await writeFile(resolvedFile, nextSource);
       }
     }
   }

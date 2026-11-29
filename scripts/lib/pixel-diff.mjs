@@ -32,19 +32,24 @@ function readPng(buffer) {
   let height = 0;
   let bitDepth = 0;
   let colorType = 0;
+  let interlaceMethod = 0;
   const idatChunks = [];
 
   while (offset < buffer.length) {
+    assert.ok(offset + 12 <= buffer.length, "Truncated PNG chunk header");
     const length = buffer.readUInt32BE(offset);
+    assert.ok(length <= buffer.length - offset - 12, "Truncated PNG chunk payload");
     const type = buffer.toString("ascii", offset + 4, offset + 8);
     const data = buffer.subarray(offset + 8, offset + 8 + length);
     offset += 12 + length;
 
     if (type === "IHDR") {
+      assert.ok(data.length >= 13, "Truncated PNG IHDR chunk");
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
       bitDepth = data[8];
       colorType = data[9];
+      interlaceMethod = data[12];
     } else if (type === "IDAT") {
       idatChunks.push(data);
     } else if (type === "IEND") {
@@ -52,11 +57,14 @@ function readPng(buffer) {
     }
   }
 
+  assert.ok(width > 0 && height > 0, "PNG dimensions must be positive");
+  assert.equal(interlaceMethod, 0, "Only non-interlaced PNG images are supported");
   assert.equal(bitDepth, 8, "Only 8-bit PNG images are supported");
   const bytesPerPixel = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
   assert.ok(bytesPerPixel > 0, "Only RGB/RGBA PNG images are supported");
   const inflated = zlib.inflateSync(Buffer.concat(idatChunks));
   const stride = width * bytesPerPixel;
+  assert.ok(inflated.length >= (stride + 1) * height, "Truncated PNG image data");
   const raw = Buffer.alloc(width * height * bytesPerPixel);
   let sourceOffset = 0;
   let targetOffset = 0;

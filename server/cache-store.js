@@ -239,7 +239,14 @@ function createSingleFlight({
 
   return {
     get() {
+      if (pending?.controller.signal.aborted && !pending.hasNonCancellableConsumer) {
+        return null;
+      }
       return pending?.promise || null;
+    },
+    hasCooldown() {
+      clearExpiredCooledError();
+      return Boolean(cooledError);
     },
     run(loader, { signal } = {}) {
       if (signal?.aborted) {
@@ -278,7 +285,11 @@ function createKeyedSingleFlight({ maxEntries = 24, ...options } = {}) {
       let flight = flights.get(key);
       if (!flight) {
         // Retain active jobs: evicting one would permit duplicate upstream work.
-        // Idle entries only hold bounded error-cooldown state, in LRU order.
+        // Prefer evicting completely idle entries before those holding active error cooldowns.
+        for (const [idleKey, candidate] of flights) {
+          if (flights.size < capacity) break;
+          if (!candidate.get() && !candidate.hasCooldown?.()) flights.delete(idleKey);
+        }
         for (const [idleKey, candidate] of flights) {
           if (flights.size < capacity) break;
           if (!candidate.get()) flights.delete(idleKey);

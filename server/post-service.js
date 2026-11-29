@@ -373,6 +373,16 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
   }
 
   const metadata = await getDatabaseMetadata({ operation });
+  const categoryFilter = buildCategoryFilter(filters.category, metadata.contentSchema);
+  if (!categoryFilter) {
+    const pages = await getPublicPageSummaries({ operation });
+    return {
+      pages,
+      expiresAt: getCachedPublicPageSummaries()?.expiresAt || 0,
+      cacheable: true,
+    };
+  }
+
   const categoryOptions = readCategorySelectOptions(metadata.database, metadata.contentSchema);
   const isKnownCategory = (
     !filters.category
@@ -380,18 +390,10 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
     || categoryOptions.some((option) => option.name === filters.category)
   );
   if (!isKnownCategory) {
-    const cacheTtlMs = PUBLIC_PAGE_SUMMARY_CACHE_TTL_MS;
     return {
       pages: [],
-      expiresAt: cacheTtlMs > 0 ? Date.now() + cacheTtlMs : 0,
-    };
-  }
-  const categoryFilter = buildCategoryFilter(filters.category, metadata.contentSchema);
-  if (!categoryFilter) {
-    const pages = await getPublicPageSummaries({ operation });
-    return {
-      pages,
-      expiresAt: getCachedPublicPageSummaries()?.expiresAt || 0,
+      expiresAt: 0,
+      cacheable: false,
     };
   }
 
@@ -408,6 +410,7 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
   return {
     pages,
     expiresAt: cacheTtlMs > 0 ? Date.now() + cacheTtlMs : 0,
+    cacheable: true,
   };
 }
 
@@ -419,6 +422,13 @@ async function queryPublicPages(query = {}, { operation, signal } = {}) {
   }
 
   const filters = normalizePostQueryFilters(query);
+  const cachedSummaries = getCachedPublicPageSummaries();
+  if (cachedSummaries?.pages) {
+    return hasPostQueryFilters(filters)
+      ? applyPostFilters(cachedSummaries.pages, filters)
+      : cachedSummaries.pages;
+  }
+
   if (!hasPostQueryFilters(filters)) {
     const { pages } = await loadPublicPagesForQuery(filters, { operation });
     return pages;
@@ -432,10 +442,14 @@ async function queryPublicPages(query = {}, { operation, signal } = {}) {
 
   const pages = await publicPageQuerySingleFlight.run(cacheKey, ({ signal: sharedSignal }) => (
     runWithNotionOperation(async (sharedOperation) => {
+      const warmSummaries = getCachedPublicPageSummaries();
+      if (warmSummaries?.pages) return warmSummaries.pages;
       const cachedDuringWait = getCachedPublicPageQuery(cacheKey);
       if (cachedDuringWait) return cachedDuringWait;
       const loaded = await loadPublicPagesForQuery(filters, { operation: sharedOperation });
-      cachePublicPageQuery(cacheKey, loaded.pages, loaded.expiresAt, { operation: sharedOperation });
+      if (loaded.cacheable !== false && loaded.expiresAt > 0) {
+        cachePublicPageQuery(cacheKey, loaded.pages, loaded.expiresAt, { operation: sharedOperation });
+      }
       return loaded.pages;
     }, { signal: sharedSignal })
   ), { signal: operation.signal });

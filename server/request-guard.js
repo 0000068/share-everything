@@ -16,11 +16,23 @@ function readFirstHeaderValue(value) {
 
 function readClientKey(req) {
   const headers = req?.headers || {};
-  const address = [
-    headers["x-vercel-forwarded-for"],
-    headers["x-forwarded-for"],
-    headers["x-real-ip"],
-  ].map(readFirstHeaderValue).find(Boolean);
+  const socketAddress = typeof req?.socket?.remoteAddress === "string"
+    ? req.socket.remoteAddress.trim()
+    : "";
+  const candidates = process.env.VERCEL === "1"
+    ? [
+      headers["x-vercel-forwarded-for"],
+      headers["x-forwarded-for"],
+      headers["x-real-ip"],
+      socketAddress,
+    ]
+    : [
+      socketAddress,
+      headers["x-vercel-forwarded-for"],
+      headers["x-real-ip"],
+      headers["x-forwarded-for"],
+    ];
+  const address = candidates.map(readFirstHeaderValue).find(Boolean);
 
   return address ? address.slice(0, 128) : "unknown";
 }

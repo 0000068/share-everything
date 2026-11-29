@@ -58,7 +58,7 @@ function createDotEnvSyntaxError(lineNumber, message) {
 
 function parseValue(rawValue, lineNumber) {
   const trimmed = String(rawValue || "").trim();
-  if (!trimmed) return "";
+  if (!trimmed || trimmed.startsWith("#")) return "";
 
   const quote = trimmed[0];
   if (quote === '"' || quote === "'") {
@@ -118,8 +118,9 @@ export async function loadDotEnvFile(envPath, { env = process.env } = {}) {
     throw error;
   }
 
+  const preExistingKeys = new Set(Object.keys(env));
   parseDotEnvSource(source).forEach(({ key, value }) => {
-    if (Object.prototype.hasOwnProperty.call(env, key)) return;
+    if (preExistingKeys.has(key)) return;
     env[key] = value;
   });
 

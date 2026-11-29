@@ -32,12 +32,16 @@ function createRequestLifecycle(req, res, {
 
   const safeTimeoutMs = Math.max(0, Math.trunc(Number(timeoutMs) || 0));
   const deadlineAt = safeTimeoutMs > 0 ? Date.now() + safeTimeoutMs : 0;
-  const timeoutId = safeTimeoutMs > 0
-    ? setTimeout(() => abort(
+  let timeoutId = null;
+
+  if (req?.aborted || (res?.destroyed && !res?.writableEnded && !res?.finished)) {
+    onRequestAborted();
+  } else if (safeTimeoutMs > 0) {
+    timeoutId = setTimeout(() => abort(
       "timeout",
       createAbortError(timeoutMessage, "request_timeout"),
-    ), safeTimeoutMs)
-    : null;
+    ), safeTimeoutMs);
+  }
 
   // This timer is the final completion guarantee for upstream work that does
   // not keep its own event-loop handle alive (for example, a stalled DNS

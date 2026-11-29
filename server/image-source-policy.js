@@ -2,6 +2,11 @@ const crypto = require("node:crypto");
 
 const IMAGE_PROXY_SIGNATURE_PARAMETER = "sig";
 const IMAGE_PROXY_SIGNATURE_VERSION = "v1";
+const IMAGE_PROXY_SIGNATURE_SCOPES = Object.freeze({
+  image: "image-source",
+  cover: "cover-source",
+  block: "image-block",
+});
 const IMAGE_SOURCE_MAX_LENGTH = 4_096;
 const IMAGE_PROXY_MIN_SIGNING_SECRET_BYTES = 32;
 const IMAGE_SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -42,7 +47,7 @@ function canonicalizeImageSource(candidate, baseUrl) {
 
   try {
     const parsed = baseUrl ? new URL(candidate.trim(), baseUrl) : new URL(candidate.trim());
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port !== "") return "";
     parsed.hash = "";
     return parsed.href.length <= IMAGE_SOURCE_MAX_LENGTH ? parsed.href : "";
   } catch {
@@ -50,40 +55,47 @@ function canonicalizeImageSource(candidate, baseUrl) {
   }
 }
 
-function createImageSourceSignatureWithKey(candidate, signingKey) {
+function getSignatureScopePrefix(scope = "image") {
+  return Object.hasOwn(IMAGE_PROXY_SIGNATURE_SCOPES, scope)
+    ? IMAGE_PROXY_SIGNATURE_SCOPES[scope]
+    : IMAGE_PROXY_SIGNATURE_SCOPES.image;
+}
+
+function createImageSourceSignatureWithKey(candidate, signingKey, scope = "image") {
   const canonicalSource = canonicalizeImageSource(candidate);
   if (!canonicalSource || !signingKey) return "";
 
   return crypto
     .createHmac("sha256", signingKey)
-    .update(`image-source:${IMAGE_PROXY_SIGNATURE_VERSION}\0${canonicalSource}`, "utf8")
+    .update(`${getSignatureScopePrefix(scope)}:${IMAGE_PROXY_SIGNATURE_VERSION}\0${canonicalSource}`, "utf8")
     .digest("base64url");
 }
 
-function createImageSourceSignature(candidate) {
-  return createImageSourceSignatureWithKey(candidate, IMAGE_PROXY_SIGNING_KEY);
+function createImageSourceSignature(candidate, { scope = "image" } = {}) {
+  return createImageSourceSignatureWithKey(candidate, IMAGE_PROXY_SIGNING_KEY, scope);
 }
 
-function verifyImageSourceSignature(candidate, signature) {
+function verifyImageSourceSignature(candidate, signature, { scopes = ["image"] } = {}) {
   const normalizedSignature = typeof signature === "string" ? signature : "";
   if (!IMAGE_SIGNATURE_PATTERN.test(normalizedSignature)) return false;
+  const allowedScopes = Array.isArray(scopes) && scopes.length > 0 ? scopes : ["image"];
 
   return [IMAGE_PROXY_SIGNING_KEY, IMAGE_PROXY_PREVIOUS_SIGNING_KEY]
     .filter(Boolean)
-    .some((signingKey) => {
-      const expectedSignature = createImageSourceSignatureWithKey(candidate, signingKey);
+    .some((signingKey) => allowedScopes.some((scope) => {
+      const expectedSignature = createImageSourceSignatureWithKey(candidate, signingKey, scope);
       return expectedSignature.length === normalizedSignature.length && crypto.timingSafeEqual(
         Buffer.from(expectedSignature, "ascii"),
         Buffer.from(normalizedSignature, "ascii"),
       );
-    });
+    }));
 }
 
 function isImageProxySigningConfigured() {
   return Boolean(IMAGE_PROXY_SIGNING_KEY);
 }
 
-function authorizeImageSourceQuery(query, allowedKeys) {
+function authorizeImageSourceQuery(query, allowedKeys, { scopes = ["image"] } = {}) {
   if (!isImageProxySigningConfigured()) {
     return {
       ok: false,
@@ -117,7 +129,7 @@ function authorizeImageSourceQuery(query, allowedKeys) {
       error: "Invalid image source",
     };
   }
-  if (!verifyImageSourceSignature(source, signature)) {
+  if (!verifyImageSourceSignature(source, signature, { scopes })) {
     return {
       ok: false,
       status: 403,
@@ -133,7 +145,7 @@ function authorizeImageSourceQuery(query, allowedKeys) {
 
 function withCoverImageSignature(post) {
   if (!post || typeof post !== "object") return post;
-  const signature = createImageSourceSignature(post.coverImage);
+  const signature = createImageSourceSignature(post.coverImage, { scope: "cover" });
   if (!signature) return post;
 
   return {
@@ -151,7 +163,7 @@ function withBlockImageSignatures(blocks) {
       ? withBlockImageSignatures(block.children)
       : null;
     const signature = block.type === "image"
-      ? createImageSourceSignature(block.url)
+      ? createImageSourceSignature(block.url, { scope: "block" })
       : "";
 
     if (!children && !signature) return block;

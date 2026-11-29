@@ -191,7 +191,15 @@ button,
 
 @keyframes pageFadeIn {
   from { opacity: 0; transform: translateY(15px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes fabBounce {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.25); }
+  50% { transform: scale(0.9); }
+  70% { transform: scale(1.1); }
+  100% { transform: scale(1); }
 }
 
 /* ===== Ambient Background ===== */
@@ -518,7 +526,8 @@ body.has-cursor-glow .cursor-glow {
   z-index: 20;
 }
 
-.btn:hover .btn-tooltip {
+.btn:hover .btn-tooltip,
+.btn:focus-visible .btn-tooltip {
   opacity: 1;
   visibility: visible;
   transform: translate(-50%, 0) scale(1);
@@ -604,7 +613,7 @@ body.has-cursor-glow .cursor-glow {
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.9rem;
-  outline: none;
+  outline: 2px solid transparent;
   transition: all 0.4s var(--transition-smooth);
   user-select: text;
   -webkit-user-select: text;
@@ -689,7 +698,7 @@ body.has-cursor-glow .cursor-glow {
 
   .ambient-background {
     background-color: #0b1021;
-    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261129-v814-41defda3b91f");
+    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261129-v815-74f4c9d8ff63");
     background-position: center top;
     background-repeat: no-repeat;
     background-size: cover;
@@ -722,7 +731,7 @@ body.has-cursor-glow .cursor-glow {
     word-break: normal;
     position: relative;
     top: 0;
-    font-size: 2.44rem;
+    font-size: clamp(1.95rem, 9.2vw, 2.44rem);
     line-height: 1.2;
     letter-spacing: 0;
     background: linear-gradient(
@@ -776,7 +785,7 @@ body.has-cursor-glow .cursor-glow {
     min-height: 44px;
     padding: 10px 58px 10px 16px;
     border-radius: 999px;
-    font-size: 0.72rem;
+    font-size: 1rem;
   }
 
   .hero-search .search-icon {
@@ -945,7 +954,7 @@ body.has-cursor-glow .cursor-glow {
 
   .hero-title {
     top: 0;
-    font-size: 2.44rem;
+    font-size: clamp(1.95rem, 9.2vw, 2.44rem);
     letter-spacing: 0;
   }
 
@@ -958,7 +967,7 @@ body.has-cursor-glow .cursor-glow {
     min-height: 44px;
     padding: 10px 58px 10px 14px;
     border-radius: 999px;
-    font-size: 0.68rem;
+    font-size: 1rem;
   }
 
   .hero-cta-group {

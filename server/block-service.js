@@ -57,6 +57,10 @@ function warnBlockTotalLimit(context, blockId) {
   );
 }
 
+function shouldFetchNestedBlockChildren(block) {
+  return Boolean(block?.has_children) && block.type !== "child_page" && block.type !== "child_database";
+}
+
 async function fetchNestedBlockChildren(blocks, depth, context, requestOptions) {
   let nextIndex = 0;
   const workerCount = Math.min(BLOCK_CHILD_WORKER_COUNT, blocks.length);
@@ -71,7 +75,7 @@ async function fetchNestedBlockChildren(blocks, depth, context, requestOptions) 
       }
       const block = blocks[nextIndex];
       nextIndex += 1;
-      if (!block?.has_children) continue;
+      if (!shouldFetchNestedBlockChildren(block)) continue;
 
       block.children = await fetchAllBlockChildren(
         block.id,
@@ -86,7 +90,7 @@ async function fetchNestedBlockChildren(blocks, depth, context, requestOptions) 
 
   if (
     context.remainingBlocks <= 0 &&
-    blocks.slice(nextIndex).some((block) => block?.has_children)
+    blocks.slice(nextIndex).some(shouldFetchNestedBlockChildren)
   ) {
     warnBlockTotalLimit(context, blocks[nextIndex]?.id || blocks[blocks.length - 1]?.id || "");
     throw createIncompleteContentError(
