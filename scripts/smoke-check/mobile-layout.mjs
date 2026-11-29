@@ -95,7 +95,7 @@ function expectStaticGradientTitle(assert, source, selector, label) {
     "overflow-wrap": "normal",
     "word-break": "normal",
     "font-size": "2.44rem",
-    "line-height": "1",
+    "line-height": "1.2",
     "letter-spacing": "0",
     "background-size": "100% auto",
     "-webkit-background-clip": "text",

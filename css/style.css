@@ -436,7 +436,9 @@ body.has-cursor-glow .cursor-glow {
   font-size: clamp(3.5rem, 8vw, 7rem);
   font-weight: 700;
   letter-spacing: -0.04em;
-  line-height: 1.05;
+  line-height: 1.2;
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
   -webkit-user-select: none;
   user-select: none;
   background: linear-gradient(
@@ -687,7 +689,7 @@ body.has-cursor-glow .cursor-glow {
 
   .ambient-background {
     background-color: #0b1021;
-    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261129-v814-7b18f92e55cf");
+    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261129-v814-41defda3b91f");
     background-position: center top;
     background-repeat: no-repeat;
     background-size: cover;
@@ -721,7 +723,7 @@ body.has-cursor-glow .cursor-glow {
     position: relative;
     top: 0;
     font-size: 2.44rem;
-    line-height: 1;
+    line-height: 1.2;
     letter-spacing: 0;
     background: linear-gradient(
       90deg,
