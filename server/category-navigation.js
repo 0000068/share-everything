@@ -126,15 +126,26 @@ function normalizeStringMap(value) {
   return map;
 }
 
+const SAFE_GRADIENT_FN_PATTERN = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color(?:-mix)?|calc)$/i;
+
 function normalizeCategoryGradient(value, fallback = DEFAULT_COVER_GRADIENT) {
   if (typeof value !== "string") return fallback;
   const trimmed = value.trim();
-  if (!trimmed) return fallback;
-  if (/url\s*\(/i.test(trimmed)) return fallback;
-  if (/^(linear-gradient|radial-gradient)\([#0-9a-zA-Z,.\s%()+-]+\)$/.test(trimmed)) {
-    return trimmed;
+  const match = /^(linear-gradient|radial-gradient)\(([#0-9a-zA-Z,.\s%()+-]+)\)$/.exec(trimmed);
+  if (!match) return fallback;
+
+  let depth = 0;
+  for (let index = match[1].length; index < trimmed.length; index += 1) {
+    if (trimmed[index] === "(") depth += 1;
+    else if (trimmed[index] === ")") depth -= 1;
+    if (depth < 0 || (depth === 0 && index !== trimmed.length - 1)) return fallback;
   }
-  return fallback;
+  if (depth !== 0) return fallback;
+
+  for (const fn of match[2].matchAll(/([a-zA-Z_-][a-zA-Z0-9_-]*)\s*\(/g)) {
+    if (!SAFE_GRADIENT_FN_PATTERN.test(fn[1])) return fallback;
+  }
+  return trimmed;
 }
 
 function normalizeCategoryColorConfig(value) {
@@ -205,7 +216,7 @@ function normalizeCategoryNavigationConfig(rawConfig = {}) {
 
 function findDatabaseProperty(database, schemaEntry) {
   const properties = database?.properties || {};
-  if (schemaEntry?.name && properties[schemaEntry.name]) {
+  if (schemaEntry?.name && Object.hasOwn(properties, schemaEntry.name) && properties[schemaEntry.name]) {
     return properties[schemaEntry.name];
   }
 

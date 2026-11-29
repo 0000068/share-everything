@@ -126,6 +126,11 @@ async function checkConcurrentQueries() {
   blocked.resolve("complete");
   await active;
   assert.equal(await flights.run("overflow", () => "recovered"), "recovered");
+  await assert.rejects(
+    flights.run("preaborted", () => "never", { signal: { aborted: true, reason: undefined } }),
+    { name: "AbortError", code: "single_flight_request_aborted" },
+    "createKeyedSingleFlight must reject with AbortError when signal.reason is undefined",
+  );
 }
 
 async function checkArticleRequestSharing() {

@@ -63,14 +63,15 @@ async function fetchNestedBlockChildren(blocks, depth, context, requestOptions) 
 
   async function runWorker() {
     while (nextIndex < blocks.length && context.remainingBlocks > 0) {
+      if (requestOptions?.signal?.aborted) {
+        const abortError = new Error("Block request aborted");
+        abortError.name = "AbortError";
+        abortError.code = "notion_operation_aborted";
+        throw requestOptions.signal.reason || abortError;
+      }
       const block = blocks[nextIndex];
       nextIndex += 1;
       if (!block?.has_children) continue;
-
-      if (context.remainingBlocks <= 0) {
-        warnBlockTotalLimit(context, block.id);
-        return;
-      }
 
       block.children = await fetchAllBlockChildren(
         block.id,
@@ -142,7 +143,7 @@ async function fetchAllBlockChildren(
         `/blocks/${encodeNotionPathId(blockId)}/children?${query.toString()}`,
         requestOptions,
       )
-    ));
+    ), { signal: requestOptions?.signal });
     const {
       results,
       nextCursor,

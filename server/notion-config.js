@@ -101,28 +101,59 @@ function normalizeSiteOrigin(value, fallback = SAFE_FALLBACK_SITE_ORIGIN) {
 function createAsyncLimiter(limit) {
   const safeLimit = Math.max(1, Math.trunc(normalizePositiveNumber(limit, 1)));
   let activeCount = 0;
-  const pendingResolvers = [];
+  const pendingWaiters = new Set();
 
-  return async function runWithLimit(task) {
+  function createLimiterAbortError() {
+    const error = new Error("Async limiter wait aborted");
+    error.name = "AbortError";
+    error.code = "async_limiter_aborted";
+    return error;
+  }
+
+  function releaseSlot() {
+    const next = pendingWaiters.values().next().value;
+    if (next) {
+      pendingWaiters.delete(next);
+      // Hand the occupied slot directly to the next caller. Decrementing
+      // first lets a new microtask claim it before that caller resumes.
+      next.grant();
+    } else {
+      activeCount -= 1;
+    }
+  }
+
+  return async function runWithLimit(task, { signal } = {}) {
+    if (signal?.aborted) {
+      throw signal.reason || createLimiterAbortError();
+    }
+
     if (activeCount >= safeLimit) {
-      await new Promise((resolve) => {
-        pendingResolvers.push(resolve);
+      await new Promise((resolve, reject) => {
+        const onAbort = () => {
+          pendingWaiters.delete(waiter);
+          signal.removeEventListener?.("abort", onAbort);
+          reject(signal.reason || createLimiterAbortError());
+        };
+        const waiter = {
+          grant() {
+            signal?.removeEventListener?.("abort", onAbort);
+            resolve();
+          },
+        };
+        pendingWaiters.add(waiter);
+        signal?.addEventListener?.("abort", onAbort, { once: true });
       });
     } else {
       activeCount += 1;
     }
 
     try {
+      if (signal?.aborted) {
+        throw signal.reason || createLimiterAbortError();
+      }
       return await task();
     } finally {
-      const next = pendingResolvers.shift();
-      if (next) {
-        // Hand the occupied slot directly to the next caller. Decrementing
-        // first lets a new microtask claim it before that caller resumes.
-        next();
-      } else {
-        activeCount -= 1;
-      }
+      releaseSlot();
     }
   };
 }

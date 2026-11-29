@@ -115,6 +115,13 @@ function readRetryAfterMs(error, now = Date.now()) {
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - now) : 0;
 }
 
+function createSingleFlightAbortError(message = "Request aborted") {
+  const error = new Error(message);
+  error.name = "AbortError";
+  error.code = "single_flight_request_aborted";
+  return error;
+}
+
 function createSingleFlight({
   errorCooldownMs = 0,
   maxErrorCooldownMs = 300_000,
@@ -135,13 +142,6 @@ function createSingleFlight({
 
     cooledError = null;
     cooledErrorExpiresAt = 0;
-  }
-
-  function createSingleFlightAbortError(message = "Request aborted") {
-    const error = new Error(message);
-    error.name = "AbortError";
-    error.code = "single_flight_request_aborted";
-    return error;
   }
 
   function shouldCoolError(error) {
@@ -272,7 +272,9 @@ function createKeyedSingleFlight({ maxEntries = 24, ...options } = {}) {
   const capacity = Math.max(1, Math.trunc(Number(maxEntries) || 24));
   return {
     run(key, loader, { signal } = {}) {
-      if (signal?.aborted) return Promise.reject(signal.reason);
+      if (signal?.aborted) {
+        return Promise.reject(signal.reason || createSingleFlightAbortError());
+      }
       let flight = flights.get(key);
       if (!flight) {
         // Retain active jobs: evicting one would permit duplicate upstream work.

@@ -134,6 +134,51 @@ export function runContentModuleChecks(context) {
     "fallback",
     "notion-content-utils.js should reject inline style breakouts",
   );
+  assert.equal(
+    notionContentUtilsHelpers.sanitizeCssColorValue("rgb(0,0,0) env(x)", "fallback"),
+    "fallback",
+    "notion-content-utils.js should reject trailing CSS functions outside the outer color call",
+  );
+  assert.equal(
+    notionContentUtilsHelpers.sanitizeCssColorValue("color-mix(in srgb, env(x), red)", "fallback"),
+    "fallback",
+    "notion-content-utils.js should reject non-allowlisted nested CSS functions",
+  );
+  assert.equal(
+    notionContentUtilsHelpers.sanitizeCssColorValue("rgb((0,0,0)", "fallback"),
+    "fallback",
+    "notion-content-utils.js should reject unbalanced nested parentheses in CSS colors",
+  );
+  assert.equal(
+    notionContentUtilsHelpers.sanitizeCssColorValue("color-mix(in srgb, rgb(0 0 0) 50%, oklch(70% 0.1 200))", "fallback"),
+    "color-mix(in srgb, rgb(0 0 0) 50%, oklch(70% 0.1 200))",
+    "notion-content-utils.js should accept allowlisted nested color functions",
+  );
+  assert.equal(
+    notionContentUtilsHelpers.sanitizeCssColorValue("rgb(calc(10 + 20) 0 0)", "fallback"),
+    "rgb(calc(10 + 20) 0 0)",
+    "notion-content-utils.js should accept calc() nested inside CSS color functions",
+  );
+  assert.equal(
+    notionContentSharedHelpers.getCategoryColor("constructor"),
+    notionContentSharedHelpers.DEFAULT_CATEGORY_COLOR,
+    "notion-content-shared.js should ignore Object.prototype keys in getCategoryColor",
+  );
+  assert.equal(
+    notionContentSharedHelpers.gradientForCategory("toString"),
+    notionContentSharedHelpers.DEFAULT_COVER_GRADIENT,
+    "notion-content-shared.js should ignore Object.prototype keys in gradientForCategory",
+  );
+  assert.equal(
+    notionContentUtilsHelpers.getPageProperty({ properties: {} }, { name: "toString" }),
+    null,
+    "notion-content-utils.js should ignore inherited Object.prototype properties in getPageProperty",
+  );
+  assert.equal(
+    notionContentUtilsHelpers.getPageProperty({ properties: { Custom: null } }, { name: "Custom" }, ["Fallback"]),
+    null,
+    "notion-content-utils.js should tolerate null own page properties without throwing",
+  );
   const extractedSchema = notionContentUtilsHelpers.resolveNotionContentSchema({
     properties: {
       Name: { id: "title-id", name: "Name", type: "title" },
@@ -281,6 +326,57 @@ export function runContentModuleChecks(context) {
     "",
     "notion-content.js should ignore malformed rich-text fields",
   );
+  for (const protoKey of ["__proto__", "toString", "constructor", "valueOf"]) {
+    const mappedProtoBlock = notionContentHelpers.mapNotionBlock({ type: protoKey });
+    assert.equal(
+      mappedProtoBlock.type,
+      "unsupported",
+      `notion-content.js should degrade prototype block type ${protoKey} to unsupported`,
+    );
+    assert.equal(
+      mappedProtoBlock.blockType,
+      protoKey,
+      `notion-content.js should preserve blockType label for ${protoKey}`,
+    );
+    assert.equal(
+      notionContentHelpers.renderBlocks([{ type: protoKey }]),
+      "",
+      `notion-content.js should not invoke Object.prototype methods while rendering ${protoKey}`,
+    );
+  }
+  assert.equal(
+    notionContentHelpers.richTextToHtml([{ plain_text: "hi", annotations: { color: "toString" } }]),
+    "hi",
+    "notion-content.js should ignore Object.prototype keys in rich-text annotation colors",
+  );
+  const protoResourceHtml = notionContentHelpers.renderBlocks([{
+    type: "resource",
+    resourceType: "toString",
+    url: "https://example.com",
+  }], { baseOrigin: "https://example.com" });
+  expectNotIncludes(
+    protoResourceHtml,
+    "native code",
+    "notion-content.js should not leak Object.prototype functions in resource labels",
+  );
+  expectIncludes(
+    protoResourceHtml,
+    ">toString</p>",
+    "notion-content.js should fall back to formatted resource type label for prototype keys",
+  );
+  for (const protoMath of ["\\toString", "\\constructor{x}", "\\begin{toString}1\\end{toString}"]) {
+    const protoMathHtml = notionContentHelpers.renderMathExpression(protoMath);
+    expectNotIncludes(
+      protoMathHtml,
+      "native code",
+      `notion-content.js must not leak Object.prototype properties for math ${protoMath}`,
+    );
+    expectNotIncludes(
+      protoMathHtml,
+      "<mo></mo>",
+      `notion-content.js must not emit empty delimiters for prototype math environment ${protoMath}`,
+    );
+  }
   const deepLatex = `${"{".repeat(40)}x${"}".repeat(40)}`;
   const deepLatexHtml = notionContentHelpers.renderMathExpression(deepLatex);
   expectIncludes(deepLatexHtml, "post-math-fallback", "notion-content.js should degrade overly deep LaTeX instead of recursing indefinitely");
@@ -367,6 +463,34 @@ export function runContentModuleChecks(context) {
     (trailingBreakMatrixHtml.match(/<mtr>/g) || []).length,
     1,
     "notion-content.js should match \\end{...} immediately following a row break \\\\",
+  );
+  const blankFracHtml = notionContentHelpers.renderMathExpression("\\frac{ }{x}");
+  expectIncludes(
+    blankFracHtml,
+    "<mfrac><mrow></mrow><mrow><mi>x</mi></mrow></mfrac>",
+    "notion-content.js should stop at closing brace after whitespace in empty fraction groups",
+  );
+  const negSpaceFracHtml = notionContentHelpers.renderMathExpression("\\frac{a\\! }{b}");
+  expectIncludes(
+    negSpaceFracHtml,
+    "<mfrac><mrow><mi>a</mi></mrow><mrow><mi>b</mi></mrow></mfrac>",
+    "notion-content.js should stop at closing brace after zero-width spacing command and trailing space",
+  );
+  expectNotIncludes(
+    negSpaceFracHtml,
+    "<mo>}</mo>",
+    "notion-content.js must not swallow closing brace as an operator token",
+  );
+  const blankRootIndexHtml = notionContentHelpers.renderMathExpression("\\sqrt[ ]{x}");
+  expectIncludes(
+    blankRootIndexHtml,
+    "<mroot><mrow><mi>x</mi></mrow><mrow></mrow></mroot>",
+    "notion-content.js should stop at closing bracket after whitespace in optional root index",
+  );
+  expectNotIncludes(
+    blankRootIndexHtml,
+    "<mo>]</mo>",
+    "notion-content.js must not swallow closing bracket as an operator token",
   );
   const articleHtml = notionArticleRendererHelpers.createPostArticleRenderer({
     DEFAULT_CATEGORY_COLOR: notionContentSharedHelpers.DEFAULT_CATEGORY_COLOR,

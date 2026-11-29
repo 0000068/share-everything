@@ -127,8 +127,103 @@ async function checkCoverBurst() {
   }
 }
 
+async function checkLimiterAbort() {
+  const run = createAsyncLimiter(1);
+  let releaseFirst;
+  const barrier = new Promise((resolve) => { releaseFirst = resolve; });
+  let secondStarted = false;
+  const first = run(async () => {
+    await barrier;
+    return "first";
+  });
+  const abortController = new AbortController();
+  const reason = new Error("caller timed out");
+  const queued = run(() => {
+    secondStarted = true;
+    return "second";
+  }, { signal: abortController.signal });
+  const queuedDefaultReason = new EventEmitter();
+  const fakeSignal = {
+    aborted: false,
+    reason: undefined,
+    addEventListener(event, handler) { queuedDefaultReason.once(event, handler); },
+    removeEventListener(event, handler) { queuedDefaultReason.off(event, handler); },
+  };
+  const queuedFallback = run(() => "never", { signal: fakeSignal });
+  const survivor = run(() => "survived");
+
+  await assert.rejects(
+    run(() => "never", { signal: { aborted: true, reason: undefined } }),
+    (error) => error instanceof Error && error.name === "AbortError",
+    "already-aborted signal with undefined reason must reject with AbortError",
+  );
+
+  abortController.abort(reason);
+  await assert.rejects(
+    queued,
+    (error) => error === reason,
+    "queued limiter waiter must reject immediately when aborted before active work finishes",
+  );
+  fakeSignal.aborted = true;
+  queuedDefaultReason.emit("abort");
+  await assert.rejects(
+    queuedFallback,
+    (error) => error instanceof Error && error.name === "AbortError",
+    "queued limiter waiter aborted with undefined reason must reject with AbortError",
+  );
+  assert.equal(secondStarted, false, "aborted queued task must never execute");
+
+  releaseFirst();
+  assert.equal(await first, "first");
+  assert.equal(await survivor, "survived", "surviving queued tasks must still run after aborted waiters are removed");
+  assert.equal(await run(() => "after"), "after", "aborted waiters must not leak concurrency slots");
+}
+
+async function checkBlockServiceAbortPropagation() {
+  let releaseFirst;
+  const firstBarrier = new Promise((resolve) => { releaseFirst = resolve; });
+  let firstStarted;
+  const firstStartedPromise = new Promise((resolve) => { firstStarted = resolve; });
+  const requestedPaths = [];
+  const blockService = loadCommonJsModule("server/block-service.js", [], {
+    process: { ...process, env: { ...process.env, NOTION_BLOCK_CHILD_CONCURRENCY: "1" } },
+    __moduleMocks: {
+      "./notion-client": {
+        ...require("../../server/notion-client.js"),
+        requestNotionJson: async (requestPath) => {
+          requestedPaths.push(requestPath);
+          if (requestedPaths.length === 1) {
+            firstStarted();
+            await firstBarrier;
+          }
+          return { results: [], has_more: false, next_cursor: null };
+        },
+      },
+    },
+  });
+  const firstFetch = blockService.fetchAllBlockChildren("block-1");
+  await firstStartedPromise;
+  const abortController = new AbortController();
+  const reason = new Error("block fetch aborted while queued");
+  const secondFetch = blockService.fetchAllBlockChildren("block-2", 0, undefined, {
+    signal: abortController.signal,
+  });
+  await tick();
+  abortController.abort(reason);
+  await assert.rejects(
+    secondFetch,
+    (error) => error === reason,
+    "fetchAllBlockChildren must forward requestOptions.signal to the shared concurrency limiter",
+  );
+  releaseFirst();
+  await firstFetch;
+  assert.equal(requestedPaths.length, 1, "aborted queued block fetch must not reach Notion API");
+}
+
 export async function runConcurrencyChecks() {
   await checkLimiterHandoff();
+  await checkLimiterAbort();
+  await checkBlockServiceAbortPropagation();
   await checkBoundedGate();
   await checkCoverBurst();
 }

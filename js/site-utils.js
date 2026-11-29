@@ -150,13 +150,24 @@
       : "";
   }
 
+  const SAFE_GRADIENT_FN_PATTERN = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color(?:-mix)?|calc)$/i;
+
   function sanitizeCoverBackground(value, fallback = null) {
     if (typeof value !== "string") return fallback;
 
     const trimmed = value.trim();
-    const isGradient = /^(linear-gradient|radial-gradient)\([#(),.%\sa-zA-Z0-9+-]+\)$/.test(trimmed);
-    if (!trimmed || !isGradient) return fallback;
-    if (trimmed.includes(";") || /url\s*\(/i.test(trimmed)) return fallback;
+    const match = /^(linear-gradient|radial-gradient)\(([#(),.%\sa-zA-Z0-9+-]+)\)$/.exec(trimmed);
+    if (!match) return fallback;
+    let depth = 0;
+    for (let i = match[1].length; i < trimmed.length; i += 1) {
+      if (trimmed[i] === "(") depth += 1;
+      else if (trimmed[i] === ")") depth -= 1;
+      if (depth < 0 || (depth === 0 && i !== trimmed.length - 1)) return fallback;
+    }
+    if (depth !== 0) return fallback;
+    for (const fn of match[2].matchAll(/([a-zA-Z_-][a-zA-Z0-9_-]*)\s*\(/g)) {
+      if (!SAFE_GRADIENT_FN_PATTERN.test(fn[1])) return fallback;
+    }
     return trimmed;
   }
 

@@ -42,13 +42,13 @@
     FEATURED_CATEGORY_DEFINITIONS.reduce((colors, definition) => {
       colors[definition.name] = definition.cardColor;
       return colors;
-    }, {}),
+    }, Object.create(null)),
   );
   const CATEGORY_GRADIENTS = Object.freeze(
     FEATURED_CATEGORY_DEFINITIONS.reduce((gradients, definition) => {
       gradients[definition.name] = definition.gradient;
       return gradients;
-    }, {}),
+    }, Object.create(null)),
   );
   const DEFAULT_CATEGORY_COLOR = Object.freeze({
     bg: "rgba(0, 229, 255, 0.1)",

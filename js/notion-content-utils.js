@@ -25,40 +25,27 @@
     date: Object.freeze(["date"]),
   });
 
-  const CSS_COLOR_FUNCTIONS = new Set([
-    "rgb",
-    "rgba",
-    "hsl",
-    "hsla",
-    "hwb",
-    "lab",
-    "lch",
-    "oklab",
-    "oklch",
-    "color",
-    "color-mix",
-  ]);
-
-  function hasBalancedParentheses(value) {
-    let depth = 0;
-    for (const char of value) {
-      if (char === "(") depth += 1;
-      else if (char === ")") depth -= 1;
-      if (depth < 0) return false;
-    }
-    return depth === 0;
-  }
+  const SAFE_COLOR_FN_PATTERN = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color(?:-mix)?)$/i;
+  const SAFE_NESTED_CSS_FN_PATTERN = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color(?:-mix)?|calc)$/i;
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
   function isSafeCssColorFunction(value) {
     const openIndex = value.indexOf("(");
-    if (openIndex <= 0 || !value.endsWith(")")) return false;
+    if (openIndex <= 0 || !SAFE_COLOR_FN_PATTERN.test(value.slice(0, openIndex).trim())) return false;
+    if (/\/\*|\*\//.test(value) || !/^[#a-zA-Z0-9,.\s%()+\-/*]+$/.test(value)) return false;
 
-    const functionName = value.slice(0, openIndex).trim().toLowerCase();
-    if (!CSS_COLOR_FUNCTIONS.has(functionName)) return false;
-    if (!hasBalancedParentheses(value)) return false;
-    if (/[;"'\\<>]/.test(value) || /\/\*|\*\//.test(value)) return false;
-    if (/\b(?:url|var)\s*\(/i.test(value)) return false;
-    return /^[#a-zA-Z0-9,.\s%()+\-/*]+$/.test(value);
+    let depth = 0;
+    for (let i = openIndex; i < value.length; i += 1) {
+      if (value[i] === "(") depth += 1;
+      else if (value[i] === ")") depth -= 1;
+      if (depth < 0 || (depth === 0 && i !== value.length - 1)) return false;
+    }
+    if (depth !== 0) return false;
+
+    for (const match of value.slice(openIndex + 1, -1).matchAll(/([a-zA-Z_-][a-zA-Z0-9_-]*)\s*\(/g)) {
+      if (!SAFE_NESTED_CSS_FN_PATTERN.test(match[1])) return false;
+    }
+    return true;
   }
 
   function sanitizeCssColorValue(value, fallback) {
@@ -171,7 +158,7 @@
 
   function getPageProperty(page, schemaEntry, fallbackCandidates = []) {
     const properties = page?.properties || {};
-    if (schemaEntry?.name && properties[schemaEntry.name]) {
+    if (schemaEntry?.name && hasOwn(properties, schemaEntry.name) && properties[schemaEntry.name]) {
       return properties[schemaEntry.name];
     }
 
@@ -183,7 +170,7 @@
     }
 
     const fallbackEntry = findPropertyEntry(properties, fallbackCandidates, []);
-    return fallbackEntry?.name ? properties[fallbackEntry.name] || null : null;
+    return fallbackEntry?.name && hasOwn(properties, fallbackEntry.name) ? properties[fallbackEntry.name] || null : null;
   }
 
   return {

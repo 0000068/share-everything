@@ -29,6 +29,8 @@
   contentUrl = {},
   articleRenderer = {},
 ) => {
+  const hasOwn = (object, key) => Boolean(object) && Object.prototype.hasOwnProperty.call(object, key);
+
   const NOTION_ANNOTATION_STYLES = {
     gray: "color: #9b9a97;",
     brown: "color: #937264;",
@@ -651,7 +653,9 @@
     state.index = endIndex + endToken.length;
     const rows = splitLatexRows(body);
     const tableHtml = `<mtable>${rows.map((row) => `<mtr>${splitLatexCells(row).map((cell) => `<mtd>${wrapMathRow(parseLatexFragment(cell, state.depth))}</mtd>`).join("")}</mtr>`).join("")}</mtable>`;
-    const delimiters = MATH_ENVIRONMENT_DELIMITERS[environmentName];
+    const delimiters = hasOwn(MATH_ENVIRONMENT_DELIMITERS, environmentName)
+      ? MATH_ENVIRONMENT_DELIMITERS[environmentName]
+      : null;
     if (!delimiters) return tableHtml;
 
     return `<mrow>${createMathOperator(delimiters[0])}${tableHtml}${createMathOperator(delimiters[1])}</mrow>`;
@@ -685,7 +689,7 @@
         return createMathIdentifier(readRawLatexGroup(state), ' mathvariant="normal"');
       }
 
-      if (LATEX_MATH_VARIANTS[command]) {
+      if (hasOwn(LATEX_MATH_VARIANTS, command)) {
         return createMathIdentifier(
           readRawLatexGroup(state),
           ` mathvariant="${LATEX_MATH_VARIANTS[command]}"`,
@@ -717,15 +721,15 @@
         return parseLatexAtom(state);
       }
 
-      if (LATEX_ACCENTS[command]) {
+      if (hasOwn(LATEX_ACCENTS, command)) {
         return `<mover>${parseLatexRequiredArgument(state)}${createMathOperator(LATEX_ACCENTS[command])}</mover>`;
       }
 
-      if (LATEX_DELIMITER_COMMANDS[command]) {
+      if (hasOwn(LATEX_DELIMITER_COMMANDS, command)) {
         return createMathOperator(LATEX_DELIMITER_COMMANDS[command]);
       }
 
-      if (LATEX_SYMBOLS[command]) {
+      if (hasOwn(LATEX_SYMBOLS, command)) {
         const value = LATEX_SYMBOLS[command];
         return LATEX_OPERATOR_SYMBOLS.has(command) ? createMathOperator(value) : createMathIdentifier(value);
       }
@@ -806,6 +810,8 @@
     try {
       const nodes = [];
       while (state.index < state.source.length) {
+        skipLatexSpaces(state);
+        if (state.index >= state.source.length) break;
         if (stopCharacter && state.source[state.index] === stopCharacter) break;
         const atom = parseLatexAtom(state);
         if (atom) nodes.push(applyLatexScripts(state, atom));
@@ -905,7 +911,7 @@
 
   function buildUnsupportedBlock(block, options = {}, children = []) {
     const type = typeof block?.type === "string" && block.type ? block.type : "unsupported";
-    const blockData = block?.[type];
+    const blockData = hasOwn(block, type) ? block[type] : undefined;
     const richText = blockData?.rich_text || blockData?.caption || [];
 
     return {
@@ -942,7 +948,7 @@
         if (annotations.italic) text = `<em>${text}</em>`;
         if (annotations.strikethrough) text = `<del>${text}</del>`;
         if (annotations.underline) text = `<u>${text}</u>`;
-        if (annotations.color && NOTION_ANNOTATION_STYLES[annotations.color]) {
+        if (annotations.color && hasOwn(NOTION_ANNOTATION_STYLES, annotations.color)) {
           text = `<span style="${NOTION_ANNOTATION_STYLES[annotations.color]}">${text}</span>`;
         }
       }
@@ -1001,7 +1007,9 @@
 
   function mapNotionBlock(block, options = {}) {
     const type = typeof block?.type === "string" && block.type ? block.type : "unsupported";
-    const blockData = block?.[type] && typeof block[type] === "object" ? block[type] : {};
+    const blockData = hasOwn(block, type) && block[type] && typeof block[type] === "object"
+      ? block[type]
+      : {};
     const children = Array.isArray(block?.children)
       ? block.children.map((child) => mapNotionBlock(child, options)).filter(Boolean)
       : [];
@@ -1067,7 +1075,7 @@
       }),
     };
 
-    if (handlers[type]) {
+    if (hasOwn(handlers, type)) {
       return handlers[type]();
     }
 
@@ -1135,7 +1143,7 @@
       video: "Video",
     };
 
-    return labels[resourceType] || formatBlockTypeLabel(resourceType);
+    return hasOwn(labels, resourceType) ? labels[resourceType] : formatBlockTypeLabel(resourceType);
   }
 
   function renderFigureCaption(captionHtml, fallbackText, className) {
@@ -1364,7 +1372,7 @@
       options,
     );
     const baseOrigin = options.baseOrigin;
-    const renderer = blockRenderers[block.type];
+    const renderer = hasOwn(blockRenderers, block.type) ? blockRenderers[block.type] : null;
 
     return typeof renderer === "function"
       ? renderer(block, { baseOrigin, childrenHtml, options })

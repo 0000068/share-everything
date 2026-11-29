@@ -1352,6 +1352,23 @@ assert.equal(
   gradientWithCalcPlus,
   "client gradient sanitizer should accept calc() expressions containing +",
 );
+for (const unsafeGradient of [
+  "linear-gradient((red)",
+  "linear-gradient(red, blue) linear-gradient(red, blue)",
+  "linear-gradient(red, env(x))",
+  "radial-gradient(red, var(--x))",
+]) {
+  assert.equal(
+    serverCategoryNavigationHelpers.__test.normalizeCategoryGradient(unsafeGradient, "fallback"),
+    "fallback",
+    `server gradient sanitizer should reject malformed or unsafe gradient: ${unsafeGradient}`,
+  );
+  assert.equal(
+    siteUtilsHarness.window.SiteUtils.sanitizeCoverBackground(unsafeGradient, "fallback"),
+    "fallback",
+    `client gradient sanitizer should reject malformed or unsafe gradient: ${unsafeGradient}`,
+  );
+}
 const siteUtilsFallbackHarness = loadBrowserScript("js/site-utils.js", {
   window: {
     location: new URL("https://example.com/blog.html"),
