@@ -92,19 +92,19 @@
     window.addEventListener?.("orientationchange", handleChange, { passive: true });
   }
 
-  function sanitizeImageUrl(candidate) {
+  function sanitizeImageUrl(candidate, baseOrigin = window.location.origin) {
     const notionContent = getNotionContent();
     if (typeof notionContent.resolveDisplayImageUrl === "function") {
-      return notionContent.resolveDisplayImageUrl(candidate, window.location.origin);
+      return notionContent.resolveDisplayImageUrl(candidate, baseOrigin);
     }
 
     if (!candidate || typeof candidate !== "string") return null;
 
     try {
-      const parsed = new URL(candidate, window.location.origin);
+      const parsed = new URL(candidate, baseOrigin);
       if (parsed.username || parsed.password) return null;
       const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
-      return parsed.protocol === "https:" || (isHttp && parsed.origin === window.location.origin)
+      return parsed.protocol === "https:" || (isHttp && parsed.origin === new URL(baseOrigin).origin)
         ? parsed.href
         : null;
     } catch (error) {
@@ -196,13 +196,13 @@
     }
   }
 
-  function resolveShareImageUrl(candidate, fallback = null) {
+  function resolveShareImageUrl(candidate, fallback = null, baseOrigin = window.location.origin) {
     const notionContent = getNotionContent();
     if (typeof notionContent.resolveShareImageUrl === "function") {
-      return notionContent.resolveShareImageUrl(candidate, fallback, window.location.origin);
+      return notionContent.resolveShareImageUrl(candidate, fallback, baseOrigin);
     }
 
-    const safeUrl = sanitizeImageUrl(candidate);
+    const safeUrl = sanitizeImageUrl(candidate, baseOrigin);
     if (!safeUrl || isLikelyEphemeralAssetUrl(safeUrl)) {
       return fallback;
     }

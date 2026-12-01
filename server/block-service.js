@@ -142,12 +142,17 @@ async function fetchAllBlockChildren(
       query.set("start_cursor", startCursor);
     }
 
-    const data = await runWithBlockChildConcurrency(() => (
-      requestNotionJson(
-        `/blocks/${encodeNotionPathId(blockId)}/children?${query.toString()}`,
-        requestOptions,
-      )
-    ), { signal: requestOptions?.signal });
+    let data;
+    try {
+      data = await runWithBlockChildConcurrency(() => requestNotionJson(
+        `/blocks/${encodeNotionPathId(blockId)}/children?${query.toString()}`, requestOptions,
+      ), { signal: requestOptions?.signal });
+    } catch (error) {
+      if (error.status !== 404 && !(error.status === 400 && error.notionCode === "validation_error")) throw error;
+      throw createNotionRequestError("Notion block tree changed during reading", {
+        status: 502, code: "notion_block_unavailable", resourceType: "block", retryAfter: "2", cause: error,
+      });
+    }
     const {
       results,
       nextCursor,

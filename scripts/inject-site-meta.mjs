@@ -41,13 +41,12 @@ const sharedModulePreloadPaths = [
   "notion-content-shared.js",
   "runtime-core.js",
   "site-utils.js",
-  "common.js",
   "ui-effects.js",
   "seo-meta.js",
   "spa-router.js",
 ];
 const pageModulePreloadPaths = {
-  "index.html": ["index-page.js"],
+  "index.html": ["common.js", "index-page.js"],
   "blog.html": [
     "blog-bootstrap.js",
     "notion-content-utils.js",
@@ -57,6 +56,7 @@ const pageModulePreloadPaths = {
     "blog-page.js",
   ],
   "post.html": [
+    "common.js",
     "notion-content-utils.js",
     "notion-content-url.js",
     "notion-article-renderer.js",

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildStaticSite } from "../build-static.mjs";
+import { buildStaticSite, isPublicAsset } from "../build-static.mjs";
 import { computeExpectedAssetVersion, replaceAssetVersionTokens } from "../lib/asset-fingerprint.mjs";
 import { readShortSiteName } from "../lib/site-brand.mjs";
 import { checkSiteBrand } from "./site-brand.mjs";
@@ -354,9 +354,13 @@ function checkBrandAndDeployment() {
     fs.writeFileSync(path.join(fixture, "dist", "stale-secret.txt"), "fixture");
     fs.mkdirSync(path.join(fixture, "server"));
     fs.writeFileSync(path.join(fixture, "server", "private.js"), "fixture");
+    for (const relative of ["css/notes.txt", "js/notes.css", "assets/notes.js"]) {
+      assert.equal(isPublicAsset(relative), false);
+      fs.writeFileSync(path.join(fixture, relative), "fixture");
+    }
     const output = buildStaticSite(fixture);
     assert.ok(output.files.includes("js/boot-guard.js") || output.files.includes(path.join("js", "boot-guard.js")));
-    for (const privatePath of ["stale-secret.txt", "server", "scripts", "site.config.json", "post.html", "package.json"]) {
+    for (const privatePath of ["stale-secret.txt", "server", "scripts", "site.config.json", "post.html", "package.json", "css/notes.txt", "js/notes.css", "assets/notes.js"]) {
       assert.equal(fs.existsSync(path.join(output.destination, privatePath)), false, `${privatePath} must not be published as static content`);
     }
     assert.equal(fs.existsSync(path.join(fixture, "server/private.js")), true, "function build dependencies must remain intact");
@@ -364,6 +368,9 @@ function checkBrandAndDeployment() {
     assert.equal(vercel.outputDirectory, "dist");
     assert.equal(vercel.buildCommand, "npm run build");
     assert.equal(vercel.functions["api/post.js"].includeFiles, "post.html", "SSR must retain its private template");
+    for (const name of ["post", "post-data", "posts-data", "image", "cover", "sitemap"]) {
+      assert.equal(vercel.functions[`api/${name}.js`]?.supportsCancellation, true, "each cancellable handler needs an explicit function entry");
+    }
   } finally {
     const resolved = fs.realpathSync(fixture);
     assert.equal(path.dirname(resolved), fs.realpathSync(os.tmpdir()));

@@ -1,14 +1,10 @@
+> 更新时间：2026-12-02（v8.16.0 交叉复检）
+
 # 修复清单
 
-> 更新时间：2026-11-29（v8.15.0 全量深度审查修复与全链路加固）
+## 一、当前版本
 
----
-
-## 一、当前待修任务
-
-11 月 19–29 日全量深度审计与修复已全部完成：v8.15.0 一次性修复全仓审查发现的全部 P1/P2 及可落地 P3 问题——涵盖服务端图片代理流式异常/中止捕获、HMAC 签名按 `cover`/`block` 端点域隔离、IPv6 NAT64/6to4/非标准端口 SSRF 封禁、`api/post` 去 CDN 缓存 nonce 与剥离冗余 `<meta>` CSP、`/api/post` 与 `/api/post-data` 限流、`/api/robots` 与 `/api/sitemap` 查询参数规范化、热摘要缓存短路与未知分类防污染、`block-service` 跳过 `child_page`/`child_database` 递归、客户端 `blob:` 阻断与 YouTube/Bilibili/Vimeo 嵌入白名单收紧、SPA 路由渲染态 404 复用与 hash 导航中止、书签 404 永久退避与 `localStorage.clear()` 同步、LaTeX 解析与 MathML 原生样式加固、文章页 `#fabBookmark` 移出动画变换层保持视口固定、移动端标题流式字号与 16px 输入框防 iOS 缩放、无障碍聚焦与工具链/开发服务器边界加固，同时通过扁平化双重 IIFE 为 `blog.html` 回收约 5 KiB 关键资源预算余量。结果记录在 `RELEASE_CHANGESET.md`。真实 Notion 本地联调仍需配置凭据。
-
----
+v8.16 的修复与本地验收结果见 `RELEASE_CHANGESET.md`。线上部署与真实 Notion 验证需要独立确认。
 
 ## 二、需评估再启动的架构性 backlog
 

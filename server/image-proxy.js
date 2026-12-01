@@ -264,7 +264,8 @@ async function resolvePublicImageHost(hostname, { signal } = {}) {
     );
   } catch (error) {
     if (error?.name === "AbortError") throw error;
-    throw createImageProxyError("Image host could not be resolved", 400, error);
+    const transient = ["EAI_AGAIN", "ETIMEDOUT", "ESERVFAIL", "SERVFAIL"].includes(error?.code);
+    throw createImageProxyError("Image host could not be resolved", transient ? 503 : 400, error);
   }
 
   const addresses = (Array.isArray(records) ? records : [records])
@@ -300,7 +301,7 @@ async function normalizeSourceUrl(src, baseUrl, { signal } = {}) {
       resolvedHost,
     };
   } catch (error) {
-    if (error?.name === "AbortError") throw error;
+    if (error?.name === "AbortError" || error?.status >= 500) throw error;
     return null;
   }
 }

@@ -102,7 +102,8 @@ function getNormalizedErrorDetail(error) {
 }
 
 function shouldExposePublicErrorDetail() {
-  return process.env.EXPOSE_PUBLIC_ERROR_DETAILS === "true";
+  return process.env.EXPOSE_PUBLIC_ERROR_DETAILS === "true"
+    && process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1";
 }
 
 function serializePublicError(error, fallbackError) {
@@ -204,18 +205,14 @@ function isMissingPublicPostError(error) {
     return true;
   }
 
-  if (isUpstreamDatabaseReferenceError(error)) {
-    return false;
-  }
-
-  return (
-    isUpstreamObjectNotFoundError(error) ||
-    status === 404 ||
-    (status === 400 && error?.notionCode === "validation_error")
+  return readNotionResourceType(error) === "page" && (
+    status === 404 || (status === 400 && error?.notionCode === "validation_error")
   );
 }
 
 function getPublicPostErrorStatus(error) {
+  if (readNotionResourceType(error) === "block" && (Number(error?.status) === 404
+    || (Number(error?.status) === 400 && error?.notionCode === "validation_error"))) return 502;
   if (isMissingPublicPostError(error)) {
     return 404;
   }

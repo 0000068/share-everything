@@ -1,6 +1,6 @@
 {
   "name": "share-everything",
-  "version": "8.15.0",
+  "version": "8.16.0",
   "packageManager": "npm@11.9.0",
   "type": "commonjs",
   "private": true,
@@ -36,6 +36,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.15.0",
+    "espree": "11.2.0",
     "globals": "17.7.0",
     "postcss": "8.5.28",
     "postcss-selector-parser": "7.1.6"

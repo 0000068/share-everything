@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-8.15.0-00e5ff?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-8.16.0-00e5ff?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/node-22.13--22.x%20%7C%2024.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node" />
   <img src="https://img.shields.io/badge/deploy-Vercel-000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
   <img src="https://img.shields.io/badge/CMS-Notion-000?style=flat-square&logo=notion&logoColor=white" alt="Notion" />
@@ -71,7 +71,7 @@
 | --- | --- | --- | :---: | --- |
 | 标题 | `Name` / `Title` / `标题` | Title | **必须** | 文章标题 |
 | 分类 | `Category` / `分类` | Select | 可选 | 卡片标签与顶部筛选栏（自动从选项生成，设成 `精选` 可进入精选分类） |
-| 标签 | `Tags` / `Tag` / `标签` | Multi-select | 可选 | 文章标签与全文搜索 |
+| 标签 | `Tags` / `Tag` / `标签` | Multi-select | 可选 | 文章标签，可按标题、摘要和标签搜索 |
 | 摘要 | `Excerpt` / `Summary` / `Description` / `摘要` | Rich text | 可选 | 摘要、SEO 描述与搜索 |
 | 日期 | `Date` / `Published At` / `Publish Date` / `发布日期` / `发布时间` | Date | 可选 | 发布日期与列表排序 |
 | 阅读时间 | `ReadTime` / `Read Time` / `Reading Time` / `阅读时间` / `阅读时长` | Rich text | 可选 | 例如 `5min` / `10 分钟` |
@@ -85,7 +85,7 @@
    - 打开 [Notion Integrations](https://www.notion.so/profile/integrations) → 点击 **New integration** → 类型选 **Internal** → 权限勾选 **`Read content`** → 保存并复制以 `ntn_` 或 `secret_` 开头的密钥作为 **`NOTION_TOKEN`**。
 2. **绑定数据库（最容易漏的一步！）**：
    - 回到你的博客数据库页面 → 点击右上角 **`···`** → **`Connections`（连接）** → 搜索并勾选刚才创建的 Integration。
-   - *如果不做这一步，部署后接口会因无权访问数据库而返回错误（公网接口统一隐藏内部细节并返回 `500`；仅在本地临时开启 `EXPOSE_PUBLIC_ERROR_DETAILS=true` 时可查看脱敏后的具体错误原因）。*
+   - *如果不做这一步，部署后接口会因无权访问数据库而返回错误（公网接口统一隐藏内部细节并返回 `500`；在本地开发时临时开启 `EXPOSE_PUBLIC_ERROR_DETAILS=true` 可查看上游原始错误摘要）。*
 3. **提取 `NOTION_DATABASE_ID`**：
    - 在数据库页面点击右上角 **`Share` → `Copy link`**（或直接看浏览器地址栏），链接格式如下：
      ```text
@@ -103,7 +103,7 @@
 | `NOTION_TOKEN` | 第 2 步复制的 Integration Token |
 | `NOTION_DATABASE_ID` | 第 2 步复制的 32 位数据库 ID |
 
-点击 **Deploy** 等待约 30 秒即可访问你的博客！
+点击 **Deploy** 即可部署。正文和封面代理使用本站相对地址。公开发布前请用下一步设置自己的主域，使 canonical、分享卡片和 sitemap 指向你的站点。
 
 > **改回自己的品牌与域名**：
 > - 快速方式：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
@@ -195,7 +195,7 @@
 | `COVER_IMAGE_MAX_QUEUED_REQUESTS` | ❌ | `16` | 单实例封面可取消等待队列上限 |
 | `POST_HTML_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章 SSR HTML 请求限流 |
 | `POST_DATA_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章详情 JSON API 限流 |
-| `EXPOSE_PUBLIC_ERROR_DETAILS` | ❌ | `false` | 仅本地调试时开启，用于输出经脱敏的错误摘要（不包含原始堆栈） |
+| `EXPOSE_PUBLIC_ERROR_DETAILS` | ❌ | `false` | 非生产且未部署至 Vercel 时可开启；公开响应会包含上游错误原文，调试结束后关闭 |
 
 #### `.env` 常用调优片段示例
 

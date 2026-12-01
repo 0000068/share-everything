@@ -33,6 +33,8 @@ const { createRequestLifecycle } = require("../server/request-lifecycle");
 
 let templatePromise = null;
 let parse5Promise = null;
+let cachedTemplate = null;
+const templateNodeIndexes = new WeakMap();
 const IS_DEVELOPMENT = process.env.NODE_ENV === "development";
 const HEAD_META_BLOCK_START = "<!--SSR_HEAD_META_START-->";
 const HEAD_META_BLOCK_END = "<!--SSR_HEAD_META_END-->";
@@ -131,31 +133,37 @@ function walk(node, visitor) {
   return null;
 }
 
-function findElement(doc, predicate) {
-  return walk(doc, (node) => isElement(node) && predicate(node));
+// The shared parse tree is read-only. Cache lookups (including absent nodes) for its lifetime.
+function findTemplateNode(doc, key, predicate) {
+  let index = templateNodeIndexes.get(doc);
+  if (!index) {
+    index = new Map();
+    templateNodeIndexes.set(doc, index);
+  }
+  if (!index.has(key)) index.set(key, walk(doc, predicate));
+  return index.get(key);
 }
 
 function findElementById(doc, id) {
-  return findElement(doc, (node) => getAttribute(node, "id") === id);
+  return findTemplateNode(doc, "id:" + id, (node) => getAttribute(node, "id") === id);
 }
 
 function findElementByTag(doc, tagName) {
-  return findElement(doc, (node) => node.tagName === tagName);
+  return findTemplateNode(doc, "tag:" + tagName, (node) => node.tagName === tagName);
 }
 
 function findMeta(doc, attrName, attrValue) {
-  return findElement(doc, (node) => (
-    node.tagName === "meta" && getAttribute(node, attrName) === attrValue
-  ));
+  return findTemplateNode(doc, `meta:${attrName}:${attrValue}`, (node) =>
+    node.tagName === "meta" && getAttribute(node, attrName) === attrValue);
 }
 
 function findLink(doc, rel) {
-  return findElement(doc, (node) => node.tagName === "link" && getAttribute(node, "rel") === rel);
+  return findTemplateNode(doc, "link:" + rel, (node) => node.tagName === "link" && getAttribute(node, "rel") === rel);
 }
 
 function findComment(doc, marker) {
   const expected = marker.replace(/^<!--|-->$/g, "");
-  return walk(doc, (node) => node.nodeName === "#comment" && String(node.data || "").trim() === expected);
+  return findTemplateNode(doc, marker, (node) => node.nodeName === "#comment" && String(node.data || "").trim() === expected);
 }
 
 function sourceRange(node) {
@@ -208,7 +216,18 @@ function isTemplateEditor(value) {
 }
 
 async function createTemplateEditor(html) {
-  const doc = await parseTemplate(html);
+  let parsed = cachedTemplate;
+  if (IS_DEVELOPMENT || parsed?.html !== html) {
+    parsed = { html, document: parseTemplate(html) };
+    if (!IS_DEVELOPMENT) cachedTemplate = parsed;
+  }
+  let doc;
+  try {
+    doc = await parsed.document;
+  } catch (error) {
+    if (cachedTemplate === parsed) cachedTemplate = null;
+    throw error;
+  }
   const patches = [];
   return {
     __templateEditor: true,
@@ -265,8 +284,9 @@ function upsertStructuredDataScript(htmlOrEditor, key, payload) {
   const marker = `data-structured-data="${escapeHtmlAttribute(key)}"`;
   const scriptTag = `    <script type="application/ld+json" ${marker}>${serializeJsonForScript(payload)}</script>`;
   return withTemplateEditor(htmlOrEditor, (editor) => {
-    const existing = findElement(
+    const existing = findTemplateNode(
       editor.doc,
+      "jsonld:" + key,
       (node) => (
         node.tagName === "script"
           && getAttribute(node, "type") === "application/ld+json"
@@ -469,7 +489,7 @@ function buildUnavailableContent(siteName = getSiteName()) {
     message: "文章暂时不可用",
     linkText: "返回博客列表",
     ogType: "website",
-    robots: "noindex, nofollow",
+    robots: null,
   };
 }
 
@@ -598,7 +618,7 @@ module.exports = async function handler(req, res) {
     const pageDescription = post.excerpt || post.title;
     const pageImage = resolveShareImageUrl(post.coverImage, defaultShareImageUrl, siteOrigin);
     const articleStructuredData = buildArticleStructuredData(post);
-    const renderedContent = renderPostContent(post, { baseOrigin: siteOrigin });
+    const renderedContent = renderPostContent(post);
 
     const editor = await createTemplateEditor(html);
     stripContentSecurityPolicyMeta(editor);
@@ -613,10 +633,7 @@ module.exports = async function handler(req, res) {
       ogType: "article",
     });
     setElementDisplay(editor, "postSkeleton", "none", "postSkeleton");
-    replacePostContent(editor, post, {
-      renderedContent,
-      baseOrigin: siteOrigin,
-    });
+    replacePostContent(editor, post, { renderedContent });
     injectInitialPostData(editor, buildInitialPostPayload(post));
     upsertStructuredDataScript(editor, "post-article", articleStructuredData);
     html = editor.apply();

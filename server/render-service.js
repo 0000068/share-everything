@@ -7,7 +7,7 @@ const { getSiteOrigin } = require("./notion-client");
 const { getSiteName } = require("./notion-config");
 const { readPublicPostId } = require("./public-content");
 
-function renderPostContent(postOrBlocks, { baseOrigin = getSiteOrigin() } = {}) {
+function renderPostContent(postOrBlocks, { baseOrigin } = {}) {
   const content = Array.isArray(postOrBlocks)
     ? postOrBlocks
     : Array.isArray(postOrBlocks?.content)

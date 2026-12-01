@@ -22,19 +22,24 @@ function createRequestLifecycle(req, res, {
     "client",
     createAbortError("Client disconnected", "client_disconnected"),
   );
+  const onRequestError = (error) => {
+    if (error?.message === "aborted" || error?.code === "ECONNRESET") onRequestAborted();
+  };
   const onResponseClose = () => {
     if (res?.writableEnded || res?.finished) return;
     onRequestAborted();
   };
 
   req?.once?.("aborted", onRequestAborted);
+  req?.once?.("error", onRequestError);
+  req?.signal?.addEventListener("abort", onRequestAborted, { once: true });
   res?.once?.("close", onResponseClose);
 
   const safeTimeoutMs = Math.max(0, Math.trunc(Number(timeoutMs) || 0));
   const deadlineAt = safeTimeoutMs > 0 ? Date.now() + safeTimeoutMs : 0;
   let timeoutId = null;
 
-  if (req?.aborted || (res?.destroyed && !res?.writableEnded && !res?.finished)) {
+  if (req?.signal?.aborted || req?.aborted || (res?.destroyed && !res?.writableEnded && !res?.finished)) {
     onRequestAborted();
   } else if (safeTimeoutMs > 0) {
     timeoutId = setTimeout(() => abort(
@@ -57,6 +62,8 @@ function createRequestLifecycle(req, res, {
     dispose() {
       if (timeoutId) clearTimeout(timeoutId);
       req?.removeListener?.("aborted", onRequestAborted);
+      req?.removeListener?.("error", onRequestError);
+      req?.signal?.removeEventListener("abort", onRequestAborted);
       res?.removeListener?.("close", onResponseClose);
     },
   };

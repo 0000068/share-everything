@@ -488,7 +488,7 @@
       const nodes = new Set(preloadedCoverLinks);
       document.head?.querySelectorAll?.('link[data-blog-cover-preload="true"]').forEach((n) => nodes.add(n));
       nodes.forEach((link) => {
-        const href = link?.href || link?.getAttribute?.("href") || "";
+        const href = link?.getAttribute?.("href") || link?.href || "";
         if (href && seen.has(href) && !existing.has(href)) existing.set(href, link);
         else link.remove?.();
       });
@@ -622,16 +622,24 @@
     }
 
     function renderFilters() {
-      filtersEl.replaceChildren();
-      categories.forEach((category) => {
+      const buttons = Array.from(filtersEl.children);
+      const reusable = buttons.length === categories.length && buttons.every((button, i) =>
+        button.dataset.category === categories[i].name);
+      const focusedCategory = filtersEl.contains(document.activeElement)
+        ? document.activeElement?.dataset?.category : null;
+      if (!reusable) filtersEl.replaceChildren();
+      categories.forEach((category, index) => {
         const active = category.name === currentCategory;
-        const button = document.createElement("button");
+        const button = reusable ? buttons[index] : document.createElement("button");
         button.type = "button";
         button.className = `filter-btn${active ? " active" : ""}`;
         button.dataset.category = category.name;
-        button.setAttribute("aria-pressed", active ? "true" : "false");
-        button.textContent = `${category.emoji ? `${category.emoji} ` : ""}${category.label || category.name}`;
-        filtersEl.appendChild(button);
+        button.setAttribute("aria-pressed", String(active));
+        button.textContent = `${category.emoji ? category.emoji + " " : ""}${category.label || category.name}`;
+        if (!reusable) {
+          filtersEl.appendChild(button);
+          if (category.name === focusedCategory) button.focus();
+        }
       });
     }
 
@@ -651,7 +659,9 @@
       const nextUrl = buildListingUrl();
       const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (nextUrl !== currentUrl) {
-        history[historyMode === HISTORY_MODE_PUSH ? "pushState" : "replaceState"](null, "", nextUrl);
+        const push = historyMode === HISTORY_MODE_PUSH;
+        if (window.SPARouter?.writeHistory) window.SPARouter.writeHistory(nextUrl, push);
+        else history[push ? "pushState" : "replaceState"](history.state, "", nextUrl);
       }
       window.SPARouter?.syncCurrentUrl?.(window.location.href);
       siteUtils.rememberBlogReturnUrl?.(window.location.href);
@@ -926,16 +936,26 @@
       } finally {
         if (activeRenderController === renderController) {
           activeRenderController = null;
+          if (didCompleteInitialRender && !isDisposed) window.loadPageParticles?.();
         }
       }
+    }
+
+    function commitPendingSearch() {
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+      const next = normalizeListingSearch(searchInput.value);
+      if (next === currentSearch) return false;
+      currentSearch = next;
+      currentPage = 1;
+      return true;
     }
 
     function handleFilterClick(event) {
       const button = event.target.closest(".filter-btn");
       if (!button || !filtersEl.contains(button)) return;
 
-      clearTimeout(searchDebounce);
-      searchDebounce = null;
+      commitPendingSearch();
       clearBookmarkRemovalTimer();
       currentCategory = button.dataset.category || ALL_CATEGORY;
       currentPage = 1;
@@ -948,11 +968,7 @@
     function handleSearchInput() {
       clearTimeout(searchDebounce);
       searchDebounce = setTimeout(() => {
-        searchDebounce = null;
-        const nextSearch = normalizeListingSearch(searchInput.value);
-        if (nextSearch === currentSearch) return;
-        currentSearch = nextSearch;
-        currentPage = 1;
+        if (!commitPendingSearch()) return;
         syncListingUrl(HISTORY_MODE_REPLACE);
         updatePageUI();
         renderPosts();
@@ -965,12 +981,10 @@
       if (button.disabled) return;
 
       const nextPage = normalizeListingPage(button.dataset.page, currentPage);
-      if (nextPage === currentPage) return;
-
-      clearTimeout(searchDebounce);
-      searchDebounce = null;
+      const searchChanged = commitPendingSearch();
+      if (!searchChanged && nextPage === currentPage) return;
       clearBookmarkRemovalTimer();
-      currentPage = nextPage;
+      if (!searchChanged) currentPage = nextPage;
       syncListingUrl(HISTORY_MODE_PUSH);
       updatePageUI();
       renderPosts();
@@ -1092,6 +1106,7 @@
 
     function bindBookmarkHashNavigation() {
       hashChangeHandler = () => {
+        if (window.location.pathname !== "/blog.html") return;
         clearTimeout(searchDebounce);
         searchDebounce = null;
         clearBookmarkRemovalTimer();

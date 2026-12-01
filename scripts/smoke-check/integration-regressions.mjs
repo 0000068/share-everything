@@ -1,4 +1,5 @@
 import vm from "node:vm";
+import { EventEmitter } from "node:events";
 import * as parse5 from "parse5";
 import {
   assert,
@@ -35,11 +36,12 @@ function createContentBrowser({
   sessionStorage = createStorageMock(),
   localStorage = createStorageMock(),
   fullArticle = false,
+  clock = Date,
   fetch = async () => createJsonResponse({ results: [], currentPage: 1, totalPages: 1, total: 0 }),
 } = {}) {
   const browser = {
     URL, URLSearchParams, AbortController, setTimeout, clearTimeout, console,
-    sessionStorage, localStorage, fetch,
+    sessionStorage, localStorage, fetch, Date: clock,
     location: new URL("https://example.com/blog.html"),
     innerWidth: 1280,
     navigator: {},
@@ -109,7 +111,7 @@ async function checkBookmarkModuleComposition() {
   assert.equal(reloaded.BookmarkManager.getDisplayEntries()[0].coverImage, completePost.coverImage);
   assert.equal(await reloaded.BookmarkManager.hydrateMissingMetadata(), false);
   assert.equal(reloadFetches, 0, "fresh bookmarks must not refetch or overwrite their complete metadata after reload");
-  let persisted = JSON.parse(localStorage.getItem("bookmarked_posts"))[0];
+  let persisted = JSON.parse(localStorage.getItem("bookmarked_post:" + completePost.id));
   assert.equal(persisted.coverImage, completePost.coverImage);
   assert.equal(persisted.title, completePost.title);
   assert.equal(persisted.tags.length, 12);
@@ -126,6 +128,7 @@ async function checkBookmarkModuleComposition() {
   // Repair records saved by the previous generation, even if that generation
   // recently persisted an omitted cover as null. Never use the compact cache
   // as a full metadata refresh.
+  localStorage.removeItem("bookmarked_post:" + completePost.id);
   localStorage.setItem("bookmarked_posts", JSON.stringify([{
     ...persisted, metadataVersion: 8, coverImage: null, categoryLabel: "", categoryColor: null,
     title: persisted.title.slice(0, 160), excerpt: persisted.excerpt.slice(0, 320), tags: persisted.tags.slice(0, 8),
@@ -137,7 +140,7 @@ async function checkBookmarkModuleComposition() {
   assert.equal(await migrated.BookmarkManager.hydrateMissingMetadata(), true);
   assert.equal(migrated.BookmarkManager.hasStaleMetadata(), false, "authoritative hydration must complete the metadata migration");
   assert.equal(reloadFetches, 1);
-  persisted = JSON.parse(localStorage.getItem("bookmarked_posts"))[0];
+  persisted = createContentBrowser({ localStorage }).BookmarkManager.getAll()[0];
   assert.equal(persisted.coverImage, completePost.coverImage);
   assert.equal(persisted.title, completePost.title);
   assert.equal(persisted.tags.length, 12);
@@ -489,7 +492,7 @@ async function checkBootstrapDiagnostics() {
   assert.equal(prewarmLinks[1].fetchPriority, "auto", "secondary prewarmed covers should keep auto fetchPriority");
   assert.equal(
     prewarmLinks[0].href,
-    `https://example.com/api/cover?format=webp&src=${encodeURIComponent("https://images.example.com/cover-1.png")}&sig=${prewarmSig}&w=640`,
+    `/api/cover?format=webp&src=${encodeURIComponent("https://images.example.com/cover-1.png")}&sig=${prewarmSig}&w=640`,
     "bootstrap cover preload should emit the exact canonical /api/cover URL",
   );
   assert.ok(
@@ -581,7 +584,7 @@ async function checkBootstrapDiagnostics() {
     "blog bootstrap should clear stale unconsumed entries on post-settlement abort",
   );
 
-  const existingCoverUrl = `https://example.com/api/cover?format=webp&src=${encodeURIComponent("https://images.example.com/slot-1.png")}&sig=${prewarmSig}&w=640`;
+  const existingCoverUrl = `/api/cover?format=webp&src=${encodeURIComponent("https://images.example.com/slot-1.png")}&sig=${prewarmSig}&w=640`;
   const existingPreloadNode = new FakeElement("link");
   existingPreloadNode.href = existingCoverUrl;
   existingPreloadNode.fetchPriority = "high";
@@ -683,6 +686,48 @@ async function checkBootstrapDiagnostics() {
 }
 
 export async function runIntegrationRegressionChecks() {
+  for (const [mode, expectedReads] of [["production", 1], ["development", 2]]) {
+    withEnvOverrides({ NODE_ENV: mode }, () => {
+      let reads = 0;
+      const config = loadCommonJsModule("server/notion-config.js", [], { __moduleMocks: {
+        "node:fs": { readFileSync: () => JSON.stringify({ siteName: "name-" + ++reads }) },
+      } });
+      assert.equal(config.getSiteName(), "name-1");
+      assert.equal(config.getSiteName(), "name-" + expectedReads);
+      assert.equal(reads, expectedReads);
+    });
+  }
+  const guarded = loadCommonJsModule("server/public-content.js");
+  for (const context of [{ NODE_ENV: "production" }, { VERCEL: "1" }]) {
+    withEnvOverrides({ EXPOSE_PUBLIC_ERROR_DETAILS: "true", ...context }, () =>
+      assert.equal(guarded.serializePublicError({ detail: "local fixture" }, "unavailable").detail, undefined));
+  }
+  const { createRequestLifecycle } = loadCommonJsModule("server/request-lifecycle.js");
+  const abort = new AbortController();
+  const lifecycle = createRequestLifecycle({ signal: abort.signal }, {});
+  abort.abort();
+  assert.equal(lifecycle.abortKind, "client");
+  lifecycle.dispose();
+  const request = new EventEmitter();
+  const disconnected = createRequestLifecycle(request, {});
+  request.emit("error", new Error("aborted"));
+  assert.equal(disconnected.abortKind, "client");
+  disconnected.dispose();
+  assert.equal(request.listenerCount("aborted"), 0);
+
+  const cache = createStorageMock();
+  const key = "notion_post_summary_" + postId;
+  let now = Date.now();
+  const browser = createContentBrowser({
+    sessionStorage: cache, clock: class extends Date { static now() { return now; } },
+    fetch: async () => createJsonResponse({ results: [post], currentPage: 1, totalPages: 1, total: 1 }),
+  });
+  await browser.NotionAPI.queryPosts({});
+  assert.equal(browser.NotionAPI.getPostSummary(postId).title, post.title);
+  assert.ok(cache.getItem(key));
+  now -= 3600_000;
+  assert.equal(browser.NotionAPI.getPostSummary(postId), null, "future memory and session copies must both expire");
+  assert.equal(cache.getItem(key), null);
   await checkBookmarkModuleComposition();
   await checkCategoryIdentifiers();
   checkTablesAndPublicPolicy();

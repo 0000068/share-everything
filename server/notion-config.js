@@ -56,10 +56,16 @@ function normalizeNonNegativeNumber(value, fallback) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+let cachedSiteConfig;
+
 function readSiteConfig() {
+  const cacheable = process.env.NODE_ENV !== "development";
+  if (cacheable && cachedSiteConfig) return cachedSiteConfig;
   try {
     const configPath = path.resolve(__dirname, "../site.config.json");
-    return JSON.parse(fs.readFileSync(configPath, "utf8"));
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    if (cacheable) cachedSiteConfig = Object.freeze(config);
+    return config;
   } catch {
     return {};
   }

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { parse, VisitorKeys } from "espree";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,39 +23,43 @@ const sourceFileSet = new Set(sourceFiles.map(toProjectPath));
 
 function extractStaticSpecifiers(source) {
   const specifiers = [];
-  const patterns = [
-    /\brequire\(\s*["']([^"']+)["']\s*\)/g,
-    /\bfrom\s+["']([^"']+)["']/g,
-    /\bimport\s*["']([^"']+)["']/g,
-    /\bimport\(\s*["']([^"']+)["']\s*\)/g,
-    /\bimport\(\s*versioned\(\s*["']([^"']+)["']\s*\)\s*\)/g,
-  ];
-
-  patterns.forEach((pattern) => {
-    for (const match of source.matchAll(pattern)) {
-      specifiers.push(match[1]);
+  const tree = parse(source, { ecmaVersion: "latest", sourceType: "module" });
+  function visit(node) {
+    let specifier = node.source;
+    if (node.type === "CallExpression" && node.callee.name === "require") [specifier] = node.arguments;
+    if (node.type === "ImportExpression" && specifier.type === "CallExpression"
+      && specifier.callee.name === "versioned") [specifier] = specifier.arguments;
+    if (specifier?.type === "Literal" && typeof specifier.value === "string") specifiers.push(specifier.value);
+    for (const key of VisitorKeys[node.type] || []) {
+      const child = node[key];
+      if (Array.isArray(child)) child.filter(Boolean).forEach(visit);
+      else if (child) visit(child);
     }
-  });
+  }
+  visit(tree);
   return [...new Set(specifiers)];
 }
 
 const extractionContractSource = [
+  '// import "./comment.js";',
+  'import "/js/browser-root.js";',
   'import "./side-effect.js";',
   'import value from "./static.js";',
   'const direct = import("./dynamic.js");',
   'const cacheBusted = import(versioned("./versioned.js"));',
 ].join("\n");
 const extractionContractSpecifiers = extractStaticSpecifiers(extractionContractSource);
-["./side-effect.js", "./static.js", "./dynamic.js", "./versioned.js"].forEach((specifier) => {
+if (extractionContractSpecifiers.includes("./comment.js")) throw new Error("Comments must not create dependencies");
+["/js/browser-root.js", "./side-effect.js", "./static.js", "./dynamic.js", "./versioned.js"].forEach((specifier) => {
   if (!extractionContractSpecifiers.includes(specifier)) {
     throw new Error(`Architecture import extraction contract missed ${specifier}`);
   }
 });
 
 function resolveProjectSpecifier(fromFile, specifier) {
-  if (!specifier.startsWith(".")) return null;
   const pathSpecifier = specifier.split(/[?#]/, 1)[0];
-  const unresolved = path.resolve(path.dirname(fromFile), pathSpecifier);
+  const unresolved = pathSpecifier.startsWith("/")
+    ? path.resolve(rootDir, `.${pathSpecifier}`) : path.resolve(path.dirname(fromFile), pathSpecifier);
   const candidates = [
     unresolved,
     `${unresolved}.js`,
@@ -77,7 +82,7 @@ sourceFiles.forEach((absoluteFile) => {
   const from = toProjectPath(absoluteFile);
   const source = fs.readFileSync(absoluteFile, "utf8");
   const localSpecifiers = extractStaticSpecifiers(source)
-    .filter((specifier) => specifier.startsWith("."));
+    .filter((specifier) => specifier.startsWith(".") || (from.startsWith("js/") && /^\/(?!\/)/.test(specifier)));
   const resolvedSpecifiers = localSpecifiers
     .map((specifier) => ({
       resolved: resolveProjectSpecifier(absoluteFile, specifier),

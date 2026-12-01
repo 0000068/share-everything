@@ -3,14 +3,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeExpectedAssetVersion, readAssetVersion } from "./lib/asset-fingerprint.mjs";
 
-const publicRootFiles = ["index.html", "blog.html", "manifest.webmanifest", "favicon.png", "og-image.jpg"];
-const publicDirectories = new Map([
+export const publicRootFiles = ["index.html", "blog.html", "manifest.webmanifest", "favicon.png", "og-image.jpg"];
+export const publicDirectories = new Map([
   ["js", new Set([".js"])],
   ["css", new Set([".css"])],
   ["assets", new Set([".png", ".jpg", ".jpeg", ".webp", ".avif", ".svg", ".woff2"])],
 ]);
 
-function collectFiles(root, directory, extensions) {
+export function isPublicAsset(relative) {
+  const [directory] = relative.split(/[\\/]/);
+  return publicDirectories.get(directory)?.has(path.extname(relative).toLowerCase()) === true;
+}
+
+function collectFiles(root, directory) {
   const fullDir = path.join(root, directory);
   if (fs.lstatSync(fullDir).isSymbolicLink()) {
     throw new Error(`Public asset directory must not be a symlink: ${directory}`);
@@ -19,8 +24,8 @@ function collectFiles(root, directory, extensions) {
     if (entry.isSymbolicLink()) throw new Error(`Public assets must not be symlinks: ${directory}/${entry.name}`);
     if (entry.name.startsWith(".")) return [];
     const relative = path.join(directory, entry.name);
-    if (entry.isDirectory()) return collectFiles(root, relative, extensions);
-    return entry.isFile() && extensions.has(path.extname(entry.name).toLowerCase()) ? [relative] : [];
+    if (entry.isDirectory()) return collectFiles(root, relative);
+    return entry.isFile() && isPublicAsset(relative) ? [relative] : [];
   });
 }
 
@@ -47,7 +52,7 @@ export function buildStaticSite(rootDir) {
   }
   const files = [
     ...publicRootFiles,
-    ...[...publicDirectories].flatMap(([directory, extensions]) => collectFiles(root, directory, extensions)),
+    ...[...publicDirectories.keys()].flatMap((directory) => collectFiles(root, directory)),
   ];
   for (const file of files) {
     if (!fs.lstatSync(path.join(root, file)).isFile()) throw new Error(`Invalid public file: ${file}`);

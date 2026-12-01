@@ -620,12 +620,12 @@ const expectedAppStaticImports = [
   "./notion-content-shared.js",
   "./runtime-core.js",
   "./site-utils.js",
-  "./common.js",
   "./ui-effects.js",
   "./seo-meta.js",
   "./spa-router.js",
 ];
 const expectedAppDynamicImports = [
+  "./common.js",
   "./blog-bootstrap.js",
   "./notion-content-utils.js",
   "./notion-content-url.js",
@@ -657,7 +657,7 @@ appStaticImports.forEach(([, src, version]) => {
 });
 const sharedModulePreloadHrefs = expectedAppStaticImports.map((src) => `/js/${src.slice(2)}?${assetVersion}`);
 const pageModulePreloadPaths = {
-  "index.html": ["index-page.js"],
+  "index.html": ["common.js", "index-page.js"],
   "blog.html": [
     "blog-bootstrap.js",
     "notion-content-utils.js",
@@ -667,6 +667,7 @@ const pageModulePreloadPaths = {
     "blog-page.js",
   ],
   "post.html": [
+    "common.js",
     "notion-content-utils.js",
     "notion-content-url.js",
     "notion-article-renderer.js",
@@ -1014,7 +1015,7 @@ expectIncludes(localServerJs, "removeListener(eventName, listener)", "local serv
 expectIncludes(localServerJs, "function getApiHandler", "local server should lazy-load API handlers by route");
 expectNotIncludes(localServerJs, '["/api/post", require("../api/post.js")]', "local server should not eager-load every API handler at startup");
 expectIncludes(localServerJs, "function isAllowedStaticPath", "local server should enforce a static allowlist mirroring build-static");
-expectIncludes(localServerJs, 'new Set(["js", "css", "assets"])', "local server should restrict static directories to shipped public assets");
+expectIncludes(localServerJs, "return isPublicAsset(relativePath)", "local server should restrict static directories to shipped public assets");
 expectIncludes(localServerJs, 'segment.startsWith(".")', "local server should deny dotfiles including .env and .git paths");
 expectIncludes(localServerJs, 'url.pathname === "/robots.txt"', "local server should map robots.txt to the dynamic handler");
 expectIncludes(localServerJs, "VISUAL_REGRESSION_STATIC_TEMPLATES", "local server should expose static templates only for visual regression");
@@ -1720,7 +1721,7 @@ expectIncludes(bookmarkJs, "BOOKMARK_METADATA_HYDRATION_GENERATION = 9", "bookma
 expectIncludes(bookmarkJs, "BOOKMARK_METADATA_FRESHNESS_MS = 1000 * 60 * 30", "bookmark cover signatures should have a bounded freshness window");
 expectIncludes(bookmarkJs, "getDisplayEntries", "bookmark display reads should overlay current volatile cover metadata");
 expectIncludes(blogPageJs, "bookmarkManager.getDisplayEntries", "bookmark views should consume rotation-safe display entries");
-expectIncludes(bookmarkJs, "JSON.stringify(Array.isArray(entries) ? entries : [])", "bookmark snapshot keys should include normalized metadata, not only ids and timestamps");
+expectIncludes(bookmarkJs, "JSON.stringify(previous) === JSON.stringify(readBookmarks())", "bookmark snapshot keys should include normalized metadata, not only ids and timestamps");
 assert.ok(
   !Array.from(bookmarkJs).some((character) => [0, 1].includes(character.codePointAt(0))),
   "bookmark.js should not contain raw control-character bytes",
@@ -1730,8 +1731,8 @@ expectIncludes(bookmarkJs, "resolveDisplayImageUrl", "bookmark normalization sho
 expectIncludes(bookmarkJs, "coverPlaceholder?.dataset?.coverGradient", "bookmark DOM fallback should preserve card gradients");
 expectIncludes(bookmarkJs, "coverPlaceholder?.dataset?.coverEmoji", "bookmark DOM fallback should preserve card emojis");
 expectIncludes(bookmarkJs, "return false;", "bookmark save should fail explicitly when persistence is unavailable");
-expectIncludes(bookmarkJs, "if (!save(bookmarks)) return null;", "bookmark toggles should abort when persistence fails");
-expectIncludes(bookmarkJs, "if (!save(merged))", "bookmark hydration should fail cleanly when persistence is unavailable");
+expectIncludes(bookmarkJs, "!persistMembership(postId, entry)) return null;", "bookmark toggles should abort when persistence fails");
+expectIncludes(bookmarkJs, "Failed to refresh bookmark metadata:", "bookmark hydration should fail cleanly when persistence is unavailable");
 expectIncludes(bookmarkJs, "return null;", "bookmark toggleById should signal persistence failures");
 expectIncludes(bookmarkJs, 'new window.CustomEvent("bookmarks:updated"', "bookmark manager should broadcast storage-driven bookmark updates");
 expectIncludes(bookmarkJs, 'if (typeof window.CustomEvent !== "function") return;', "bookmark manager should require real CustomEvent support instead of dispatching plain objects");
@@ -1775,7 +1776,7 @@ const proxiedDisplayImageUrl = new URL(
     "https://assets.example.com/cover.png?token=1",
     "https://example.com",
     { signature: "a".repeat(43) },
-  ),
+  ), "https://example.com",
 );
 assert.equal(
   proxiedDisplayImageUrl.origin,
@@ -1797,7 +1798,7 @@ const responsiveCoverImageUrl = new URL(
     "https://assets.example.com/cover.png?token=1",
     "https://example.com",
     { signature: "a".repeat(43), width: 960 },
-  ),
+  ), "https://example.com",
 );
 assert.equal(
   responsiveCoverImageUrl.pathname,
@@ -2004,22 +2005,22 @@ assert.equal(
   0,
   "toggleById bookmark events should include the post-removal snapshot",
 );
-bookmarkStorageHandler?.({
-  key: "bookmarked_posts",
-  newValue: JSON.stringify([{
+function updateRemoteBookmark(entry) {
+  const key = "bookmarked_post:" + entry.id;
+  bookmarkManagerHarness.localStorage.setItem(key, JSON.stringify(entry));
+  bookmarkStorageHandler({ key });
+}
+updateRemoteBookmark({
     id: "storage-bookmark-old",
     title: "Old storage bookmark",
     tags: ["Cross tab"],
-  }]),
-});
-bookmarkStorageHandler?.({
-  key: "bookmarked_posts",
-  newValue: JSON.stringify([{
+  });
+bookmarkManagerHarness.localStorage.removeItem("bookmarked_post:storage-bookmark-old");
+updateRemoteBookmark({
     id: "storage-bookmark",
     title: "Storage bookmark",
     tags: ["Cross tab"],
-  }]),
-});
+  });
 assert.equal(
   bookmarkUpdatedEvents.length,
   2,
@@ -2047,28 +2048,22 @@ assert.equal(
   "bookmark manager should refresh its cache before broadcasting cross-tab bookmark updates",
 );
 const metadataSyncTimestamp = 1_700_000_000_000;
-bookmarkStorageHandler?.({
-  key: "bookmarked_posts",
-  newValue: JSON.stringify([{
+updateRemoteBookmark({
     id: "storage-bookmark",
     title: "Metadata before hydration",
     metadataVersion: 5,
     timestamp: metadataSyncTimestamp,
     tags: ["Cross tab"],
-  }]),
-});
+  });
 await new Promise((resolve) => setTimeout(resolve, 130));
 const eventsBeforeMetadataOnlyUpdate = bookmarkUpdatedEvents.length;
-bookmarkStorageHandler?.({
-  key: "bookmarked_posts",
-  newValue: JSON.stringify([{
+updateRemoteBookmark({
     id: "storage-bookmark",
     title: "Metadata after hydration",
     metadataVersion: 5,
     timestamp: metadataSyncTimestamp,
     tags: ["Cross tab"],
-  }]),
-});
+  });
 await new Promise((resolve) => setTimeout(resolve, 130));
 assert.equal(
   bookmarkUpdatedEvents.length,
@@ -2599,11 +2594,23 @@ expectIncludes(apiPostJs, "parseTemplate(html)", "article HTML route should pars
 expectIncludes(apiPostJs, "async function createTemplateEditor(html)", "article HTML route should centralize one parse5 document per SSR template edit batch");
 expectIncludes(apiPostJs, "const editor = await createTemplateEditor(html);", "SSR success path should create one template editor before dynamic replacements");
 expectIncludes(apiPostJs, "html = editor.apply();", "SSR success path should apply accumulated DOM patches once after dynamic replacements");
-assert.equal(
-  (apiPostJs.match(/await parseTemplate\(html\)/g) || []).length,
-  1,
-  "article HTML route should only parse each template editor source once",
-);
+{
+  let parses = 0;
+  let treeReads = 0;
+  const { createTemplateEditor, findElementByTag } = loadCommonJsModule("api/post.js", ["createTemplateEditor", "findElementByTag"], {
+    __parse5ForSmokeCheck: { parse() {
+      parses++;
+      return { get childNodes() { treeReads++; return [{ tagName: "main" }]; } };
+    } },
+  }).__test;
+  const [first, second] = await Promise.all([createTemplateEditor("<p>fixture</p>"), createTemplateEditor("<p>fixture</p>")]);
+  assert.equal(parses, process.env.NODE_ENV === "development" ? 2 : 1);
+  assert.equal(findElementByTag(first.doc, "main").tagName, "main");
+  assert.equal(findElementByTag(second.doc, "main").tagName, "main");
+  assert.equal(treeReads, parses, "each parse should walk the tree once for a repeated lookup");
+  first.addPatch({ start: 3, end: 10, markup: "independent" });
+  assert.equal(second.apply(), "<p>fixture</p>");
+}
 expectIncludes(apiPostJs, "insertBeforeEndTag", "article HTML route should centralize DOM-node insertion and replacement");
 expectNotIncludes(apiPostJs, "result !== html", "article HTML route should track replacement matches explicitly instead of comparing final strings");
 expectIncludes(apiPostJs, "resolveShareImageUrl(post.coverImage, defaultShareImageUrl, siteOrigin)", "article HTML route should resolve og:image against the site origin consistently");

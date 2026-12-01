@@ -95,6 +95,8 @@ function createHarness(loadBrowserScript, {
   const feedbackEvents = [];
   const headNodes = [];
   const historyEntries = [location.href];
+  const states = [null];
+  const pendingTraversals = [];
   let historyIndex = 0;
   const windowListeners = new Map();
   location.assign = (url) => {
@@ -112,15 +114,19 @@ function createHarness(loadBrowserScript, {
     location.href = href;
   };
   const history = {
-    pushState(_state, _title, url) {
+    get state() { return states[historyIndex]; },
+    go(delta) { pendingTraversals.push(delta); },
+    pushState(state, _title, url) {
       if (url == null) return;
       const href = new URL(url, location.href).href;
+      states.splice(historyIndex + 1, Infinity, state);
       historyEntries.splice(historyIndex + 1);
       historyEntries.push(href);
       historyIndex = historyEntries.length - 1;
       location.href = href;
     },
-    replaceState(_state, _title, url) {
+    replaceState(state, _title, url) {
+      states[historyIndex] = state;
       if (url == null) return;
       const href = new URL(url, location.href).href;
       historyEntries[historyIndex] = href;
@@ -228,6 +234,14 @@ function createHarness(loadBrowserScript, {
     harness,
     headNodes,
     historyEntries,
+    pendingTraversals,
+    traverse(delta) {
+      const nextIndex = historyIndex + delta;
+      if (nextIndex < 0 || nextIndex >= historyEntries.length) return;
+      historyIndex = nextIndex;
+      location.href = historyEntries[historyIndex];
+      this.dispatchWindowEvent("popstate");
+    },
     location,
     replacedUrls,
     dispatchWindowEvent(type) {
@@ -236,7 +250,73 @@ function createHarness(loadBrowserScript, {
   };
 }
 
+async function checkInterruptedHistory(assert, loadBrowserScript) {
+  for (const interrupt of ["filter", "navigation", "early-retry", "replace-forward"]) {
+    const initialized = [];
+    let fail = false;
+    const h = createHarness(loadBrowserScript, {
+      initialHref: ["navigation", "replace-forward"].includes(interrupt) ? "https://example.com/blog.html" : "https://example.com/",
+      initializePage: id => initialized.push(id),
+      fetch: async () => {
+        const status = fail ? 503 : 200;
+        fail = false;
+        return { ok: status === 200, status, text: async () => "<html></html>" };
+      },
+      setTimeout: (callback, delay) => nativeSetTimeout(callback, delay === 150 ? 0 : delay),
+    });
+    const router = h.harness.window.SPARouter;
+    if (interrupt === "replace-forward") {
+      router.writeHistory("/?target=1", true);
+      router.syncCurrentUrl(h.location.href);
+      h.traverse(-1);
+      await waitForValue(() => initialized.at(-1) === "blog", "Back should render the original list");
+      fail = true;
+      h.traverse(1);
+      const retry = await waitForValue(() => h.feedbackEvents.find(e => e.type === "show")?.options.onAction, "Forward 503 should offer retry");
+      assert.deepEqual(h.pendingTraversals, [-1]);
+      h.traverse(h.pendingTraversals.shift());
+      router.writeHistory("/blog.html#new-heading", true);
+      router.syncCurrentUrl(h.location.href);
+      h.traverse(-1);
+      retry();
+      await waitForValue(() => initialized.at(-1) === "index", "retry must not traverse to a replacement forward entry");
+      assert.equal(h.location.href, "https://example.com/?target=1");
+      continue;
+    }
+    if (interrupt === "navigation") {
+      router.writeHistory("/", true);
+      router.syncCurrentUrl(h.location.href);
+    }
+    await router.navigate("/blog.html");
+    fail = true;
+    h.traverse(-1);
+    const retry = await waitForValue(() => h.feedbackEvents.find(e => e.type === "show")?.options.onAction, "Back 503 should offer retry");
+    assert.deepEqual(h.pendingTraversals, [1]);
+    if (interrupt === "navigation") {
+      await router.navigate("/?another=1");
+      h.pendingTraversals.shift(); // The previous forward entry was truncated.
+      h.traverse(-2);
+      await waitForValue(() => initialized.at(-1) === "blog", "a later Back to the same URL must render its document");
+      assert.equal(h.location.pathname, "/blog.html");
+    } else {
+      if (interrupt === "early-retry") retry();
+      h.traverse(h.pendingTraversals.shift());
+      if (interrupt === "filter") {
+        router.writeHistory("/blog.html?category=tech", true);
+        router.syncCurrentUrl(h.location.href);
+        retry();
+      } else {
+        assert.deepEqual(h.pendingTraversals, [-1], "an immediate retry waits for the restorative traversal");
+        h.traverse(h.pendingTraversals.shift());
+      }
+      await waitForValue(() => initialized.at(-1) === "index", "retry should render the requested home page");
+      assert.equal(h.location.href, "https://example.com/", "the rendered page and address bar must agree");
+    }
+  }
+}
+
 export async function runSpaRouterChecks({ assert, loadBrowserScript }) {
+  await checkInterruptedHistory(assert, loadBrowserScript);
   const runtimeInitError = new Error("fixture page init failed");
   const runtimeHarness = loadBrowserScript("js/runtime-core.js", {
     window: {

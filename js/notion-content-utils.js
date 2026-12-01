@@ -57,6 +57,9 @@
     return fallback;
   }
 
+  // A parsing base for SSR content. Same-document resources are emitted without this origin.
+  const DOCUMENT_BASE_ORIGIN = "https://document.invalid";
+
   function getBaseOrigin(baseOrigin) {
     if (typeof baseOrigin === "string" && baseOrigin.trim()) {
       return baseOrigin.trim().replace(/\/+$/, "");
@@ -66,7 +69,7 @@
       return window.location.origin;
     }
 
-    return "http://localhost";
+    return DOCUMENT_BASE_ORIGIN;
   }
 
   function escapeHtml(value) {
@@ -174,6 +177,7 @@
   }
 
   return {
+    DOCUMENT_BASE_ORIGIN,
     DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES,
     buildPostSearchText,
     escapeHtml,

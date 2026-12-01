@@ -62,6 +62,23 @@
   const prefetched = new Map();
   const pendingPageFetches = new Map();
   let activePageUrl = normalizeSiteUrl(window.location.href).href;
+  function currentHistoryIndex() {
+    const nativeIndex = window.navigation?.currentEntry?.index;
+    return Number.isSafeInteger(nativeIndex) && nativeIndex >= 0 ? nativeIndex : history.state?.spaIndex;
+  }
+  let activeHistoryIndex = currentHistoryIndex() ?? 0;
+  let pendingRestore = null;
+  let historyRevision = 0;
+  function writeHistory(url, push = false) {
+    if (push) {
+      pendingRestore = null;
+      historyRevision++;
+    }
+    const currentIndex = currentHistoryIndex() ?? activeHistoryIndex;
+    const index = push ? currentIndex + 1 : currentIndex;
+    history[push ? "pushState" : "replaceState"]({ ...history.state, spaIndex: index }, "", url);
+    activeHistoryIndex = index;
+  }
 
   function estimateHtmlByteSize(html) {
     return typeof html === "string" ? html.length * 2 : 0;
@@ -406,14 +423,6 @@
     return true;
   }
 
-  function showNavigationRetry({ targetUrl, pushState }) {
-    window.NavigationFeedback?.show?.({
-      message: "页面暂时无法打开，请检查网络后重试。",
-      actionLabel: "重试",
-      onAction: () => navigate(targetUrl, pushState),
-    });
-  }
-
   function showHardNavigationRetry(targetUrl, { replace = false } = {}) {
     const targetHref = resolveUrl(targetUrl).href;
     window.NavigationFeedback?.show?.({
@@ -631,6 +640,7 @@
       return;
     }
 
+    pendingRestore = null;
     const content = document.getElementById("spa-content");
     if (!content) {
       window.location.href = url;
@@ -642,7 +652,7 @@
     const targetRouteKey = getRouteKey(targetUrl.href);
     if (pushState && targetRouteKey === currentRouteKey) {
       if (targetUrl.hash && targetUrl.hash !== resolveUrl(activePageUrl).hash) {
-        history.pushState(null, "", targetUrl.href);
+        writeHistory(targetUrl.href, true);
         syncCurrentUrl(targetUrl.href);
         window.scrollToPageFragment?.();
       }
@@ -656,6 +666,9 @@
     const targetPageId = PageRuntime.getPageIdFromUrl(targetRouteKey);
     const currentToken = ++navigationToken;
     const previousPageUrl = activePageUrl;
+    const previousIndex = activeHistoryIndex;
+    const previousRevision = historyRevision;
+    const targetIndex = currentHistoryIndex();
     const previousPageMarkup = content.innerHTML;
     const hadPendingFocus = Object.prototype.hasOwnProperty.call(content.dataset, "pendingFocus");
     const previousPendingFocus = content.dataset.pendingFocus;
@@ -672,8 +685,8 @@
       } else {
         delete content.dataset.pendingFocus;
       }
-      if (window.location.href !== previousPageUrl) {
-        history.replaceState(null, "", previousPageUrl);
+      if (pushState && window.location.href !== previousPageUrl) {
+        writeHistory(previousPageUrl);
       }
       activePageUrl = previousPageUrl;
       pageSwapPendingCommit = false;
@@ -780,7 +793,7 @@
       const nextCanonicalUrl = doc.querySelector('link[rel="canonical"]')?.href || targetUrl.href;
 
       if (pushState) {
-        history.pushState(null, "", targetUrl.href);
+        writeHistory(targetUrl.href, true);
         didPushHistoryEntry = true;
       }
       PageRuntime.cleanupCurrentPage();
@@ -800,7 +813,7 @@
       updateSeoMeta({
         title: nextTitle,
         description: nextDescription,
-        url: targetUrl.href,
+        url: targetPageId === "post" ? nextCanonicalUrl : targetUrl.href,
         canonicalUrl: nextCanonicalUrl,
         ogTitle: nextOgTitle,
         ogDescription: nextOgDescription,
@@ -812,6 +825,7 @@
       window.StructuredData?.syncFromDocument?.(doc);
       PageRuntime.initializePage(targetPageId);
       activePageUrl = targetUrl.href;
+      if (!pushState && Number.isSafeInteger(targetIndex)) activeHistoryIndex = targetIndex;
       pageSwapPendingCommit = false;
       window.NavigationFeedback?.clear?.();
 
@@ -849,8 +863,10 @@
       }
       const shouldReplaceFailedHistoryEntry = pageSwapPendingCommit && didPushHistoryEntry;
       rollbackPageSwap();
-      if (!pushState && window.location.href !== activePageUrl) {
-        history.replaceState(null, "", activePageUrl);
+      if (!pushState && navigationStage === "network" && Number.isSafeInteger(targetIndex)
+        && targetIndex !== previousIndex && typeof history.go === "function") {
+        pendingRestore = { url: previousPageUrl, index: previousIndex, retry: null };
+        history.go(previousIndex - targetIndex);
       }
       restoreCurrentPage(content, currentToken);
 
@@ -866,10 +882,22 @@
           console.error("Hard navigation fallback failed:", hardNavigationError);
         }
       } else {
-        const retryShouldPushState = pushState || window.location.href !== targetUrl.href;
-        showNavigationRetry({
-          targetUrl: targetUrl.href,
-          pushState: retryShouldPushState,
+        window.NavigationFeedback?.show?.({
+          message: "页面暂时无法打开，请检查网络后重试。",
+          actionLabel: "重试",
+          onAction: function retry() {
+            if (pendingRestore?.url === previousPageUrl && window.location.href === targetUrl.href) {
+              pendingRestore.retry = retry;
+              return;
+            }
+            if (!pushState && historyRevision === previousRevision && window.location.href === previousPageUrl
+              && Number.isSafeInteger(targetIndex) && currentHistoryIndex() === previousIndex
+              && targetIndex !== previousIndex && typeof history.go === "function") {
+              history.go(targetIndex - previousIndex);
+            } else {
+              navigate(targetUrl.href, pushState || window.location.href !== targetUrl.href);
+            }
+          },
         });
       }
       return;
@@ -916,7 +944,14 @@
 
   window.addEventListener("popstate", () => {
     const targetHref = resolveUrl(window.location.href).href;
+    const restore = pendingRestore;
+    pendingRestore = null;
+    if (restore?.url === targetHref && restore.index === currentHistoryIndex()) {
+      restore.retry?.();
+      return;
+    }
     if (isHashOnlyHistoryChange(activePageUrl, targetHref)) {
+      historyRevision++;
       if (activeNavigationController) {
         navigationToken += 1;
         activeNavigationController.abort();
@@ -925,6 +960,14 @@
         if (content) restoreCurrentPage(content, navigationToken);
         PageProgress.finish();
       }
+      const index = currentHistoryIndex();
+      if (Number.isSafeInteger(index)) {
+        activeHistoryIndex = index;
+      } else {
+        // Native fragment links can create history entries without state.
+        activeHistoryIndex++;
+        writeHistory(targetHref);
+      }
       syncCurrentUrl(targetHref);
       return;
     }
@@ -932,7 +975,7 @@
     navigate(targetHref, false);
   });
   window.addEventListener("hashchange", () => {
-    syncCurrentUrl(window.location.href);
+    if (getRouteKey(window.location.href) === getRouteKey(activePageUrl)) syncCurrentUrl(window.location.href);
   });
 
   document.addEventListener(
@@ -1005,7 +1048,7 @@
     }
   }
 
-  history.replaceState(null, "", resolveUrl(window.location.href).href);
+  writeHistory(resolveUrl(window.location.href).href);
 
   if (document.readyState === "complete") {
     scheduleIdleNavWarm();
@@ -1013,5 +1056,5 @@
     window.addEventListener("load", scheduleIdleNavWarm, { once: true });
   }
 
-  window.SPARouter = { navigate, warmPage, scheduleIdleNavWarm, syncCurrentUrl };
+  window.SPARouter = { navigate, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory };
 })();

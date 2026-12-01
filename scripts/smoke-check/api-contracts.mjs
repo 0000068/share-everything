@@ -394,6 +394,7 @@ export async function runApiContractChecks(context) {
   ]) {
     const busyRes = createApiResponseRecorder();
     await runBusyRequest(busyRes);
+    if (label === "post-ssr") assert.doesNotMatch(busyRes.textBody, /noindex/i);
     assert.equal(busyRes.statusCode, 503, `${label} should preserve single_flight_busy overload as HTTP 503`);
     assert.equal(busyRes.getHeader("retry-after"), "1", `${label} should forward Retry-After on single_flight_busy`);
     assert.equal(busyRes.getHeader("cache-control"), "no-store", `${label} should keep single_flight_busy responses uncacheable`);

@@ -210,6 +210,9 @@ export function runContentModuleChecks(context) {
     "http://localhost:3000/cover.png",
     "notion-content-url.js should keep same-origin cover images direct",
   );
+  assert.equal(notionContentUrlHelpers.resolveProxiedDisplayImageUrl("/cover.png"), "/cover.png");
+  assert.equal(notionContentUrlHelpers.resolveCoverImageUrl("/cover.png"), "/cover.png");
+  assert.equal(notionContentUrlHelpers.sanitizeUrl("#section", new Set(["https:"])), "#section");
   const imageProxySignature = "a".repeat(43);
   assert.equal(
     notionContentUrlHelpers.resolveCoverImageUrl(
@@ -219,13 +222,22 @@ export function runContentModuleChecks(context) {
     "https://assets.example.com/legacy-cover.png",
     "notion-content-url.js should keep unsigned legacy cover sources working through a direct HTTPS fallback",
   );
-  const coverThumbnailUrl = new URL(
-    notionContentUrlHelpers.resolveCoverImageUrl(
-      "https://assets.example.com/cover.png?token=1#ignored-fragment",
-      "https://example.com",
-      { signature: imageProxySignature, width: 320 },
-    ),
+  const math = notionContentHelpers.renderMathExpression;
+  assert.ok(math("𝔽").includes("<mi>𝔽</mi>"));
+  for (const symbol of ["%", "_", "$", "#"]) {
+    const rendered = math("50\\" + symbol);
+    assert.ok(rendered.includes("<mo>" + symbol + "</mo>"), "standard TeX literal should render as a MathML operator");
+    assert.doesNotMatch(rendered, /post-math-fallback/);
+  }
+  assert.ok(math("\\binom{n}{k}").includes('<mfrac linethickness="0"><mrow><mi>n</mi></mrow><mrow><mi>k</mi></mrow></mfrac>'));
+  assert.ok(math("\\unknown{n}{k}").includes("post-math-fallback"));
+  const coverPath = notionContentUrlHelpers.resolveCoverImageUrl(
+    "https://assets.example.com/cover.png?token=1#ignored-fragment",
+    "https://example.com",
+    { signature: imageProxySignature, width: 320 },
   );
+  assert.match(coverPath, /^\/api\/cover\?/);
+  const coverThumbnailUrl = new URL(coverPath, "https://example.com");
   assert.equal(coverThumbnailUrl.pathname, "/api/cover", "notion-content-url.js should route remote card covers through the cover endpoint");
   assert.equal(
     coverThumbnailUrl.searchParams.get("format"),
@@ -248,6 +260,7 @@ export function runContentModuleChecks(context) {
     "https://example.com",
     { signature: imageProxySignature },
   );
+  for (const entry of coverThumbnailSrcSet.split(", ")) assert.match(entry, /^\/api\/cover\?/);
   assert.equal(
     coverThumbnailSrcSet.split(", ").length,
     3,

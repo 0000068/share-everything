@@ -738,6 +738,16 @@ assert.equal(
   "<p>Server rendered body</p>",
   "server notion layer should render post HTML on demand from structured content",
 );
+const canonicalLink = new URL("/blog.html", serverNotionHelpers.getSiteOrigin()).href;
+const richLinks = [canonicalLink, "https://external.example.net/article", "/blog.html", "#section"];
+const linked = serverNotionHelpers.buildPostPayload({ id: "links" }, [{ type: "paragraph",
+  paragraph: { rich_text: richLinks.map(href => ({ href, plain_text: "read" })) },
+}]);
+const renderedLinks = serverNotionHelpers.renderPostContent(linked);
+assert.ok(renderedLinks.includes(`<a href="${canonicalLink}">read</a>`));
+assert.ok(renderedLinks.includes('<a href="https://external.example.net/article" target="_blank" rel="noopener">read</a>'));
+assert.ok(renderedLinks.includes('<a href="/blog.html">read</a>'));
+assert.ok(renderedLinks.includes('<a href="#section">read</a>'));
 const queryCacheFetchCounts = {
   database: 0,
   pageQueries: 0,

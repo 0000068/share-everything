@@ -1,6 +1,7 @@
 import {
   assert,
   createStorageMock,
+  createQuotaLimitedStorageMock,
   loadBrowserScript,
 } from "./harness.mjs";
 
@@ -19,10 +20,8 @@ class BookmarkCustomEvent {
 function createBookmarkHarness(entries, {
   getPostSummary = () => null,
   getPost = async () => null,
+  localStorage = createStorageMock({ [BOOKMARK_KEY]: JSON.stringify(entries) }),
 } = {}) {
-  const localStorage = createStorageMock({
-    [BOOKMARK_KEY]: JSON.stringify(entries),
-  });
   const windowListeners = new Map();
   const dispatchedEvents = [];
   const harness = loadBrowserScript("js/bookmark.js", {
@@ -72,14 +71,130 @@ function createBookmarkHarness(entries, {
     },
     localStorage,
     manager: harness.window.BookmarkManager,
-    readPersisted: () => JSON.parse(localStorage.getItem(BOOKMARK_KEY)),
+    readPersisted: () => JSON.parse(JSON.stringify(createBookmarkHarness([], { localStorage }).manager.getAll())),
     writePersisted: (nextEntries) => {
-      localStorage.setItem(BOOKMARK_KEY, JSON.stringify(nextEntries));
+      for (const entry of nextEntries) localStorage.setItem("bookmarked_post:" + entry.id, JSON.stringify(entry));
     },
   };
 }
 
+function checkConcurrentRemoval() {
+  const post = { id: "shared", title: "Real article" };
+  const storage = createStorageMock();
+  const options = { localStorage: storage, getPostSummary: () => post };
+  const a = createBookmarkHarness([], options);
+  const b = createBookmarkHarness([], options);
+  assert.equal(a.manager.toggle(post), true);
+  assert.equal(b.manager.isBookmarked(post.id), true);
+  assert.equal(a.manager.toggleById(post.id), false);
+  // The second tab still displays a pressed button. Its click also means remove.
+  assert.equal(b.manager.toggleById(post.id), false);
+  assert.deepEqual(b.readPersisted(), []);
+  assert.equal(b.dispatchedEvents.at(-1)?.detail.bookmarks.length, 0);
+  assert.equal(b.manager.toggle({ id: post.id }), false);
+  assert.equal(storage.getItem("bookmarked_post:" + post.id), null);
+}
+
+function checkMigrationQuota() {
+  const records = ["a", "b", "c"].map(id => ({ id, title: id.repeat(20), timestamp: 10 }));
+  const legacy = JSON.stringify(records);
+  const key = id => "migrated_bookmarked_post:" + id;
+  const completed = createStorageMock({ [BOOKMARK_KEY]: legacy });
+  createBookmarkHarness([], { localStorage: completed }).manager.getAll();
+  const oneCopy = completed.getItem(key("a"));
+  const limit = BOOKMARK_KEY.length + legacy.length + key("a").length + oneCopy.length;
+  const storage = createQuotaLimitedStorageMock({ initialEntries: { [BOOKMARK_KEY]: legacy }, maxChars: limit });
+  const manager = createBookmarkHarness([], { localStorage: storage }).manager;
+  assert.equal(manager.getAll().length, 3);
+  assert.equal(storage.getItem(BOOKMARK_KEY), legacy);
+  assert.equal(storage.getItem(key("a")), null, "an interrupted migration must release the space already used");
+  storage.setItem("other", "x".repeat(limit - BOOKMARK_KEY.length - legacy.length - "other".length));
+  assert.equal(manager.toggleById("b"), false, "removal must work even if a tombstone cannot be allocated");
+  assert.deepEqual(Array.from(manager.getAll(), entry => entry.id).sort(), ["a", "c"]);
+  assert.equal(storage.getItem("bookmarked_post:b"), null);
+  storage.removeItem("other");
+  assert.equal(manager.toggle({ id: "d", title: "D" }), true);
+  assert.deepEqual(Array.from(createBookmarkHarness([], { localStorage: storage }).manager.getAll(), entry => entry.id).sort(), ["a", "c", "d"]);
+
+  const preserved = createStorageMock({ [BOOKMARK_KEY]: '{"unknown":1}' });
+  assert.equal(createBookmarkHarness([], { localStorage: preserved }).manager.getAll().length, 0);
+  assert.equal(preserved.getItem(BOOKMARK_KEY), '{"unknown":1}', "only a recognized legacy array may be migrated");
+  const oldTombstone = createStorageMock({ [key("a")]: oneCopy, "bookmarked_post:a": "null", "bookmarked_post_metadata:a": oneCopy });
+  assert.equal(createBookmarkHarness([], { localStorage: oldTombstone }).manager.getAll().length, 0);
+  assert.equal(oldTombstone.length, 0, "completed migrations should reclaim old tombstones and their companions");
+  for (const full of [false, true]) {
+    const item = records[0];
+    const persisted = { [key(item.id)]: oneCopy };
+    const quota = createQuotaLimitedStorageMock({ initialEntries: persisted, maxChars: full ? key(item.id).length + oneCopy.length : 10_000 });
+    const tab = createBookmarkHarness([], { localStorage: quota });
+    assert.equal(tab.manager.toggleById(item.id), false);
+    assert.equal(quota.length, 0, "removing a migrated item should release every per-ID key");
+  }
+}
+
+async function checkFutureBookmarkClock() {
+  const now = Date.now();
+  const cover = "https://assets.example.com/recovered.jpg";
+  const entry = { id: "clock", title: "Clock", timestamp: now - 1000, metadataVersion: 9, metadataRefreshedAt: now + 3600_000 };
+  let fetches = 0;
+  const tab = createBookmarkHarness([entry], { getPost: async () => {
+    fetches++;
+    return { ...entry, coverImage: cover };
+  } });
+  assert.equal(tab.manager.hasStaleMetadata(), true);
+  assert.equal(await tab.manager.hydrateMissingMetadata(), true);
+  assert.ok(tab.readPersisted()[0].metadataRefreshedAt <= Date.now());
+  assert.equal(tab.manager.getDisplayEntries()[0].coverImage, cover);
+  assert.equal(tab.manager.hasStaleMetadata(), false);
+  assert.equal(await tab.manager.hydrateMissingMetadata(), false);
+  assert.equal(fetches, 1);
+  const blank = { ...entry, title: "", metadataRefreshedAt: now };
+  const previousVersion = createBookmarkHarness([], {
+    localStorage: createStorageMock({ ["bookmarked_post:" + entry.id]: JSON.stringify(blank) }),
+    getPost: async () => ({ id: entry.id, title: "Recovered title" }),
+  });
+  assert.equal(previousVersion.manager.hasStaleMetadata(), true);
+  assert.equal(await previousVersion.manager.hydrateMissingMetadata(), true);
+  assert.equal(previousVersion.readPersisted()[0].title, "Recovered title");
+  const fresh = { ...entry, metadataRefreshedAt: now, coverImage: cover };
+  const storage = createStorageMock({ ["bookmarked_post:" + entry.id]: JSON.stringify(fresh),
+    ["bookmarked_post_metadata:" + entry.id]: JSON.stringify(entry) });
+  assert.equal(createBookmarkHarness([], { localStorage: storage }).manager.getDisplayEntries()[0].coverImage, cover);
+}
+
 async function runBookmarkRotationChecks() {
+  checkConcurrentRemoval();
+  checkMigrationQuota();
+  await checkFutureBookmarkClock();
+  const shared = createStorageMock();
+  const first = createBookmarkHarness([], { localStorage: shared });
+  const second = createBookmarkHarness([], { localStorage: shared });
+  first.manager.getAll();
+  second.manager.getAll();
+  first.manager.toggle({ id: "a", title: "A" });
+  second.manager.toggle({ id: "b", title: "B" });
+  assert.deepEqual(first.readPersisted().map(entry => entry.id).sort(), ["a", "b"]);
+  const old = { id: "legacy", title: "Legacy", timestamp: 1 };
+  const limited = createStorageMock({ [BOOKMARK_KEY]: JSON.stringify([old]) });
+  const write = limited.setItem;
+  limited.setItem = () => { throw new Error("Quota exceeded"); };
+  assert.equal(createBookmarkHarness([], { localStorage: limited }).manager.getAll()[0].title, old.title);
+  assert.ok(limited.getItem(BOOKMARK_KEY));
+  limited.setItem = write;
+  const recovered = createBookmarkHarness([], { localStorage: limited });
+  assert.equal(recovered.readPersisted().length, 1);
+  assert.equal(limited.getItem(BOOKMARK_KEY), null);
+  assert.equal(recovered.readPersisted().length, 1);
+  let calls = 0;
+  const transient = createBookmarkHarness([old], { getPost: async () => {
+    if (++calls === 1) throw Object.assign(new Error("Block unavailable"), { status: 502 });
+    return old;
+  } });
+  await transient.manager.hydrateMissingMetadata();
+  assert.equal(transient.manager.hasStaleMetadata(), true);
+  assert.equal(await transient.manager.hydrateMissingMetadata(), true);
+  assert.equal(calls, 2);
+
   const now = Date.now();
   const oldSignature = "o".repeat(43);
   const currentSignature = "n".repeat(43);

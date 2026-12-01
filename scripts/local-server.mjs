@@ -1,13 +1,14 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
+import { isPublicAsset, publicRootFiles, publicDirectories } from "./build-static.mjs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDotEnvFile } from "./lib/dotenv.mjs";
-import { getVisualApiFixture } from "./fixtures/visual-api-fixtures.mjs";
+import { getVisualApiFixture, installVisualNotionFixture, VISUAL_IMAGE } from "./fixtures/visual-api-fixtures.mjs";
 
 const require = createRequire(import.meta.url);
-const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const rootDir = await realpath(fileURLToPath(new URL("../", import.meta.url)));
 
 await loadDotEnvFile(path.join(rootDir, ".env"));
 
@@ -16,6 +17,9 @@ await loadDotEnvFile(path.join(rootDir, ".env"));
 if (!process.env.NODE_ENV) {
   process.env.NODE_ENV = "development";
 }
+
+const visualFixtures = process.env.VISUAL_REGRESSION_STATIC_TEMPLATES === "1";
+if (visualFixtures) installVisualNotionFixture();
 
 const parsedPort = Number.parseInt(process.env.PORT ?? "4173", 10);
 const port = Number.isInteger(parsedPort) && parsedPort >= 0 ? parsedPort : 4173;
@@ -36,6 +40,8 @@ const mimeTypes = new Map([
   [".txt", "text/plain; charset=utf-8"],
   [".webmanifest", "application/manifest+json; charset=utf-8"],
   [".webp", "image/webp"],
+  [".avif", "image/avif"],
+  [".woff2", "font/woff2"],
   [".xml", "application/xml; charset=utf-8"],
 ]);
 const apiHandlerSpecifiers = new Map([
@@ -55,8 +61,6 @@ if (process.env.LOCAL_SERVER_LIFECYCLE_PROBE === "1") {
     "./fixtures/local-server-lifecycle-probe.cjs",
   );
 }
-const publicRootFiles = new Set(["index.html", "blog.html", "manifest.webmanifest", "favicon.png", "og-image.jpg"]);
-const publicRootDirectories = new Set(["js", "css", "assets"]);
 const privateRootDirectories = new Set(["api", "dist", "node_modules", "output", "scripts", "server", "tmp"]);
 
 function createHttpError(statusCode, message) {
@@ -220,9 +224,9 @@ function isAllowedStaticPath(relativePath, { allowPostTemplate = false } = {}) {
   const rootSegment = segments[0].toLowerCase();
   if (segments.length === 1) {
     if (allowPostTemplate && rootSegment === "post.html") return true;
-    return publicRootFiles.has(rootSegment);
+    return publicRootFiles.includes(segments[0]);
   }
-  return publicRootDirectories.has(rootSegment);
+  return isPublicAsset(relativePath);
 }
 
 async function serveStatic(req, url, res, { allowPostTemplate = false } = {}) {
@@ -254,12 +258,13 @@ async function serveStatic(req, url, res, { allowPostTemplate = false } = {}) {
     const rootSegment = (segments[0] || "").toLowerCase();
     const isPrivateTarget = segments.some((segment) => segment.startsWith("."))
       || privateRootDirectories.has(rootSegment)
-      || (segments.length === 1 && !publicRootDirectories.has(rootSegment));
+      || (segments.length === 1 && !publicDirectories.has(rootSegment));
     throw createHttpError(isPrivateTarget ? 403 : 404, isPrivateTarget ? "Forbidden" : "Not found");
   }
 
   let data;
   try {
+    if (await realpath(filePath) !== filePath) throw createHttpError(403, "Forbidden");
     data = await readFile(filePath);
   } catch (error) {
     if (isMissingStaticFileError(error)) {
@@ -317,6 +322,14 @@ const server = createServer(async (req, res) => {
       url = new URL(rawRequestUrl, baseOrigin);
     } catch {
       throw createHttpError(400, "Invalid request URL");
+    }
+    if (visualFixtures && url.pathname === "/api/image" && url.searchParams.get("src") === VISUAL_IMAGE) {
+      const { verifyImageSourceSignature } = require("../server/image-source-policy");
+      if (!verifyImageSourceSignature(VISUAL_IMAGE, url.searchParams.get("sig"), { scopes: ["block"] })) {
+        throw createHttpError(403, "Invalid fixture image signature");
+      }
+      await serveStatic(req, new URL("/favicon.png", baseOrigin), res);
+      return;
     }
     if (serveVisualApiFixture(req, url, res)) {
       return;

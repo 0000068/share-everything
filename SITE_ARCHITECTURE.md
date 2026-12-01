@@ -1,7 +1,7 @@
-# Share Everything Site Architecture
+> Version: v8.16
+> Updated: 2026-12-02
 
-> Version: v8.15
-> Updated: 2026-11-29
+# Share Everything Site Architecture
 
 ## 1. Overview
 
@@ -45,6 +45,12 @@ Notion Database
 ```
 
 ## 2. Release Highlights
+
+### Version v8.16 Highlights
+
+- SSR preserves the configured SEO origin while signed media loads from the current deployment. Missing blocks return a retryable 502. Only a missing article gets the not-found response.
+- Bookmarks persist by article ID. The list commits pending searches, retains keyboard focus and starts decorative particles after its first result or empty state.
+- The critical byte budget includes the HTML document. The browser gate exercises real SSR handlers in addition to the seven visual baselines. The 50-round Notion query limit still applies.
 
 ### Version v8.15 Highlights
 
@@ -560,7 +566,7 @@ v2.3 restores the v1.6-style whole-page SPA route motion while keeping the v2.0 
 - Mobile particle rendering uses a lightweight profile on real mobile devices only, and particles pause briefly while scrolling on mobile pages where they are enabled.
 - Mobile UI and performance overrides are gated by the shared real-mobile media query rather than width alone, keeping PC behavior stable even in narrow browser windows.
 - SPA page HTML requests are coalesced, while route swaps keep the v1.6-style 150ms visual exit cue.
-- SPA article navigation uses `/post.html?id=...` first on local dev origins and falls back to it when another server does not support `/posts/:id` rewrites.
+- SPA article navigation uses `/api/post?id=...` first on local dev origins and falls back to it when another server does not support `/posts/:id` rewrites.
 - SPA route transitions use the v1.6-style whole-page fade/slide cadence: quick fade out, short visual cue, and a 12px page slide in.
 - Nested first-load animations are suppressed during SPA swaps so page titles, top actions, and content do not compete with the whole-page transition.
 - Route transitions include a stuck-state fallback, with a faster local post fallback, so the page cannot remain transparent or non-clickable if navigation stalls.
@@ -616,7 +622,7 @@ The global `/(.*)` headers block in `vercel.json` (CSP frame-ancestors, X-Frame-
 
 Every production CSS/JS/asset reference carries the shared content-derived `ASSET_VERSION`. `scripts/smoke-check.mjs` recomputes the fingerprint, so immutable URLs cannot retain changed bytes under the old key.
 
-Client-side `notion-api.js` keeps a short bounded in-memory post-list response cache for fast repeated listing transitions. It also keeps up to 200 post summaries in memory, keyed by canonical id, plus `sessionStorage` for bookmark hydration. `bookmark.js` treats signed cover URL/signature fields as volatile: current summaries override them at display time, persistence refreshes on mismatch or after 30 minutes, and an offline stale entry uses its local no-image gradient/Emoji fallback while retaining all bookmark data. Refresh retries use bounded 5–60 second backoff and reset immediately when the browser returns online.
+Client-side `notion-api.js` keeps a short bounded in-memory post-list response cache for fast repeated listing transitions. It also keeps up to 200 post summaries in memory, keyed by canonical id, plus `sessionStorage` for bookmark hydration. `bookmark.js` treats signed cover URL/signature fields as volatile: current summaries override them at display time, persistence refreshes on mismatch or after 30 minutes, and an offline stale entry uses its local no-image gradient/Emoji fallback while retaining all bookmark data. Bookmark membership is stored per canonical article ID. Migration rolls back partial copies on quota failure. Deletion reclaims per-article storage, including when the quota is full. Metadata refreshes cannot revive a removed bookmark. Both memory and session summaries reject timestamps more than five minutes ahead of the clock. Refresh retries use bounded 5–60 second backoff and reset immediately when the browser returns online.
 
 ## 6. Security
 
@@ -626,7 +632,7 @@ Client-side `notion-api.js` keeps a short bounded in-memory post-list response c
 - `connect-src` remains same-origin so browser data requests continue through semantic API routes.
 - `/api/image` and `/api/cover` require HMAC-authorized published sources before upstream I/O. Shared transport policy accepts only `https:`, rejects credentials and private/non-public literal or DNS addresses, pins validated DNS answers to the HTTPS request, revalidates every redirect, and bounds initial DNS plus all subsequent network work, redirects, and bytes. Both GET and HEAD validate real raster signatures; cover HEAD executes the same bounded transform as GET before returning headers. Cover conversion additionally requires an explicit supported `format`, bounds decoded pixels and Sharp concurrency, and never varies on `Accept`. Successful responses are cacheable, while all authorization, validation, and upstream failures are JSON with `no-store`.
 - Embed iframes intentionally use a permissive sandbox subset (`allow-scripts`, `allow-same-origin`, popups, forms, and presentation) so trusted providers such as YouTube, Bilibili, Vimeo, Figma, Loom, and CodePen can render; this is a deliberate usability tradeoff, while page-level `frame-src`, same-origin API boundaries, and `frame-ancestors 'none'` still constrain where embeds can load and how this site can be framed.
-- Public error details are hidden unless `EXPOSE_PUBLIC_ERROR_DETAILS=true` is set for local debugging.
+- `EXPOSE_PUBLIC_ERROR_DETAILS=true` enables raw upstream detail only outside production and outside Vercel. Production and preview deployments both return the public error summary.
 
 ## 7. Repository Structure
 
@@ -770,7 +776,7 @@ escaping, and search-text helpers in both browser and CommonJS runtimes.
 `spa-router.js` is imported after runtime helpers because it initializes link interception
 immediately on load and depends on preceding globals.
 
-`spa-router.js` keeps canonical URLs in the address bar, but can load `/post.html?id=...` as a compatibility fallback when a server returns `404` for `/posts/:id`. Route changes retain the short 150ms visual cue, while network transport and page preparation have independent deadlines. Network failure aborts in-flight work, transactionally retains the old DOM/URL/SEO/runtime, restores interaction, and shows an accessible retry. A missing/mismatched `data-spa-runtime` version, malformed document, or loader/init preparation failure uses one deduplicated `location.assign` to obtain an atomic deployment instead of mixing asset generations. Page loaders receive the complete target URL and signal. Same-path hash-only changes remain native; `blog-page.js` owns the `hashchange` flow for `/blog.html#bookmarks`. Same-version target modulepreloads are adopted before page loader execution; warmup requires parsed same-origin URLs and skips the active page.
+`spa-router.js` keeps canonical URLs in the address bar, but can load `/api/post?id=...` as a compatibility fallback when a server returns `404` for `/posts/:id`. Route changes retain the short 150ms visual cue, while network transport and page preparation have independent deadlines. A network failure keeps the current document interactive and offers a retry. For indexed back/forward navigations the router returns to the previous entry. Retry traverses back to the target while the history branch is intact. If a local navigation replaced that branch, retry opens the original URL and fragment in a new entry. A missing/mismatched `data-spa-runtime` version, malformed document, or loader/init preparation failure uses one deduplicated `location.assign` to obtain an atomic deployment instead of mixing asset generations. Page loaders receive the complete target URL and signal. Same-path hash-only changes remain native; `blog-page.js` owns the `hashchange` flow for `/blog.html#bookmarks`. Same-version target modulepreloads are adopted before page loader execution; warmup requires parsed same-origin URLs and skips the active page.
 
 `notion-content-shared.js` owns shared category constants, default category colors, cover gradients, listing/article metadata icons, and category fallback helpers.
 
@@ -917,7 +923,7 @@ The content schema resolver only requires a Notion title property, with `Name`, 
 
 Category navigation is Notion-driven. The server reads the resolved `Category` / `分类` select property from database metadata and builds navigation from its select options, then merges any category values found in post summaries. `全部` and the configured featured category, defaulting to `精选`, are pinned. `site.config.json` only controls category presentation: featured category name, sort priority, display labels, emoji, card colors, and cover gradients. Browser code consumes the `categories` array returned by `/api/posts-data`; it no longer treats `js/notion-content.js` as the category source except for the initial `全部` / `精选` fallback before the first API response.
 
-`site.config.json` is the single checked-in production-origin fallback used by server rendering, dynamic sitemap, and dynamic robots output. Static HTML fallback canonical and OG URLs are smoke-checked against the same config until a build-time replacement step exists.
+`site.config.json` is the single checked-in production-origin fallback used for SEO in SSR, sitemap and robots output. The metadata generator and smoke checks keep the static canonical and Open Graph URLs aligned with that config. Browser image and cover proxy URLs are relative to the current deployment.
 
 ## 13. Git Naming Rules
 

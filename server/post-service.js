@@ -194,7 +194,7 @@ async function getDatabaseMetadata({ operation } = {}) {
 
 async function queryDatabasePages({ filter, schema = null, operation } = {}) {
   const databaseId = encodeNotionPathId(getDatabaseId());
-  const pages = [];
+  const summaries = [];
   let startCursor = null;
   let rounds = 0;
   const seenCursors = new Set();
@@ -230,7 +230,9 @@ async function queryDatabasePages({ filter, schema = null, operation } = {}) {
       results: pageResults,
       nextCursor,
     } = parseNotionPaginationResponse(data, { resourceType: "database" });
-    pages.push(...pageResults);
+    for (const page of pageResults) {
+      summaries.push(withCoverImageSignature(mapNotionPage(page, { includeSearchText: true, schema })));
+    }
     if (nextCursor && seenCursors.has(nextCursor)) {
       throw createNotionRequestError("Notion API repeated a database pagination cursor", {
         status: 502,
@@ -242,11 +244,7 @@ async function queryDatabasePages({ filter, schema = null, operation } = {}) {
     startCursor = nextCursor;
   } while (startCursor);
 
-  const mappedPages = pages.map((page) => withCoverImageSignature(mapNotionPage(page, {
-    includeSearchText: true,
-    schema,
-  })));
-  return sorts ? mappedPages : sortPostsByDateDesc(mappedPages);
+  return sorts ? summaries : sortPostsByDateDesc(summaries);
 }
 
 function sortPostsByDateDesc(posts) {
@@ -523,9 +521,9 @@ async function queryPublicPosts({
 }
 
 function buildPostPayload(summary, blocks) {
-  const baseOrigin = getSiteOrigin();
+  const linkOrigin = getSiteOrigin();
   const mapped = blocks
-    .map((block) => mapNotionBlock(block, { baseOrigin }))
+    .map((block) => mapNotionBlock(block, { linkOrigin }))
     .filter(Boolean);
 
   return {

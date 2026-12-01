@@ -7,10 +7,6 @@
     const buildArticleStructuredData = typeof sharedContent.buildArticleStructuredData === "function"
       ? sharedContent.buildArticleStructuredData
       : null;
-    const defaultShareImageUrl = new URL(
-      (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=4"),
-      window.location.origin,
-    ).href;
     const siteName =
       typeof siteUtils.getSiteName === "function" ? siteUtils.getSiteName() : "Site";
     const skeletonEl = document.getElementById("postSkeleton");
@@ -27,6 +23,21 @@
     }
 
     const postId = getCurrentPostId();
+    const declaredCanonical = document.querySelector?.('link[rel="canonical"]')?.href;
+    function getPostSeoUrl(id) {
+      const route = new URL(id ? getCanonicalPostUrl(id) : "/post.html", window.location.origin);
+      if (declaredCanonical) {
+        const declared = new URL(declaredCanonical, window.location.href);
+        if (["http:", "https:"].includes(declared.protocol) && declared.pathname === route.pathname) {
+          return declared.origin + route.pathname;
+        }
+      }
+      return route.href;
+    }
+    const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
+    const defaultShareImageUrl = new URL(
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=4", seoOrigin,
+    ).href;
     const bookmarkElements = [fab, navBookmark].filter(Boolean);
     let isDisposed = false;
     let bookmarkBindings = [];
@@ -92,7 +103,7 @@
 
       window.SPARouter?.syncCurrentUrl?.(nextUrl.href);
 
-      return canonicalHref;
+      return getPostSeoUrl(postId);
     }
 
     function cleanupBookmarkHandlers() {
@@ -250,19 +261,17 @@
       }
       announceStatus(emptyState.message);
 
-      const fallbackCanonicalUrl = postId
-        ? getCanonicalPostUrl(postId)
-        : new URL("/post.html", window.location.origin).href;
+      const fallbackCanonicalUrl = getPostSeoUrl(postId);
       if (typeof window.updateSeoMeta === "function") {
         window.updateSeoMeta({
           title: emptyState.title,
           description: emptyState.description,
-          url: window.location.href,
+          url: fallbackCanonicalUrl,
           canonicalUrl: fallbackCanonicalUrl,
           ogType: "website",
           ogImage: defaultShareImageUrl,
           ogImageAlt: siteName,
-          robots: "noindex, nofollow",
+          robots: kind === "not-found" ? "noindex, nofollow" : null,
         });
       }
       window.StructuredData?.clear?.("post-article");
@@ -331,7 +340,7 @@
           initBookmark(initialPostData);
         }
       } else {
-        showEmpty("unavailable");
+        showEmpty(!postId || emptyEl.dataset?.ssrEmpty === "not-found" ? "not-found" : "unavailable");
       }
 
       return () => disposePostPage();
@@ -370,7 +379,7 @@
         const canonicalUrl = syncCanonicalLocation(post.id);
         const structuredDataImage =
           typeof siteUtils.resolveShareImageUrl === "function"
-            ? siteUtils.resolveShareImageUrl(post.coverImage, defaultShareImageUrl)
+            ? siteUtils.resolveShareImageUrl(post.coverImage, defaultShareImageUrl, seoOrigin)
             : defaultShareImageUrl;
         const title = `${post.title} — ${siteName}`;
         const description = post.excerpt || post.title;
@@ -406,6 +415,7 @@
         if (buildArticleStructuredData) {
           window.StructuredData?.set?.("post-article", buildArticleStructuredData(post, {
             canonicalUrl,
+            baseOrigin: seoOrigin,
             defaultShareImageUrl,
             imageUrl: structuredDataImage,
             siteName,

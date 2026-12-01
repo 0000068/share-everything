@@ -1,5 +1,42 @@
 export const VISUAL_POST_ID = "123456781234123412341234567890ab";
 
+export const VISUAL_BLOCK_FAILURE_ID = "4".repeat(32);
+export const VISUAL_MISSING_ID = "5".repeat(32);
+export const VISUAL_IMAGE = "https://images.example.invalid/diagram.png";
+
+export function installVisualNotionFixture() {
+  const database = "d".repeat(32);
+  const group = "a".repeat(32);
+  process.env.NOTION_DATABASE_ID = database;
+  process.env.NOTION_TOKEN = process.env.VISUAL_NOTION_TOKEN || "fixture-only-notion-token-for-ssr-tests";
+  delete process.env.SITE_URL;
+  delete process.env.IMAGE_PROXY_SIGNING_SECRET;
+  delete process.env.IMAGE_PROXY_SIGNING_SECRET_PREVIOUS;
+  const richText = (text) => [{ type: "text", plain_text: text, text: { content: text } }];
+  const page = (id) => ({ id, parent: { database_id: database }, properties: {
+    Name: { id: "title", type: "title", title: richText("SSR fixture article") },
+  } });
+  const missing = () => Response.json({ code: "object_not_found", message: "Fixture object missing" }, { status: 404 });
+  const results = (items) => Response.json({ results: items, has_more: false, next_cursor: null });
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.origin !== "https://api.notion.com") throw new Error("Unexpected visual fixture origin");
+    const path = url.pathname;
+    if (path === `/v1/databases/${database}`) return Response.json({ properties: { Name: { id: "title", name: "Name", type: "title" } } });
+    if (path === `/v1/databases/${database}/query`) return results([page(VISUAL_POST_ID)]);
+    if ([VISUAL_POST_ID, VISUAL_BLOCK_FAILURE_ID].some(id => path === `/v1/pages/${id}`)) return Response.json(page(path.split("/").pop()));
+    if (path === `/v1/blocks/${VISUAL_POST_ID}/children`) return results([
+      { id: "heading", type: "heading_1", heading_1: { rich_text: richText("SSR fixture section") } },
+      { id: "contrast", type: "paragraph", paragraph: { rich_text: [{ ...richText("Ordinary brown text")[0], annotations: { color: "brown" } }] } },
+      { id: "image", type: "image", image: { external: { url: VISUAL_IMAGE }, caption: richText("Fixture diagram") } },
+    ]);
+    if (path === `/v1/blocks/${VISUAL_BLOCK_FAILURE_ID}/children`) return results([
+      { id: group, type: "toggle", has_children: true, toggle: { rich_text: richText("Fixture group") } },
+    ]);
+    return missing();
+  };
+}
+
 const categoryColor = Object.freeze({
   bg: "rgba(59, 130, 246, 0.14)",
   border: "rgba(96, 165, 250, 0.34)",

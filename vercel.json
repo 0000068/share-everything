@@ -2,7 +2,12 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/post.js": { "includeFiles": "post.html" }
+    "api/post.js": { "includeFiles": "post.html", "supportsCancellation": true },
+    "api/image.js": { "supportsCancellation": true },
+    "api/cover.js": { "supportsCancellation": true },
+    "api/post-data.js": { "supportsCancellation": true },
+    "api/posts-data.js": { "supportsCancellation": true },
+    "api/sitemap.js": { "supportsCancellation": true }
   },
   "rewrites": [
     { "source": "/robots.txt", "destination": "/api/robots" },

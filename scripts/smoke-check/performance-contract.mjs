@@ -42,22 +42,35 @@ export function collectPagePerformanceMetrics(rootDir, html) {
   return {
     assetUrls,
     requestCount: assetUrls.length,
-    totalBytes: assetUrls.reduce((total, url) => total + getLocalAssetSize(rootDir, url), 0),
+    totalBytes: assetUrls.reduce((total, url) => total + getLocalAssetSize(rootDir, url), Buffer.byteLength(html, "utf8")),
   };
+}
+
+function assertBudget(assert, label, metrics) {
+  const budget = PAGE_BUDGETS[label];
+  assert.ok(metrics.requestCount <= budget.maxRequests, `${label} critical request count ${metrics.requestCount} exceeded ${budget.maxRequests}`);
+  assert.ok(metrics.totalBytes <= budget.maxBytes, `${label} critical bytes ${metrics.totalBytes} exceeded ${budget.maxBytes}`);
 }
 
 export function runPerformanceContractChecks({ assert, pageHtmlByLabel, rootDir, sourceText }) {
   for (const [label, html] of pageHtmlByLabel) {
     const metrics = collectPagePerformanceMetrics(rootDir, html);
-    const budget = PAGE_BUDGETS[label];
-    assert.ok(metrics.requestCount <= budget.maxRequests, `${label} critical request count ${metrics.requestCount} exceeded ${budget.maxRequests}`);
-    assert.ok(metrics.totalBytes <= budget.maxBytes, `${label} critical bytes ${metrics.totalBytes} exceeded ${budget.maxBytes}`);
+    assertBudget(assert, label, metrics);
+    const limit = PAGE_BUDGETS[label].maxBytes;
+    const criticalScript = "/js/boot-guard.js";
+    const prefix = `字<script src="${criticalScript}"></script>`;
+    const prefixBytes = Buffer.byteLength(prefix, "utf8") + getLocalAssetSize(rootDir, criticalScript);
+    const exact = prefix + " ".repeat(limit - prefixBytes);
+    const atLimit = collectPagePerformanceMetrics(rootDir, exact);
+    assert.equal(atLimit.totalBytes, limit);
+    assertBudget(assert, label, atLimit);
+    assert.throws(() => assertBudget(assert, label, collectPagePerformanceMetrics(rootDir, exact + "x")), /critical bytes/);
   }
 
   assert.doesNotMatch(sourceText, /fonts\.(?:googleapis|gstatic)(?:\.cn)?/i, "critical source should contain no external Google font host");
   const blogHtml = pageHtmlByLabel.find(([label]) => label === "blog.html")?.[1] || "";
   assert.ok(
-    blogHtml.indexOf("data-blog-bootstrap") < blogHtml.indexOf("data-spa-runtime"),
+    blogHtml.includes("data-blog-bootstrap") && blogHtml.indexOf("data-blog-bootstrap") < blogHtml.indexOf("data-spa-runtime"),
     "blog data bootstrap should execute before app.js",
   );
   assert.doesNotMatch(

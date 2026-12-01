@@ -108,7 +108,7 @@ function coverUrlFor(src, sig, width) {
   url.searchParams.set("src", src);
   url.searchParams.set("sig", sig);
   url.searchParams.set("w", String(width));
-  return url.href;
+  return url.pathname + url.search;
 }
 
 function resolveCoverPreload(post) {
@@ -152,7 +152,7 @@ function prewarmCoverImages(payload) {
   const limit = window.navigator?.connection?.saveData ? 1 : EAGER_COVER_PRELOAD_COUNT;
   const existing = new Set(
     Array.from(document.head.querySelectorAll?.('link[data-blog-cover-preload="true"]') || [])
-      .map((node) => node?.href || node?.getAttribute?.("href") || "")
+      .map((node) => node?.getAttribute?.("href") || node?.href || "")
       .filter(Boolean),
   );
   const batchSeen = new Set();

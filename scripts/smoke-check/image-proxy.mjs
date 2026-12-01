@@ -62,6 +62,20 @@ export async function runImageProxyChecks(context) {
     });
   }
 
+  for (const endpoint of ["image", "cover"]) {
+    for (const code of ["EAI_AGAIN", "ETIMEDOUT"]) {
+      const { handler, sign } = loadSignedModule(`api/${endpoint}.js`, {
+        __IMAGE_PROXY_DNS_LOOKUP__: async () => { throw Object.assign(new Error("Temporary DNS failure"), { code }); },
+      });
+      const src = "https://media.example.org/fixture.png";
+      const query = { src, sig: sign(src), ...(endpoint === "cover" ? { format: "webp", w: "320" } : {}) };
+      const res = createApiResponseRecorder();
+      await handler({ method: "GET", query }, res);
+      assert.equal(res.statusCode, 503);
+      assert.equal(res.getHeader("cache-control"), "no-store");
+    }
+  }
+
   expectIncludes(apiCoverJs, "COVER_IMAGE_WIDTHS", "cover endpoint should constrain supported thumbnail widths");
   expectNotIncludes(apiCoverJs, '"Vary", "Accept"', "cover endpoint should use explicit formats instead of Accept-varying cache keys");
   expectIncludes(apiCoverJs, "optimizeCoverImage", "cover endpoint should generate real resized image assets");

@@ -33,7 +33,7 @@
 
   const NOTION_ANNOTATION_STYLES = {
     gray: "color: #9b9a97;",
-    brown: "color: #937264;",
+    brown: "color: #c39785;",
     orange: "color: #ffa344;",
     yellow: "color: #ffd43b;",
     green: "color: #4caf50;",
@@ -738,6 +738,12 @@
         return `<mfrac>${parseLatexRequiredArgument(state, stopCharacter)}${parseLatexRequiredArgument(state, stopCharacter)}</mfrac>`;
       }
 
+      if (command === "binom") {
+        const top = parseLatexRequiredArgument(state, stopCharacter);
+        const bottom = parseLatexRequiredArgument(state, stopCharacter);
+        return `<mrow><mo>(</mo><mfrac linethickness="0">${top}${bottom}</mfrac><mo>)</mo></mrow>`;
+      }
+
       if (command === "sqrt") {
         const indexHtml = parseLatexOptionalArgument(state);
         const radicand = parseLatexRequiredArgument(state, stopCharacter);
@@ -807,11 +813,11 @@
         return createMathOperator("‖");
       }
 
-      if (command === "{" || command === "}" || command === "&") {
+      if (["{", "}", "&", "%", "_", "$", "#"].includes(command)) {
         return createMathOperator(command);
       }
 
-      return createMathIdentifier(command);
+      throw new SyntaxError(`Unsupported TeX command: ${command}`);
     } finally {
       exitLatexParseDepth(state);
     }
@@ -819,8 +825,10 @@
 
   function parseLatexAtom(state, { singleToken = false, stopCharacter = "" } = {}) {
     skipLatexSpaces(state);
-    const character = state.source[state.index];
-    if (!character || (stopCharacter && character === stopCharacter)) return "";
+    const codePoint = state.source.codePointAt(state.index);
+    if (codePoint === undefined) return "";
+    const character = String.fromCodePoint(codePoint);
+    if (character === stopCharacter) return "";
 
     if (character === "\\") {
       return parseLatexCommand(state, stopCharacter);
@@ -851,8 +859,8 @@
       return `<mn>${escapeHtml(state.source.slice(start, state.index))}</mn>`;
     }
 
-    state.index += 1;
-    if (isLatexLetter(character)) return createMathIdentifier(character);
+    state.index += character.length;
+    if (/^\p{L}$/u.test(character)) return createMathIdentifier(character);
     return createMathOperator(character);
   }
 
@@ -1009,7 +1017,7 @@
       .join("");
   }
 
-  function richTextToHtml(richText, { baseOrigin } = {}) {
+  function richTextToHtml(richText, { baseOrigin, linkOrigin = baseOrigin } = {}) {
     const items = Array.isArray(richText) ? richText : [];
     if (!items.length) return "";
 
@@ -1035,7 +1043,7 @@
 
       const safeHref = sanitizeUrl(item?.href, SAFE_LINK_PROTOCOLS, baseOrigin);
       if (safeHref) {
-        const newTabAttributes = shouldOpenLinkInNewTab(safeHref, baseOrigin)
+        const newTabAttributes = shouldOpenLinkInNewTab(safeHref, linkOrigin)
           ? ' target="_blank" rel="noopener"'
           : "";
         text = `<a href="${escapeHtml(safeHref)}"${newTabAttributes}>${text}</a>`;

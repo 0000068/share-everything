@@ -1,5 +1,8 @@
 (() => {
   const BOOKMARK_KEY = "bookmarked_posts";
+  const ITEM = "bookmarked_post:";
+  const LEGACY_ITEM = "migrated_bookmarked_post:";
+  const META = "bookmarked_post_metadata:";
   const BOOKMARK_METADATA_HYDRATION_GENERATION = 9;
   // Keep freshness aligned with NotionAPI summary TTL so refreshes cannot reuse the same stale session summary.
   const BOOKMARK_METADATA_FRESHNESS_MS = 1000 * 60 * 30;
@@ -11,6 +14,7 @@
   const normalizeImageProxySignature = siteUtils.normalizeImageProxySignature;
   const normalizePostId = siteUtils.normalizePostId;
   let bookmarksCache = null;
+  let failedMigration = null;
   let metadataHydrationPromise = null;
   let storageSyncTimer = null;
   const recentlyRemoved = new Map();
@@ -53,6 +57,11 @@
     return canonicalId || legacyId;
   }
 
+  function validRefreshTime(value, now = Date.now()) {
+    const time = Number(value);
+    return Number.isFinite(time) && time > 0 && time <= now + BOOKMARK_METADATA_FUTURE_CLOCK_SKEW_MS ? time : 0;
+  }
+
   function normalizeBookmark(entry) {
     if (!entry || typeof entry !== "object") return null;
 
@@ -65,10 +74,7 @@
     const metadataVersion = Number.isFinite(Number(entry.metadataVersion))
       ? Number(entry.metadataVersion)
       : 1;
-    const rawMetadataRefreshedAt = Number(entry.metadataRefreshedAt);
-    const metadataRefreshedAt = Number.isFinite(rawMetadataRefreshedAt) && rawMetadataRefreshedAt > 0
-      ? rawMetadataRefreshedAt
-      : 0;
+    const metadataRefreshedAt = title.trim() ? validRefreshTime(entry.metadataRefreshedAt) : 0;
 
     return {
       id,
@@ -115,16 +121,90 @@
     return normalized;
   }
 
+  function parseStored(raw) {
+    if (raw === null) return undefined;
+    try { return JSON.parse(raw); } catch { return undefined; }
+  }
+
+  function readStored(key) {
+    return parseStored(localStorage.getItem(key));
+  }
+
+  function migrateLegacy(raw, entries) {
+    const copies = [];
+    try {
+      for (const entry of entries) {
+        const key = LEGACY_ITEM + entry.id;
+        if (localStorage.getItem(BOOKMARK_KEY) !== raw) return;
+        if (localStorage.getItem(ITEM + entry.id) === null && localStorage.getItem(key) === null) {
+          localStorage.setItem(key, JSON.stringify(entry));
+          copies.push(key);
+        }
+      }
+      if (localStorage.getItem(BOOKMARK_KEY) === raw) localStorage.removeItem(BOOKMARK_KEY);
+      failedMigration = null;
+    } catch {
+      failedMigration = raw;
+      // The old array owns these records until a complete copy is committed.
+      for (const key of copies) {
+        if (localStorage.getItem(BOOKMARK_KEY) !== raw) break;
+        localStorage.removeItem(key);
+      }
+    }
+  }
+
+  function removeStoredBookmark(id) {
+    localStorage.removeItem(LEGACY_ITEM + id);
+    localStorage.removeItem(META + id);
+    const legacy = readStored(BOOKMARK_KEY);
+    if (Array.isArray(legacy) && legacy.some(item => normalizeBookmarkId(item?.id) === id)) {
+      try {
+        localStorage.setItem(ITEM + id, "null");
+        return;
+      } catch (error) {
+        if (error?.name !== "QuotaExceededError") throw error;
+        // Shrinking the original value also works when there is no room for a tombstone.
+        const latest = readStored(BOOKMARK_KEY);
+        if (Array.isArray(latest)) {
+          const remaining = latest.filter(item => normalizeBookmarkId(item?.id) !== id);
+          if (remaining.length) localStorage.setItem(BOOKMARK_KEY, JSON.stringify(remaining));
+          else localStorage.removeItem(BOOKMARK_KEY);
+        }
+      }
+    }
+    localStorage.removeItem(ITEM + id);
+  }
+
   function readBookmarks() {
     if (bookmarksCache) return bookmarksCache;
-
+    const entries = new Map();
     try {
-      const parsed = JSON.parse(localStorage.getItem(BOOKMARK_KEY) || "[]");
-      bookmarksCache = normalizeBookmarkCollection(parsed);
-    } catch (error) {
-      bookmarksCache = [];
-    }
-
+      const raw = localStorage.getItem(BOOKMARK_KEY);
+      const legacy = parseStored(raw);
+      if (Array.isArray(legacy) && raw !== failedMigration) migrateLegacy(raw, normalizeBookmarkCollection(legacy));
+      const pending = readStored(BOOKMARK_KEY);
+      for (const entry of normalizeBookmarkCollection(pending)) entries.set(entry.id, entry);
+      const ids = new Set(entries.keys());
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i) || "";
+        if (key.startsWith(ITEM)) ids.add(key.slice(ITEM.length));
+        if (key.startsWith(LEGACY_ITEM)) ids.add(key.slice(LEGACY_ITEM.length));
+      }
+      for (const id of ids) {
+        const current = readStored(ITEM + id);
+        if (current === null && !Array.isArray(pending)) {
+          removeStoredBookmark(id);
+          continue;
+        }
+        const value = current === undefined ? readStored(LEGACY_ITEM + id) ?? entries.get(id) : current;
+        const entry = normalizeBookmark(value);
+        if (!entry || entry.id !== id) { entries.delete(id); continue; }
+        const meta = normalizeBookmark(readStored(META + id));
+        const useMeta = meta?.id === id && meta.timestamp === entry.timestamp && meta.metadataRefreshedAt >= entry.metadataRefreshedAt;
+        entries.set(id, useMeta ? meta : entry);
+      }
+    } catch (error) { console.debug("Bookmark storage unavailable:", error); }
+    bookmarksCache = [...entries.values()].sort((a, b) => b.timestamp - a.timestamp);
     return bookmarksCache;
   }
 
@@ -197,17 +277,24 @@
     });
   }
 
-  function save(bookmarks) {
-    const nextBookmarks = normalizeBookmarkCollection(bookmarks);
-
+  function persistMembership(id, entry) {
     try {
-      localStorage.setItem(BOOKMARK_KEY, JSON.stringify(nextBookmarks));
-      bookmarksCache = nextBookmarks;
-      return true;
+      if (entry) {
+        localStorage.setItem(ITEM + id, JSON.stringify(entry));
+      } else {
+        removeStoredBookmark(id);
+      }
+      failedMigration = null;
+      bookmarksCache = null;
     } catch (error) {
-      console.debug("Failed to persist bookmarks:", error);
+      console.debug("Failed to persist bookmark:", error);
       return false;
     }
+    // Membership is authoritative even if cleanup is interrupted.
+    if (entry) {
+      try { localStorage.removeItem(LEGACY_ITEM + id); localStorage.removeItem(META + id); } catch { /* best effort */ }
+    }
+    return true;
   }
 
   function dispatchBookmarksUpdated() {
@@ -231,7 +318,7 @@
     if (!currentSummary) return null;
     const snapshot = window.NotionAPI?.getPostSummarySnapshot?.(bookmark?.id);
     const snapshotTs = Number(snapshot?.timestamp || 0);
-    if (snapshotTs > 0 && Number(bookmark?.metadataRefreshedAt || 0) > snapshotTs) {
+    if (snapshotTs > 0 && (!validRefreshTime(snapshotTs) || validRefreshTime(bookmark?.metadataRefreshedAt) > snapshotTs)) {
       return null;
     }
     return {
@@ -316,27 +403,27 @@
     };
   }
 
-  function toggle(post) {
-    const postId = normalizeBookmarkId(post?.id);
-    if (!postId) return null;
+  function currentBookmark(id) {
+    bookmarksCache = null;
+    return readBookmarks().find(bookmark => bookmark.id === id);
+  }
 
-    let bookmarks = getAll();
-    const removed = bookmarks.find((bookmark) => bookmark.id === postId);
-    const exists = Boolean(removed);
-
-    if (exists) {
-      bookmarks = bookmarks.filter((bookmark) => bookmark.id !== postId);
-    } else {
-      permanentlyFailedHydrationIds.delete(postId);
-      const normalizedBookmark = createBookmarkEntry({
-        ...post,
-        id: postId,
-      });
-      if (!normalizedBookmark) return null;
-      bookmarks.unshift(normalizedBookmark);
+  function toggleMembership(postId, sourceForAdd) {
+    const displayed = bookmarksCache?.some(entry => entry.id === postId);
+    const removed = currentBookmark(postId);
+    if (displayed !== undefined && displayed !== Boolean(removed)) {
+      dispatchBookmarksUpdated();
+      return Boolean(removed);
     }
-
-    if (!save(bookmarks)) return null;
+    const source = removed ? null : sourceForAdd(postId);
+    if (!removed && !source) return null;
+    if (!removed && !normalizeText(source?.title).trim()) {
+      dispatchBookmarksUpdated();
+      return false;
+    }
+    const entry = removed ? null : createBookmarkEntry({ ...source, id: postId });
+    if (!persistMembership(postId, entry)) return null;
+    if (entry) permanentlyFailedHydrationIds.delete(postId);
     for (const [id, entry] of recentlyRemoved) {
       if (Date.now() - entry.removedAt > 5_000) recentlyRemoved.delete(id);
     }
@@ -348,22 +435,27 @@
       recentlyRemoved.delete(postId);
     }
     dispatchBookmarksUpdated();
-    return !exists;
+    return Boolean(entry);
   }
 
-  function toggleById(postId) {
-    const normalizedPostId = normalizeBookmarkId(postId);
-    if (!normalizedPostId) return null;
+  function toggle(post) {
+    const id = normalizeBookmarkId(post?.id);
+    return id ? toggleMembership(id, () => post) : null;
+  }
 
-    if (isBookmarked(normalizedPostId)) return toggle({ id: normalizedPostId });
+  function findBookmarkSource(normalizedPostId) {
     const removed = recentlyRemoved.get(normalizedPostId);
     const retained = removed && Date.now() - removed.removedAt <= 5_000 ? removed.post : null;
-    const source = getCurrentPostSummary(normalizedPostId) || retained
+    return getCurrentPostSummary(normalizedPostId) || retained
       || buildCardBookmarkSource(document.querySelector(
         `[data-post-id="${escapeSelectorValue(normalizedPostId)}"]`,
       ), normalizedPostId)
       || getCurrentPostSummary(normalizedPostId, { allowPartial: true });
-    return source ? toggle({ ...source, id: normalizedPostId }) : null;
+  }
+
+  function toggleById(postId) {
+    const id = normalizeBookmarkId(postId);
+    return id ? toggleMembership(id, findBookmarkSource) : null;
   }
 
   async function hydrateMissingMetadata() {
@@ -431,48 +523,23 @@
       bookmarksCache = null;
       const currentBookmarks = getAll();
       let didApplyUpdate = false;
-      const merged = currentBookmarks.map((entry) => {
-        const hydratedEntry = hydratedById.get(entry.id);
-        if (!hydratedEntry) return entry;
-
-        if (entry.metadataRefreshedAt > hydratedEntry.metadataRefreshedAt) {
-          return entry;
+      for (const entry of currentBookmarks) {
+        const hydrated = hydratedById.get(entry.id);
+        if (!hydrated || validRefreshTime(entry.metadataRefreshedAt) > hydrated.metadataRefreshedAt) continue;
+        try {
+          localStorage.setItem(META + entry.id, JSON.stringify({ ...hydrated, timestamp: entry.timestamp }));
+          didApplyUpdate = true;
+        } catch (error) {
+          console.debug("Failed to refresh bookmark metadata:", error);
         }
-
-        didApplyUpdate = true;
-        return {
-          ...hydratedEntry,
-          timestamp: entry.timestamp,
-        };
-      });
-
-      if (!didApplyUpdate) {
-        return bookmarkSnapshotKey(bookmarks) !== bookmarkSnapshotKey(merged);
       }
-
-      if (!save(merged)) {
-        return false;
-      }
-
-      return true;
+      bookmarksCache = null;
+      return didApplyUpdate || JSON.stringify(bookmarks) !== JSON.stringify(readBookmarks());
     })().finally(() => {
       metadataHydrationPromise = null;
     });
 
     return metadataHydrationPromise;
-  }
-
-  function refreshBookmarksFromSerializedValue(value) {
-    try {
-      const parsed = JSON.parse(value || "[]");
-      bookmarksCache = normalizeBookmarkCollection(parsed);
-    } catch (error) {
-      bookmarksCache = [];
-    }
-  }
-
-  function bookmarkSnapshotKey(entries) {
-    return JSON.stringify(Array.isArray(entries) ? entries : []);
   }
 
   function scheduleStorageBookmarksUpdated() {
@@ -484,11 +551,13 @@
   }
 
   window.addEventListener("storage", (event) => {
-    if (event.key !== BOOKMARK_KEY && event.key !== null) return;
-
-    const previousKey = bookmarkSnapshotKey(bookmarksCache);
-    refreshBookmarksFromSerializedValue(event.key === null ? "[]" : event.newValue);
-    if (previousKey === bookmarkSnapshotKey(bookmarksCache)) return;
+    const key = event.key;
+    if (key !== null && key !== BOOKMARK_KEY && ![ITEM, LEGACY_ITEM, META].some((prefix) => key?.startsWith(prefix))) return;
+    if (key === null) permanentlyFailedHydrationIds.clear();
+    else if (key.startsWith(ITEM)) permanentlyFailedHydrationIds.delete(key.slice(ITEM.length));
+    const previous = bookmarksCache;
+    bookmarksCache = null;
+    if (previous && JSON.stringify(previous) === JSON.stringify(readBookmarks())) return;
     scheduleStorageBookmarksUpdated();
   });
 

@@ -2,6 +2,14 @@
 
 All notable changes to this project are tracked here.
 
+## 8.16.0 - 2026-12-02
+
+- Preserve public articles during temporary Notion block failures. Keep signed media on the current deployment and canonical metadata on its configured origin.
+- Migrate bookmarks to per-article storage. Restore failed history traversals, pending searches, keyboard focus and Unicode math rendering.
+- Count HTML in critical-resource budgets, defer decorative list work, audit real SSR in the browser and align development assets with the build allowlist.
+- Recover from quota-limited bookmark migrations and clock skew, preserve retry targets across history edits, and serve files correctly from aliased development workspaces.
+- Upgrade the locked development dependency cross-spawn to 7.1.2.
+
 ## 8.15.0 - 2026-11-29
 
 全量深度审查修复与全链路加固

@@ -19,7 +19,7 @@
   const IMAGE_PROXY_PATH = "/api/image";
   const IMAGE_PROXY_SIGNATURE_PARAMETER = "sig";
   const IMAGE_PROXY_SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-  const { getBaseOrigin } = sharedUtils;
+  const { DOCUMENT_BASE_ORIGIN, getBaseOrigin } = sharedUtils;
 
   if (typeof getBaseOrigin !== "function") {
     throw new Error("notion-content-utils.js must load before notion-content-url.js");
@@ -33,10 +33,17 @@
       const parsed = new URL(candidate, resolvedBaseOrigin);
       if (parsed.username || parsed.password) return null;
       const isHttpProtocol = parsed.protocol === "http:" || parsed.protocol === "https:";
-      if (allowSameOrigin && isHttpProtocol && parsed.origin === new URL(resolvedBaseOrigin).origin) {
-        return parsed.href;
+      const sameOrigin = parsed.origin === new URL(resolvedBaseOrigin).origin;
+      if (!allowedProtocols.has(parsed.protocol) && !(allowSameOrigin && sameOrigin && isHttpProtocol)) return null;
+      if (sameOrigin && resolvedBaseOrigin === DOCUMENT_BASE_ORIGIN) {
+        const reference = candidate.trim();
+        if (reference.startsWith("#")) return parsed.hash || "#";
+        if (reference.startsWith("?")) return (parsed.search || "?") + parsed.hash;
+        // A path beginning with two slashes must still resolve on the deployment's origin.
+        const path = parsed.pathname.startsWith("//") ? "/." + parsed.pathname : parsed.pathname;
+        return path + parsed.search + parsed.hash;
       }
-      return allowedProtocols.has(parsed.protocol) ? parsed.href : null;
+      return parsed.href;
     } catch (error) {
       return null;
     }
@@ -80,13 +87,11 @@
     const isExistingProxyUrl = parsed.origin === baseUrl.origin
       && (parsed.pathname === IMAGE_PROXY_PATH || parsed.pathname === COVER_IMAGE_PATH);
     if (!isExistingProxyUrl) {
-      if (shouldProxyDisplayImageUrl(parsed.href, baseOrigin)) {
+      if (shouldProxyDisplayImageUrl(safeImageUrl, baseOrigin)) {
         parsed.hash = "";
+        return { safeImageUrl: parsed.href, signature: normalizedSignature };
       }
-      return {
-        safeImageUrl: parsed.href,
-        signature: normalizedSignature,
-      };
+      return { safeImageUrl, signature: normalizedSignature };
     }
 
     const originalSource = resolveDisplayImageUrl(parsed.searchParams.get("src"), baseOrigin);
@@ -116,7 +121,7 @@
     const proxyUrl = new URL(IMAGE_PROXY_PATH, resolvedBaseOrigin);
     proxyUrl.searchParams.set("src", source.safeImageUrl);
     proxyUrl.searchParams.set(IMAGE_PROXY_SIGNATURE_PARAMETER, source.signature);
-    return proxyUrl.href;
+    return proxyUrl.pathname + proxyUrl.search;
   }
 
   const resolveProxiedDisplayImageUrl = buildImageProxyUrl;
@@ -141,7 +146,7 @@
     coverUrl.searchParams.set("src", source.safeImageUrl);
     coverUrl.searchParams.set(IMAGE_PROXY_SIGNATURE_PARAMETER, source.signature);
     coverUrl.searchParams.set("w", String(normalizeCoverImageWidth(width)));
-    return coverUrl.href;
+    return coverUrl.pathname + coverUrl.search;
   }
 
   function buildCoverImageSrcSet(candidate, baseOrigin, { signature = "" } = {}) {
@@ -177,7 +182,8 @@
     if (!candidate || typeof candidate !== "string") return "";
 
     try {
-      return new URL(candidate, getBaseOrigin(baseOrigin)).hostname.replace(/^www\./i, "");
+      const url = new URL(candidate, getBaseOrigin(baseOrigin));
+      return url.origin === DOCUMENT_BASE_ORIGIN ? "" : url.hostname.replace(/^www\./i, "");
     } catch (error) {
       return "";
     }

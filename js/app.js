@@ -1,12 +1,11 @@
-import "./notion-content-shared.js?v=20261129-v815-74f4c9d8ff63";
-import "./runtime-core.js?v=20261129-v815-74f4c9d8ff63";
-import "./site-utils.js?v=20261129-v815-74f4c9d8ff63";
-import "./common.js?v=20261129-v815-74f4c9d8ff63";
-import "./ui-effects.js?v=20261129-v815-74f4c9d8ff63";
-import "./seo-meta.js?v=20261129-v815-74f4c9d8ff63";
-import "./spa-router.js?v=20261129-v815-74f4c9d8ff63";
+import "./notion-content-shared.js?v=20261202-v816-59d5295425da";
+import "./runtime-core.js?v=20261202-v816-59d5295425da";
+import "./site-utils.js?v=20261202-v816-59d5295425da";
+import "./ui-effects.js?v=20261202-v816-59d5295425da";
+import "./seo-meta.js?v=20261202-v816-59d5295425da";
+import "./spa-router.js?v=20261202-v816-59d5295425da";
 
-const ASSET_VERSION = "20261129-v815-74f4c9d8ff63";
+const ASSET_VERSION = "20261202-v816-59d5295425da";
 const versioned = (path) => `${path}?v=${ASSET_VERSION}`;
 window.AppAssetVersion = ASSET_VERSION;
 
@@ -45,8 +44,16 @@ async function loadPostRenderingChain() {
   await loadPublicContentClients();
 }
 
+let particlesRequested = false;
+function loadPageParticles() {
+  if (particlesRequested) return;
+  particlesRequested = true;
+  import(versioned("./common.js")).catch(() => { particlesRequested = false; });
+}
+window.loadPageParticles = loadPageParticles;
+
 const pageLoaders = {
-  index: () => import(versioned("./index-page.js")),
+  index: () => { loadPageParticles(); return import(versioned("./index-page.js")); },
   blog: async (context = {}) => {
     // Wait only for the tiny bootstrap module and ensure() call, not for the
     // network response. This guarantees the list request has started before
@@ -56,6 +63,7 @@ const pageLoaders = {
     await import(versioned("./blog-page.js"));
   },
   post: async () => {
+    loadPageParticles();
     await loadPostRenderingChain();
     await import(versioned("./post-page.js"));
   },

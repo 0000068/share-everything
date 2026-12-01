@@ -1,4 +1,6 @@
 import http from "node:http";
+import os from "node:os";
+import * as fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -97,6 +99,7 @@ async function waitForServer(origin, child, getOutput) {
     try {
       const response = await request(origin, "/", { timeoutMs: 750 });
       if (response.statusCode === 200) return response;
+      lastError = new Error(`GET / returned ${response.statusCode}`);
     } catch (error) {
       lastError = error;
     }
@@ -114,11 +117,12 @@ async function stopServer(child) {
   clearTimeout(timer);
 }
 
-export async function runLocalServerIntegrationChecks({ assert }) {
+async function withLocalServer(cwd, args, check) {
   const port = await reservePort();
   const origin = `http://${host}:${port}`;
-  const child = spawn(process.execPath, ["scripts/local-server.mjs"], {
-    cwd: rootDir,
+  const child = spawn(process.execPath, args, {
+    cwd,
+    windowsHide: true,
     env: {
       ...process.env,
       HOST: host,
@@ -134,6 +138,51 @@ export async function runLocalServerIntegrationChecks({ assert }) {
 
   try {
     const indexResponse = await waitForServer(origin, child, () => output.trim());
+    await check(origin, indexResponse, () => output);
+  } finally {
+    await stopServer(child);
+  }
+}
+
+async function checkLinkedWorkspace(assert) {
+  const temp = await fs.realpath(os.tmpdir());
+  const fixture = await fs.mkdtemp(path.join(temp, "share-static-paths-"));
+  const site = path.join(fixture, "site");
+  const alias = path.join(fixture, "alias");
+  const outside = path.join(fixture, "outside");
+  const linkedAsset = path.join(site, "js", "linked");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  try {
+    for (const relative of ["scripts/local-server.mjs", "scripts/build-static.mjs", "scripts/lib/dotenv.mjs",
+      "scripts/lib/asset-fingerprint.mjs", "scripts/fixtures/visual-api-fixtures.mjs"]) {
+      const dest = path.join(site, relative);
+      await fs.mkdir(path.dirname(dest), { recursive: true });
+      await fs.copyFile(path.join(rootDir, relative), dest);
+    }
+    await fs.mkdir(path.join(site, "js"));
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(site, "index.html"), "public fixture");
+    await fs.writeFile(path.join(outside, "fixture.js"), "outside fixture");
+    await fs.symlink(site, alias, linkType);
+    await fs.symlink(outside, linkedAsset, linkType);
+    await withLocalServer(alias, ["--preserve-symlinks-main", path.join(alias, "scripts/local-server.mjs")],
+      async (origin, index) => {
+        assert.equal(index.body.toString(), "public fixture");
+        assert.equal((await request(origin, "/js/linked/fixture.js")).statusCode, 403);
+      });
+  } finally {
+    const resolved = await fs.realpath(fixture);
+    assert.equal(path.dirname(resolved), temp);
+    assert.ok(path.basename(resolved).startsWith("share-static-paths-"));
+    await fs.rm(resolved, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export async function runLocalServerIntegrationChecks({ assert }) {
+  await checkLinkedWorkspace(assert);
+  const cwd = process.platform === "win32" ? rootDir.replace(/^[A-Z]:/, drive => drive.toLowerCase()) : rootDir;
+  await withLocalServer(cwd, ["--preserve-symlinks-main", path.join(cwd, "scripts/local-server.mjs")], async (origin, indexResponse, getOutput) => {
+    assert.equal(indexResponse.statusCode, 200);
     assert.match(indexResponse.body.toString("utf8"), /<!doctype html>/i, "local server should serve the real home document");
 
     const malformedResponse = await request(origin, "//[");
@@ -203,7 +252,7 @@ export async function runLocalServerIntegrationChecks({ assert }) {
       "post-header API errors should destroy the in-flight stream cleanly",
     );
     assert.equal(
-      output.includes("ERR_HTTP_HEADERS_SENT"),
+      getOutput().includes("ERR_HTTP_HEADERS_SENT"),
       false,
       "post-header API errors must not trigger secondary ERR_HTTP_HEADERS_SENT failures",
     );
@@ -235,7 +284,5 @@ export async function runLocalServerIntegrationChecks({ assert }) {
     assert.equal(doubleSlashRes.statusCode, 400, "local server should reject protocol-relative request targets");
     const postStaticRes = await request(origin, "/index.html", { method: "POST" });
     assert.equal(postStaticRes.statusCode, 405, "local server should reject POST on static HTML files");
-  } finally {
-    await stopServer(child);
-  }
+  });
 }

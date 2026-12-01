@@ -8,6 +8,7 @@
   const POST_SUMMARY_CACHE_PREFIX = "notion_post_summary_";
   const POSTS_REQUEST_KEY_PREFIX = "notion_query_posts";
   const POST_REQUEST_KEY_PREFIX = "notion_page_";
+  const POST_SUMMARY_FUTURE_SKEW_MS = 5 * 60_000;
   const POST_SUMMARY_CACHE_TTL = 1000 * 60 * 30;
   const POST_SUMMARY_CACHE_SWEEP_INTERVAL_MS = 1000 * 30;
   const POST_SUMMARY_QUOTA_SWEEP_INTERVAL_MS = 1000 * 60;
@@ -480,7 +481,9 @@
     if (!normalizedPageId) return null;
 
     const memoryEntry = postSummaryMemoryCache.get(normalizedPageId);
-    if (memoryEntry) {
+    if (memoryEntry && memoryEntry.timestamp > Date.now() + POST_SUMMARY_FUTURE_SKEW_MS) {
+      postSummaryMemoryCache.delete(normalizedPageId);
+    } else if (memoryEntry) {
       rememberPostSummaryInMemory(memoryEntry.summary, memoryEntry.timestamp);
       return {
         summary: memoryEntry.summary,
@@ -492,10 +495,13 @@
     const cached = readSessionCache(getPostSummaryCacheKey(normalizedPageId));
     if (!cached) return null;
     const timestamp = Number(cached.timestamp);
-    if (!Number.isFinite(timestamp)) return null;
+    if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > Date.now() + POST_SUMMARY_FUTURE_SKEW_MS) {
+      removeCacheEntry(getPostSummaryCacheKey(normalizedPageId));
+      return null;
+    }
 
     const summary = normalizePostSummary(cached.data);
-    if (!summary) return null;
+    if (summary?.id !== normalizedPageId) return null;
 
     summary.isPartial = true;
 

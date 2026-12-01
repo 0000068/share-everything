@@ -7,10 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { diffPng } from "./lib/pixel-diff.mjs";
 import { runNamedCleanupTasks } from "./lib/cleanup-tasks.mjs";
 import { VISUAL_SCENARIOS } from "./lib/visual-scenarios.mjs";
-import { VISUAL_POST_ID } from "./fixtures/visual-api-fixtures.mjs";
+import { VISUAL_BLOCK_FAILURE_ID, VISUAL_MISSING_ID, VISUAL_POST_ID } from "./fixtures/visual-api-fixtures.mjs";
 
 const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const host = "127.0.0.1";
@@ -199,7 +200,7 @@ function findBrowserExecutable() {
   return executable;
 }
 
-function startLocalServer(port) {
+function startLocalServer(port, token = "visual-blog-first-fork-token-for-regression") {
   const child = spawn(process.execPath, ["scripts/local-server.mjs"], {
     cwd: rootDir,
     env: {
@@ -207,6 +208,7 @@ function startLocalServer(port) {
       HOST: host,
       PORT: String(port),
       VISUAL_REGRESSION_STATIC_TEMPLATES: "1",
+      VISUAL_NOTION_TOKEN: token,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -1572,6 +1574,200 @@ async function checkDesktopPostContent(client, viewport) {
   assert.equal(metrics.title, "从第一原则改善加载体验", "desktop full post should render fixture metadata");
 }
 
+async function waitForBrowserState(client, condition) {
+  const deadline = Date.now() + SEMANTIC_READY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await evaluate(client, condition)) return;
+    await sleep(40);
+  }
+  assert.fail(`Browser did not reach: ${condition}`);
+}
+
+async function checkArticleContrast(client) {
+  const sample = await evaluate(client, `(() => {
+    const span = document.querySelector(".post-content p span[style]");
+    span.scrollIntoView({ block: "center", behavior: "instant" });
+    const box = span.getBoundingClientRect();
+    const rgb = getComputedStyle(span).color.match(/[0-9.]+/g).map(Number);
+    span.style.visibility = "hidden";
+    return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), rgb };
+  })()`);
+  const { data } = await client.command("Page.captureScreenshot", { format: "png", fromSurface: true });
+  const pixel = await sharp(Buffer.from(data, "base64")).extract({
+    left: sample.x, top: sample.y, width: 1, height: 1,
+  }).removeAlpha().raw().toBuffer();
+  const luminance = (rgb) => [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+    const v = rgb[i] / 255;
+    return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const ratio = (luminance(sample.rgb) + 0.05) / (luminance(pixel) + 0.05);
+  assert.ok(ratio >= 4.5, `Brown article text contrast was ${ratio.toFixed(2)}:1`);
+  return ratio;
+}
+
+async function checkListingInteractions(client, origin) {
+  await client.command("Page.bringToFront");
+  await navigate(client, origin + "/__visual/blog.html");
+  await waitForBrowserState(client, 'document.querySelector(".blog-card.visible") && document.querySelector(".filter-btn[data-category=engineering]") && window.BookmarkManager');
+  await evaluate(client, `(() => {
+    const fetchPage = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetchPage(...args);
+      if (!new URL(args[0], location.href).pathname.endsWith("/posts-data")) return response;
+      const data = await response.json();
+      return Response.json({ ...data, totalPages: 2, total: 18 });
+    };
+    const input = document.querySelector("#blogSearch");
+    input.value = "pending";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector(".filter-btn[data-category=engineering]").focus();
+  })()`);
+  for (const type of ["keyDown", "keyUp"]) {
+    await client.command("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r", unmodifiedText: "\r" } : {}) });
+  }
+  await waitForBrowserState(client, 'new URL(location.href).searchParams.get("category") === "engineering" && new URL(location.href).searchParams.get("search") === "pending" && document.querySelector(".page-btn[data-page=\'2\']")');
+  assert.deepEqual(await evaluate(client, '({ category: document.activeElement.dataset.category, pressed: document.activeElement.getAttribute("aria-pressed") })'),
+    { category: "engineering", pressed: "true" });
+  await evaluate(client, `(() => {
+    const input = document.querySelector("#blogSearch");
+    input.value = "changed";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector('.page-btn[data-page="2"]').click();
+  })()`);
+  await waitForBrowserState(client, 'new URL(location.href).searchParams.get("search") === "changed" && !new URL(location.href).searchParams.has("page")');
+}
+
+async function checkBookmarkAcrossTabs(client, debugPort, origin) {
+  const peer = await createPage(debugPort);
+  const tabs = [client, peer];
+  const ids = ["6".repeat(32), "7".repeat(32)];
+  try {
+    await navigate(peer, origin + "/__visual/blog.html");
+    await Promise.all(tabs.map(tab =>
+      waitForBrowserState(tab, 'window.BookmarkManager && !window.BookmarkManager.getAll().length')));
+    // Warm both snapshots, then dispatch each write on its own DevTools connection.
+    const added = await Promise.all(tabs.map((tab, index) => evaluate(tab,
+      `window.BookmarkManager.toggle({ id: "${ids[index]}", title: "Tab ${index + 1}" })`)));
+    assert.deepEqual(added, [true, true]);
+    for (const tab of tabs) {
+      await waitForBrowserState(tab, 'window.BookmarkManager.getAll().length === 2');
+      assert.deepEqual(await evaluate(tab, 'window.BookmarkManager.getAll().map(item => item.id).sort()'), ids);
+    }
+    assert.deepEqual(await evaluate(client,
+      'Object.keys(localStorage).filter(key => key.startsWith("bookmarked_post:")).sort()'),
+      ids.map(id => "bookmarked_post:" + id));
+  } finally { peer.close(); }
+}
+
+async function checkHistoryRecovery(client, origin) {
+  const article = "/posts/" + VISUAL_POST_ID;
+  await navigate(client, origin + article + "#section");
+  await waitForBrowserState(client, 'window.SPARouter && document.querySelector("#fabBookmark").style.display === "flex"');
+  await evaluate(client, 'window.SPARouter.navigate("/blog.html")');
+  await waitForBrowserState(client, 'location.pathname === "/blog.html" && document.body.dataset.page === "blog"');
+  await evaluate(client, `(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = (...args) => {
+      const route = new URL(args[0], location.href).pathname;
+      if (route === "/api/post" || route.startsWith("/posts/")) {
+        window.fetch = original;
+        return Promise.resolve(new Response("", { status: 503 }));
+      }
+      return original(...args);
+    };
+    history.back();
+  })()`);
+  await waitForBrowserState(client, 'location.pathname === "/blog.html" && document.querySelector("#navigationFeedback")?.hidden === false');
+  await evaluate(client, 'document.querySelector("#navigationFeedback button").click()');
+  await waitForBrowserState(client, `location.pathname === "${article}" && location.hash === "#section" && document.body.dataset.page === "post"`);
+  await evaluate(client, "history.forward()");
+  await waitForBrowserState(client, 'location.pathname === "/blog.html" && document.body.dataset.page === "blog"');
+}
+
+async function checkSsrBrowserContracts(debugPort, firstOrigin) {
+  const port = await getFreePort();
+  const second = startLocalServer(port, "visual-blog-second-fork-token-for-regression");
+  const secondOrigin = `http://${host}:${port}`;
+  assert.notEqual(firstOrigin, secondOrigin);
+  let client;
+  try {
+    await waitForHttpOk(`${secondOrigin}/`);
+    client = await createPage(debugPort);
+    const sources = [];
+    for (const origin of [firstOrigin, secondOrigin]) {
+      const url = `${origin}/posts/${VISUAL_POST_ID}`;
+      const raw = await fetch(url);
+      assert.equal(raw.status, 200);
+      const html = await raw.text();
+      const canonical = html.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+      assert.ok(canonical && new URL(canonical).origin !== origin);
+      await navigate(client, url);
+      const result = await evaluate(client, `(async () => {
+        const img = document.querySelector(".post-figure-media");
+        await img.decode();
+        return { src: img.getAttribute("src"), status: performance.getEntriesByType("navigation")[0].responseStatus,
+          canonical: document.querySelector('link[rel="canonical"]').href,
+          og: document.querySelector('meta[property="og:url"]').content,
+          image: document.querySelector('meta[property="og:image"]').content,
+          article: JSON.parse(document.querySelector('script[data-structured-data="post-article"]').textContent) };
+      })()`);
+      assert.equal(result.status, 200);
+      assert.match(result.src, /^\/api\/image\?/);
+      assert.equal(result.canonical, canonical);
+      assert.equal(result.og, canonical);
+      assert.equal(result.article.url, canonical);
+      assert.equal(result.article.mainEntityOfPage, canonical);
+      assert.equal(new URL(result.article.publisher.logo.url).origin, new URL(canonical).origin);
+      assert.equal(result.image, result.article.image[0]);
+      sources.push(result.src);
+    }
+    await configureViewport(client, { width: 320, height: 640, mobile: true });
+    const contrast = await checkArticleContrast(client);
+    console.log(`SSR article text contrast: ${contrast.toFixed(2)}:1 at 320px`);
+    await checkListingInteractions(client, firstOrigin);
+    await checkBookmarkAcrossTabs(client, debugPort, firstOrigin);
+    await checkHistoryRecovery(client, firstOrigin);
+    assert.notEqual(sources[0], sources[1], "independent Fork credentials must produce different signatures");
+    assert.equal((await fetch(secondOrigin + sources[0])).status, 403);
+    for (const [id, status, kind] of [[VISUAL_MISSING_ID, 404, "not-found"], [VISUAL_BLOCK_FAILURE_ID, 502, "unavailable"]]) {
+      const url = `${firstOrigin}/posts/${id}`;
+      const response = await fetch(url);
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      if (status === 502) assert.equal(response.headers.get("retry-after"), "2");
+      const source = await response.text();
+      assert.equal(/<meta name="robots" content="noindex/.test(source), status === 404);
+      await navigate(client, url);
+      const state = await evaluate(client, `({ kind: document.querySelector("#postEmpty").dataset.ssrEmpty, visible: getComputedStyle(document.querySelector("#postEmpty")).display !== "none",
+        status: performance.getEntriesByType("navigation")[0].responseStatus, robots: document.querySelector('meta[name="robots"]')?.content || "" })`);
+      assert.equal(state.status, status);
+      assert.equal(state.kind, kind);
+      assert.ok(state.visible);
+      assert.equal(state.robots.includes("noindex"), status === 404);
+      const json = await fetch(`${firstOrigin}/api/post-data?id=${id}`);
+      assert.equal(json.status, status);
+      assert.equal(json.headers.get("cache-control"), "no-store");
+      if (status === 502) assert.equal(json.headers.get("retry-after"), "2");
+    }
+    const missingRoute = firstOrigin + "/post.html";
+    const response = await fetch(missingRoute);
+    assert.equal(response.status, 404);
+    const expected = (await response.text()).match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+    assert.ok(expected && expected === new URL("/post.html", siteConfig.siteUrl).href);
+    await navigate(client, missingRoute);
+    await waitForBrowserState(client, 'document.querySelector("#postStatus")?.textContent.trim()');
+    const emptySeo = await evaluate(client, `({ url: location.href, canonical: document.querySelector('link[rel="canonical"]').href,
+      og: document.querySelector('meta[property="og:url"]').content, robots: document.querySelector('meta[name="robots"]').content })`);
+    assert.deepEqual(emptySeo, { url: missingRoute, canonical: expected, og: expected, robots: "noindex, nofollow" });
+    return { deployments: 2, aliasEmptyCanonical: true, articleStatuses: [200, 404, 502], contrast: Number(contrast.toFixed(2)),
+      historyRetry: true, keyboardFilters: true, concurrentBookmarkTabs: 2 };
+  } finally {
+    client?.close();
+    await second.stop();
+  }
+}
+
 async function runScenario({ debugPort, appOrigin, scenario }) {
   const client = await createPage(debugPort);
   try {
@@ -1618,6 +1814,7 @@ async function main() {
     await waitForHttpOk(`${appOrigin}/`);
     let results = [];
     let mode = "cdp";
+    let browserContracts;
 
     try {
       browser = await startBrowser(debugPort);
@@ -1625,6 +1822,7 @@ async function main() {
       for (const scenario of scenarios) {
         results.push(await runScenario({ debugPort, appOrigin, scenario }));
       }
+      browserContracts = await checkSsrBrowserContracts(debugPort, appOrigin).catch(error => { throw markVisualRegressionFailure(error); });
     } catch (cdpError) {
       const diagnostics = [
         localServer.getOutput(),
@@ -1668,6 +1866,7 @@ async function main() {
       generatedAt: new Date().toISOString(),
       mode,
       results,
+      browserContracts,
     }, null, 2));
 
     if (mode === "skipped-browser-unavailable") {
