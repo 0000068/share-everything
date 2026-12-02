@@ -14,6 +14,7 @@ import { runRoutingAndVercelChecks } from "./smoke-check/routing-vercel.mjs";
 import { runServerModuleChecks } from "./smoke-check/server-modules.mjs";
 import { runSpaRouterChecks } from "./smoke-check/spa-router.mjs";
 import { runToolingChecks } from "./smoke-check/tooling.mjs";
+import { runPublisherChecks } from "./smoke-check/publisher.mjs";
 import { checkSiteBrand } from "./smoke-check/site-brand.mjs";
 import { runIntegrationRegressionChecks } from "./smoke-check/integration-regressions.mjs";
 import { runReliabilityRegressionChecks } from "./smoke-check/reliability-regressions.mjs";
@@ -86,6 +87,10 @@ import {
   "scripts/lib/visual-scenarios.mjs",
   "scripts/smoke-check/particle-runtime.mjs",
   "scripts/smoke-check/bookmark-rotation.mjs",
+  "scripts/smoke-check/publisher.mjs",
+  "scripts/publisher/image-prep.mjs",
+  "scripts/publisher/markdown-to-notion.mjs",
+  "scripts/publisher/publish.mjs",
   "scripts/release-check.mjs",
   "scripts/stamp-asset-version.mjs",
   "scripts/visual-baselines/approve.mjs",
@@ -201,6 +206,7 @@ const smokeCheckModuleSources = [
   read("scripts/smoke-check/server-modules.mjs"),
   read("scripts/smoke-check/spa-router.mjs"),
   read("scripts/smoke-check/tooling.mjs"),
+  read("scripts/smoke-check/publisher.mjs"),
 ];
 const visualRegressionJs = read("scripts/visual-regression.mjs");
 const apiNotionJs = read("api/notion.js");
@@ -224,6 +230,7 @@ const serverPostServiceJs = read("server/post-service.js");
 const serverRenderServiceJs = read("server/render-service.js");
 const serverNotionJs = read("server/notion-server.js");
 await runToolingChecks({ assert });
+await runPublisherChecks({ assert });
 const notionContentSharedHelpers = loadCommonJsModule("js/notion-content-shared.js");
 const notionContentUtilsHelpers = loadCommonJsModule("js/notion-content-utils.js");
 const notionContentUrlHelpers = loadCommonJsModule("js/notion-content-url.js");

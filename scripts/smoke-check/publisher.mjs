@@ -1,0 +1,291 @@
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { prepareWebpImage } from "../publisher/image-prep.mjs";
+import {
+  estimateReadTime,
+  extractLocalImageRefs,
+  markdownToNotionBlocks,
+  parseFrontmatter,
+  parseInlineRichText,
+} from "../publisher/markdown-to-notion.mjs";
+import { buildNotionProperties } from "../publisher/publish.mjs";
+
+export async function runPublisherChecks({ assert }) {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-publisher-"));
+  try {
+    // 1. Image prep: WebP conversion, resize clamp, EXIF/GPS stripping, deterministic SHA-256 key
+    const samplePngPath = path.join(fixtureDir, "sample photo.png");
+    const pngBuffer = await sharp({
+      create: {
+        width: 2400,
+        height: 1200,
+        channels: 3,
+        background: { r: 24, g: 132, b: 224 },
+      },
+    })
+      .withExif({
+        IFD0: {
+          Make: "TestCamera",
+          Software: "SensitiveDeviceInfo",
+        },
+      })
+      .png()
+      .toBuffer();
+    fs.writeFileSync(samplePngPath, pngBuffer);
+
+    const assetsOutDir = path.join(fixtureDir, "assets-out");
+    const prepared = await prepareWebpImage(samplePngPath, {
+      outputDir: assetsOutDir,
+      publicOrigin: "https://cdn.example.test/",
+    });
+    const outBytes = fs.readFileSync(prepared.localWebpPath);
+    const expectedSha = crypto.createHash("sha256").update(outBytes).digest("hex");
+    const outMeta = await sharp(outBytes).metadata();
+
+    assert.equal(outMeta.format, "webp", "prepareWebpImage should output WebP bytes");
+    assert.equal(outMeta.width, 1920, "prepareWebpImage should clamp oversized images to 1920px wide");
+    assert.equal(outMeta.height, 960, "prepareWebpImage should preserve aspect ratio");
+    assert.equal(outMeta.exif, undefined, "prepareWebpImage should strip EXIF/GPS metadata");
+    assert.equal(prepared.sha256, expectedSha, "prepareWebpImage sha256 should match final WebP output bytes");
+    assert.equal(prepared.objectKey, `images/v1/${expectedSha}.webp`, "prepareWebpImage should use versioned SHA-256 key");
+    assert.equal(
+      prepared.publicUrl,
+      `https://cdn.example.test/images/v1/${expectedSha}.webp`,
+      "prepareWebpImage should normalize publicOrigin without double slashes",
+    );
+    assert.equal(prepared.cacheControl, "public, max-age=31536000, immutable", "prepareWebpImage should set immutable cache header");
+
+    await assert.rejects(
+      prepareWebpImage(samplePngPath, {
+        outputDir: assetsOutDir,
+        publicOrigin: "http://insecure.example.test",
+      }),
+      /must use https:/,
+      "prepareWebpImage should reject non-HTTPS public origins",
+    );
+
+    // 2. Frontmatter parser (BOM, CRLF, inline arrays, YAML lists, quoted strings)
+    const parsedFm = parseFrontmatter([
+      "\uFEFF---",
+      'title: "Hello: Blog"',
+      "category: 技术",
+      "tags: [Notion, 'Cloudflare R2']",
+      "list_items:",
+      "  - item-one",
+      "  - item-two",
+      "date: 2026-12-02",
+      "---",
+      "",
+      "Body line.",
+    ].join("\r\n"));
+    assert.equal(parsedFm.meta.title, "Hello: Blog", "parseFrontmatter should unquote quoted values");
+    assert.equal(parsedFm.meta.category, "技术", "parseFrontmatter should parse scalar values");
+    assert.deepEqual(parsedFm.meta.tags, ["Notion", "Cloudflare R2"], "parseFrontmatter should parse inline arrays");
+    assert.deepEqual(parsedFm.meta.list_items, ["item-one", "item-two"], "parseFrontmatter should parse multiline arrays");
+    assert.equal(parsedFm.body, "Body line.", "parseFrontmatter should trim body after closing fence");
+
+    // 3. Inline rich-text parser (math, escapes, safe links, unsafe links, formatting, chunking)
+    const rich = parseInlineRichText(
+      "Price \\$100, math $E = mc^2$, `code()`, **bold**, *em*, ***bi***, ~~del~~, [ok](https://example.com) and [bad](javascript:alert(1))",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.text.content.includes("$100")),
+      "parseInlineRichText should unescape literal dollars without triggering math",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "equation" && t.equation.expression === "E = mc^2"),
+      "parseInlineRichText should parse inline $math$ equations",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.annotations?.code && t.text.content === "code()"),
+      "parseInlineRichText should parse inline code",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.annotations?.bold && !t.annotations?.italic && t.text.content === "bold"),
+      "parseInlineRichText should parse bold spans",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.annotations?.italic && !t.annotations?.bold && t.text.content === "em"),
+      "parseInlineRichText should parse italic spans",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.annotations?.bold && t.annotations?.italic && t.text.content === "bi"),
+      "parseInlineRichText should parse bold-italic spans",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.annotations?.strikethrough && t.text.content === "del"),
+      "parseInlineRichText should parse strikethrough spans",
+    );
+    assert.ok(
+      rich.some((t) => t.type === "text" && t.text.link?.url === "https://example.com" && t.text.content === "ok"),
+      "parseInlineRichText should allow https links",
+    );
+    assert.ok(
+      !rich.some((t) => t.text?.link?.url?.startsWith("javascript:")),
+      "parseInlineRichText must reject javascript: links",
+    );
+
+    const longRich = parseInlineRichText("a".repeat(4200));
+    assert.equal(longRich.length, 3, "parseInlineRichText should chunk strings over Notion's 2000-char limit");
+    assert.ok(longRich.every((t) => t.text.content.length <= 1900), "every Notion rich_text chunk must stay within limit");
+
+    // 4. Local image extraction & Markdown-to-Notion block mapping
+    const sampleBody = [
+      "# Main Heading",
+      "#### Clamped H4",
+      "",
+      "Paragraph with $a^2 + b^2 = c^2$.",
+      "",
+      "> [!TIP]",
+      "> Helpful callout body.",
+      "",
+      "> Regular quote.",
+      "",
+      "```js",
+      "const ignored = '![not-a-real-image](./ignored.png)';",
+      "```",
+      "",
+      "$$",
+      "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+      "$$",
+      "",
+      "| Col A | Col B |",
+      "| --- | --- |",
+      "| **1** | `two` |",
+      "",
+      "- [x] Done task",
+      "- [ ] Open task",
+      "- Bullet item",
+      "1. Numbered item",
+      "",
+      "---",
+      "",
+      "![Sample Caption](<./sample photo.png>)",
+      "![Remote](https://cdn.example.test/already-hosted.webp)",
+    ].join("\n");
+
+    const extracted = extractLocalImageRefs({ cover: "./sample photo.png" }, sampleBody);
+    assert.deepEqual(
+      extracted,
+      ["./sample photo.png"],
+      "extractLocalImageRefs should deduplicate local refs, handle angle-bracket paths, and ignore code blocks & remote URLs",
+    );
+
+    assert.throws(
+      () => markdownToNotionBlocks(sampleBody),
+      /must resolve to an https:\/\//,
+      "markdownToNotionBlocks should refuse unresolved local image paths by default",
+    );
+
+    const blocks = markdownToNotionBlocks(sampleBody, {
+      resolveImageUrl: (raw) => (raw === "./sample photo.png" ? prepared.publicUrl : raw),
+    });
+    const types = blocks.map((b) => b.type);
+    assert.deepEqual(types, [
+      "heading_1",
+      "heading_3",
+      "paragraph",
+      "callout",
+      "quote",
+      "code",
+      "equation",
+      "table",
+      "to_do",
+      "to_do",
+      "bulleted_list_item",
+      "numbered_list_item",
+      "divider",
+      "image",
+      "image",
+    ], "markdownToNotionBlocks should map every supported Markdown construct to native Notion blocks");
+    assert.equal(blocks[3].callout.icon.emoji, "💡", "TIP callout should map to 💡 emoji");
+    assert.equal(blocks[5].code.language, "javascript", "js code fence should normalize to Notion's javascript language");
+    assert.equal(blocks[7].table.table_width, 2, "table block should preserve column count");
+    assert.equal(blocks[7].table.children.length, 2, "table block should preserve header and body rows");
+    assert.equal(blocks[8].to_do.checked, true, "checked todo should set checked=true");
+    assert.equal(blocks[9].to_do.checked, false, "unchecked todo should set checked=false");
+    assert.equal(blocks[13].image.external.url, prepared.publicUrl, "local image block should resolve to HTTPS R2 URL");
+    assert.equal(blocks[13].image.caption[0].text.content, "Sample Caption", "image caption should carry through");
+
+    // 5. Dynamic Notion property builder + read-time estimator
+    const mockDbProps = {
+      Name: { type: "title" },
+      Category: { type: "select" },
+      Tags: { type: "multi_select" },
+      Excerpt: { type: "rich_text" },
+      Date: { type: "date" },
+      ReadTime: { type: "rich_text" },
+    };
+    const notionProps = buildNotionProperties(
+      {
+        title: "测试文章",
+        category: "技术",
+        tags: ["R2", "Notion"],
+        excerpt: "这是一篇测试摘要。",
+        date: "2026-12-02",
+      },
+      sampleBody,
+      mockDbProps,
+    );
+    assert.equal(notionProps.Name.title[0].text.content, "测试文章");
+    assert.equal(notionProps.Category.select.name, "技术");
+    assert.deepEqual(notionProps.Tags.multi_select, [{ name: "R2" }, { name: "Notion" }]);
+    assert.equal(notionProps.Date.date.start, "2026-12-02");
+    assert.equal(notionProps.ReadTime.rich_text[0].text.content, estimateReadTime(sampleBody));
+
+    // 6. End-to-end CLI --dry-run (no external network, isolated temp dirs)
+    const mdPath = path.join(fixtureDir, "post.md");
+    const statePath = path.join(fixtureDir, "state.json");
+    const cliAssetsDir = path.join(fixtureDir, "cli-assets");
+    fs.writeFileSync(mdPath, [
+      "---",
+      "title: End-to-End Dry Run",
+      "source_id: dry-run-smoke-test",
+      "category: 技术",
+      "tags: [Test]",
+      "excerpt: Smoke check dry-run article",
+      "date: 2026-12-02",
+      "cover: ./sample photo.png",
+      "---",
+      "",
+      sampleBody,
+    ].join("\n"), "utf8");
+
+    const cliOutput = execFileSync(
+      process.execPath,
+      [
+        path.resolve("scripts/publisher/publish.mjs"),
+        "--file",
+        mdPath,
+        "--dry-run",
+        "--state",
+        statePath,
+        "--assets-dir",
+        cliAssetsDir,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          R2_PUBLIC_ORIGIN: "https://cdn.example.test",
+        },
+        timeout: 15_000,
+      },
+    );
+    const summary = JSON.parse(cliOutput);
+    assert.equal(summary.mode, "dry-run", "CLI dry-run should output dry-run mode");
+    assert.equal(summary.sourceId, "dry-run-smoke-test", "CLI dry-run should preserve source_id");
+    assert.equal(summary.preparedImages.length, 1, "CLI dry-run should prepare deduplicated local images once");
+    assert.equal(summary.coverUrl, prepared.publicUrl, "CLI dry-run should resolve cover to deterministic R2 URL");
+    assert.equal(summary.blockCount, 15, "CLI dry-run should count all converted Notion blocks");
+    assert.equal(summary.atomicSingleRequest, true, "CLI dry-run should report single-request atomicity for <=100 blocks");
+    assert.ok(fs.existsSync(summary.preparedImages[0].localWebpPath), "CLI dry-run should materialize compressed WebP into --assets-dir");
+    assert.ok(!fs.existsSync(statePath), "CLI dry-run must not mutate publisher state file");
+  } finally {
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+  }
+}
