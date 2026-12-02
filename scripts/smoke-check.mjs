@@ -15,6 +15,7 @@ import { runServerModuleChecks } from "./smoke-check/server-modules.mjs";
 import { runSpaRouterChecks } from "./smoke-check/spa-router.mjs";
 import { runToolingChecks } from "./smoke-check/tooling.mjs";
 import { runPublisherChecks } from "./smoke-check/publisher.mjs";
+import { runOnboardingChecks } from "./smoke-check/onboarding.mjs";
 import { checkSiteBrand } from "./smoke-check/site-brand.mjs";
 import { runIntegrationRegressionChecks } from "./smoke-check/integration-regressions.mjs";
 import { runReliabilityRegressionChecks } from "./smoke-check/reliability-regressions.mjs";
@@ -88,6 +89,9 @@ import {
   "scripts/smoke-check/particle-runtime.mjs",
   "scripts/smoke-check/bookmark-rotation.mjs",
   "scripts/smoke-check/publisher.mjs",
+  "scripts/smoke-check/onboarding.mjs",
+  "scripts/notion-live-check.mjs",
+  "scripts/rebrand-site.mjs",
   "scripts/publisher/image-prep.mjs",
   "scripts/publisher/markdown-to-notion.mjs",
   "scripts/publisher/publish.mjs",
@@ -207,6 +211,7 @@ const smokeCheckModuleSources = [
   read("scripts/smoke-check/spa-router.mjs"),
   read("scripts/smoke-check/tooling.mjs"),
   read("scripts/smoke-check/publisher.mjs"),
+  read("scripts/smoke-check/onboarding.mjs"),
 ];
 const visualRegressionJs = read("scripts/visual-regression.mjs");
 const apiNotionJs = read("api/notion.js");
@@ -231,6 +236,7 @@ const serverRenderServiceJs = read("server/render-service.js");
 const serverNotionJs = read("server/notion-server.js");
 await runToolingChecks({ assert });
 await runPublisherChecks({ assert });
+await runOnboardingChecks({ assert });
 const notionContentSharedHelpers = loadCommonJsModule("js/notion-content-shared.js");
 const notionContentUtilsHelpers = loadCommonJsModule("js/notion-content-utils.js");
 const notionContentUrlHelpers = loadCommonJsModule("js/notion-content-url.js");
@@ -2952,6 +2958,7 @@ await runPublicContentAndNotionChecks({
   createJsonResponse,
   expectIncludes,
   expectNotIncludes,
+  featuredCategoryName,
   loadCommonJsModule,
   publicContentHelpers,
   publicContentJs,

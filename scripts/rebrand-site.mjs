@@ -1,0 +1,204 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const DEFAULT_CONFIG_PATH = path.join(rootDir, "site.config.json");
+const MAX_SITE_NAME_LENGTH = 80;
+const MAX_FEATURED_NAME_LENGTH = 32;
+
+function isMainModule(importMetaUrl) {
+  if (!process.argv[1]) return false;
+  const invoked = path.resolve(process.argv[1]);
+  const current = path.resolve(fileURLToPath(importMetaUrl));
+  return process.platform === "win32"
+    ? invoked.toLowerCase() === current.toLowerCase()
+    : invoked === current;
+}
+
+export function normalizeSiteOrigin(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) {
+    throw new Error("siteUrl must be a non-empty http:// or https:// URL");
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (error) {
+    throw new Error(`Invalid siteUrl: ${trimmed}`, { cause: error });
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`siteUrl must use http:// or https:// (got ${parsed.protocol})`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("siteUrl must not include embedded credentials");
+  }
+  return parsed.origin;
+}
+
+export function normalizeBrandLabel(rawValue, { fieldName, maxLength }) {
+  const cleaned = String(rawValue || "").trim();
+  if (!cleaned) {
+    throw new Error(`${fieldName} must be non-empty`);
+  }
+  if (cleaned.length > maxLength) {
+    throw new Error(`${fieldName} must be at most ${maxLength} characters`);
+  }
+  if (/[\p{Cc}<>]/u.test(cleaned)) {
+    throw new Error(`${fieldName} must not contain control characters or angle brackets`);
+  }
+  return cleaned;
+}
+
+export function buildRebrandedConfig(currentConfig, {
+  siteName = "",
+  siteUrl = "",
+  featuredCategory = "",
+} = {}) {
+  const nextConfig = structuredClone(currentConfig || {});
+  const previous = {
+    siteName: nextConfig.siteName || "",
+    siteUrl: nextConfig.siteUrl || "",
+    featuredCategory: nextConfig.categoryNavigation?.featured?.name || "",
+  };
+
+  if (String(siteName).trim()) {
+    nextConfig.siteName = normalizeBrandLabel(siteName, {
+      fieldName: "siteName",
+      maxLength: MAX_SITE_NAME_LENGTH,
+    });
+  }
+  if (String(siteUrl).trim()) {
+    nextConfig.siteUrl = normalizeSiteOrigin(siteUrl);
+  }
+
+  const trimmedFeatured = String(featuredCategory || "").trim();
+  if (trimmedFeatured) {
+    const normalizedFeatured = normalizeBrandLabel(trimmedFeatured, {
+      fieldName: "featuredCategory",
+      maxLength: MAX_FEATURED_NAME_LENGTH,
+    });
+    nextConfig.categoryNavigation = nextConfig.categoryNavigation || {};
+    const prevFeaturedName = nextConfig.categoryNavigation.featured?.name || "";
+    nextConfig.categoryNavigation.featured = {
+      ...(nextConfig.categoryNavigation.featured || {}),
+      name: normalizedFeatured,
+      label: normalizedFeatured,
+    };
+
+    const existingOrder = Array.isArray(nextConfig.categoryNavigation.order)
+      ? nextConfig.categoryNavigation.order
+      : [];
+    const replacedOrder = existingOrder.map((item) => (
+      item === prevFeaturedName ? normalizedFeatured : item
+    ));
+    if (!replacedOrder.includes(normalizedFeatured)) {
+      replacedOrder.unshift(normalizedFeatured);
+    }
+    nextConfig.categoryNavigation.order = [...new Set(replacedOrder)];
+  }
+
+  const next = {
+    siteName: nextConfig.siteName || "",
+    siteUrl: nextConfig.siteUrl || "",
+    featuredCategory: nextConfig.categoryNavigation?.featured?.name || "",
+  };
+  const changed = JSON.stringify(currentConfig) !== JSON.stringify(nextConfig);
+  return { nextConfig, changed, previous, next };
+}
+
+export function parseArgs(argv, env = process.env) {
+  const args = {
+    name: String(env.SITE_NAME || "").trim(),
+    url: String(env.SITE_URL || "").trim(),
+    featured: String(env.FEATURED_CATEGORY || "").trim(),
+    configPath: DEFAULT_CONFIG_PATH,
+    dryRun: false,
+    sync: true,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === "--name" && argv[i + 1] !== undefined) {
+      args.name = argv[++i];
+    } else if (token === "--url" && argv[i + 1] !== undefined) {
+      args.url = argv[++i];
+    } else if (token === "--featured" && argv[i + 1] !== undefined) {
+      args.featured = argv[++i];
+    } else if (token === "--config" && argv[i + 1] !== undefined) {
+      args.configPath = path.resolve(argv[++i]);
+    } else if (token === "--dry-run") {
+      args.dryRun = true;
+    } else if (token === "--no-sync") {
+      args.sync = false;
+    }
+  }
+  return args;
+}
+
+function runAssetSync(cwd) {
+  const scripts = [
+    path.join(rootDir, "scripts", "build-mobile-fallbacks.mjs"),
+    path.join(rootDir, "scripts", "inject-site-meta.mjs"),
+    path.join(rootDir, "scripts", "stamp-asset-version.mjs"),
+  ];
+  for (const scriptPath of scripts) {
+    execFileSync(process.execPath, [scriptPath], {
+      cwd,
+      stdio: "inherit",
+    });
+  }
+}
+
+async function runCli() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.name && !args.url && !args.featured) {
+    console.error(
+      "Usage: node scripts/rebrand-site.mjs --name \"My Blog\" --url \"https://blog.example.com\" [--featured \"精选\"] [--dry-run] [--no-sync]",
+    );
+    process.exit(1);
+  }
+
+  const raw = await fs.readFile(args.configPath, "utf8");
+  const currentConfig = JSON.parse(raw);
+  const { nextConfig, changed, previous, next } = buildRebrandedConfig(currentConfig, {
+    siteName: args.name,
+    siteUrl: args.url,
+    featuredCategory: args.featured,
+  });
+
+  if (args.dryRun) {
+    console.log(JSON.stringify({
+      mode: "dry-run",
+      configPath: args.configPath,
+      changed,
+      previous,
+      next,
+    }, null, 2));
+    return;
+  }
+
+  if (changed) {
+    await fs.writeFile(args.configPath, `${JSON.stringify(nextConfig, null, 2)}\n`, "utf8");
+  }
+
+  let synced = false;
+  if (args.sync) {
+    runAssetSync(path.dirname(args.configPath));
+    synced = true;
+  }
+
+  console.log(JSON.stringify({
+    mode: "applied",
+    configPath: args.configPath,
+    changed,
+    synced,
+    previous,
+    next,
+  }, null, 2));
+}
+
+if (isMainModule(import.meta.url)) {
+  await runCli();
+}

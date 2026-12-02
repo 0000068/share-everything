@@ -5,6 +5,7 @@ export async function runPublicContentAndNotionChecks(context) {
     createJsonResponse,
     expectIncludes,
     expectNotIncludes,
+    featuredCategoryName,
     loadCommonJsModule,
     publicContentHelpers,
     publicContentJs,
@@ -643,7 +644,7 @@ const dynamicPublicCategories = serverNotionHelpers.buildPublicCategories({
 });
 assert.equal(
   JSON.stringify(dynamicPublicCategories.map((category) => category.name)),
-  JSON.stringify(["全部", "精选", "AI", "读书", "项目记录"]),
+  JSON.stringify(["全部", featuredCategoryName, "AI", "读书", "项目记录"]),
   "server notion layer should build category navigation from Notion select options plus used post categories while pinning featured",
 );
 assert.equal(
@@ -924,7 +925,7 @@ assert.equal(
 );
 assert.equal(
   JSON.stringify(firstCachedQuery.categories.map((category) => category.name)),
-  JSON.stringify(["全部", "精选", "Tech", "AI"]),
+  JSON.stringify(["全部", featuredCategoryName, "Tech", "AI"]),
   "server notion layer should include Notion select options in public list category navigation",
 );
 assert.equal(

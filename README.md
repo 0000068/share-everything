@@ -64,8 +64,8 @@
 
 ### 第 1 步：准备 Notion 文章数据库（1 分钟）
 
-1. 在 Notion 中新建一个**专门存放公开博客文章**的数据库（Table / Database）。
-2. 最小可用结构只需要保留默认的 **`Name`（Title）** 列就能直接运行；推荐按需补充下面这些列（中英文列名均自动识别）：
+- **方式 A（推荐，10 秒导入模板）**：下载仓库内置模板 [docs/notion-blog-template.csv](docs/notion-blog-template.csv) → 在 Notion 左侧边栏点击 **Import → CSV** 导入即可直接生成完整数据库与 2 篇示例文章；导入后只需确认 `Category` 列类型为 **Select**、`Tags` 为 **Multi-select**、`Date` 为 **Date**。
+- **方式 B（手动新建）**：在 Notion 中新建一个**专门存放公开博客文章**的数据库（Table / Database）。最小可用结构只需要保留默认的 **`Name`（Title）** 列就能直接运行；推荐按需补充下面这些列（中英文列名均自动识别）：
 
 | 用途 | 自动识别的列名（任选其一） | 属性类型 | 是否必须 | 说明 |
 | --- | --- | --- | :---: | --- |
@@ -105,9 +105,10 @@
 
 点击 **Deploy** 即可部署。正文和封面代理使用本站相对地址。公开发布前请用下一步设置自己的主域，使 canonical、分享卡片和 sitemap 指向你的站点。
 
-> **改回自己的品牌与域名**：
-> - 快速方式：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
-> - 完整方式（推荐）：修改仓库根目录 [site.config.json](site.config.json) 中的 `siteName` 与 `siteUrl`，执行一次 `npm run assets:sync` 后提交推送，Vercel 会自动重新部署并同步更新静态页（`index.html` / `blog.html`）标题、OG 卡片、`manifest.webmanifest`、文章 SSR 与 sitemap。
+> **改回自己的品牌与域名（3 种方式任选其一）**：
+> - **方式 A（零本地环境，推荐）**：进入你 Fork 后的 GitHub 仓库 → **Actions** → **Rebrand Site** → **Run workflow**，填写你的博客名称与域名后运行，工作流会自动更新 [site.config.json](site.config.json)、同步静态页标题/OG/manifest 与资源指纹，并在通过 `npm run check` 与 `npm run build` 后自动提交 PR（或直推分支）触发 Vercel 重新部署；
+> - **方式 B（仅改线上域名）**：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
+> - **方式 C（本地命令行）**：运行 `npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"`（或手动修改 [site.config.json](site.config.json) 后执行 `npm run assets:sync`），提交推送即可同步更新所有静态页（`index.html` / `blog.html`）、`manifest.webmanifest`、文章 SSR 与 sitemap。
 
 ---
 
@@ -246,13 +247,20 @@ npm.cmd ci
 Copy-Item .env.example .env
 ```
 
-在 `.env` 中填入 `NOTION_TOKEN` 和 `NOTION_DATABASE_ID`，然后启动本地开发服务：
+在 `.env`（或 `.env.local`）中填入 `NOTION_TOKEN` 和 `NOTION_DATABASE_ID`，可先跑一次联调自检确认令牌权限、数据库 ID 格式与 6 列 Schema 类型完全匹配，再启动本地开发服务：
 
 ```bash
-npm run dev       # Windows PowerShell 使用: npm.cmd run dev
+npm run notion:live-check   # 检查 Notion 连通性、列名/类型匹配并输出精准排障建议
+npm run dev                 # Windows PowerShell 使用: npm.cmd run dev
 ```
 
-浏览器访问 `http://127.0.0.1:4173`（按 `Ctrl+C` 停止服务）。
+浏览器访问 `http://127.0.0.1:4173`（按 `Ctrl+C` 停止服务）。如需本地一键替换品牌名与域名，也可运行：
+
+```bash
+npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"
+```
+
+> **可选：本地 Markdown + Cloudflare R2 永久图床发布工具链**：仓库同时提供零新增依赖的本地发布脚本（`scripts/publisher/publish.mjs`），支持本地 `sharp` 转 WebP（自动剥离 EXIF/GPS、按 SHA-256 寻址）、Markdown 转 Notion 原生块与 `--dry-run` 预演；相关可选环境变量见 [.env.example](.env.example)。
 
 ### 2. 资源同步与质量门禁
 

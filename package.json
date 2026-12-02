@@ -27,6 +27,7 @@
     "meta:inject": "node scripts/inject-site-meta.mjs",
     "mobile:fallbacks": "node scripts/build-mobile-fallbacks.mjs",
     "notion:live-check": "node scripts/notion-live-check.mjs",
+    "site:rebrand": "node scripts/rebrand-site.mjs",
     "test": "npm run check",
     "verify": "npm run verify:release",
     "visual:approve": "node scripts/visual-baselines/approve.mjs",
