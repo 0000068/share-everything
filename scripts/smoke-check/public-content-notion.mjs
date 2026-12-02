@@ -642,9 +642,19 @@ const dynamicPublicCategories = serverNotionHelpers.buildPublicCategories({
     { category: "项目记录" },
   ],
 });
+function dedupeCategoryNames(names) {
+  const seen = new Set();
+  return names.filter((name) => {
+    const key = String(name || "").trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 assert.equal(
   JSON.stringify(dynamicPublicCategories.map((category) => category.name)),
-  JSON.stringify(["全部", featuredCategoryName, "AI", "读书", "项目记录"]),
+  JSON.stringify(dedupeCategoryNames(["全部", featuredCategoryName, "AI", "读书", "项目记录"])),
   "server notion layer should build category navigation from Notion select options plus used post categories while pinning featured",
 );
 assert.equal(
@@ -925,7 +935,7 @@ assert.equal(
 );
 assert.equal(
   JSON.stringify(firstCachedQuery.categories.map((category) => category.name)),
-  JSON.stringify(["全部", featuredCategoryName, "Tech", "AI"]),
+  JSON.stringify(dedupeCategoryNames(["全部", featuredCategoryName, "Tech", "AI"])),
   "server notion layer should include Notion select options in public list category navigation",
 );
 assert.equal(

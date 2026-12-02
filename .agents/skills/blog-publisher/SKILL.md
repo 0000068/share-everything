@@ -64,12 +64,15 @@ Show the user:
 Wait for the user's explicit go-ahead.
 
 ### Step 4: Upload to R2 & Publish to Notion
-After explicit user approval:
-1. Upload each prepared WebP from `tmp/publisher-assets/images/v1/<sha256>.webp` to Cloudflare R2 (`PUT /accounts/{account_id}/r2/buckets/{bucket}/objects/{key}` with `Content-Type: image/webp` and `Cache-Control: public, max-age=31536000, immutable`) — either via the Cloudflare MCP `execute` tool (reading base64/bytes from the prepared WebP) or via `CLOUDFLARE_R2_API_TOKEN` in `.env.local`.
-2. Write the uploaded URL map (`{ "<localRef>": "https://<R2_PUBLIC_ORIGIN>/images/v1/<sha256>.webp" }`) to `tmp/publisher-assets/image-map.json`.
-3. Run:
-   ```powershell
-   node scripts/publisher/publish.mjs --file tmp/drafts/<slug>.md --image-map tmp/publisher-assets/image-map.json --publish
-   ```
-   (This verifies every uploaded image returns HTTP `200` `image/webp` **after** upload, creates the Notion page atomically with up to 100 initial blocks + cover + properties, and saves the idempotency receipt in `tmp/publisher-state.json`.)
-4. Return the live article URL (`/posts/<pageId>`) and Notion URL to the user.
+After explicit user approval, choose the upload path:
+- **Path A (Cloudflare MCP — default in Antigravity)**:
+  1. Upload each prepared WebP from `tmp/publisher-assets/images/v1/<sha256>.webp` to Cloudflare R2 (`PUT /accounts/{account_id}/r2/buckets/{bucket}/objects/{key}` with `Content-Type: image/webp` and `Cache-Control: public, max-age=31536000, immutable`).
+  2. Write the uploaded URL map (`{ "<localRef>": "<R2_PUBLIC_ORIGIN>/images/v1/<sha256>.webp" }`, where `<R2_PUBLIC_ORIGIN>` already includes `https://`) to `tmp/publisher-assets/image-map.json`.
+  3. Run:
+     ```powershell
+     node scripts/publisher/publish.mjs --file tmp/drafts/<slug>.md --image-map tmp/publisher-assets/image-map.json --publish
+     ```
+- **Path B (Direct Cloudflare API token in `.env.local`)**:
+  - When `CLOUDFLARE_R2_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `R2_BUCKET_NAME` are configured in `.env.local`, omit `--image-map` and run `node scripts/publisher/publish.mjs --file tmp/drafts/<slug>.md --publish` directly.
+
+In both paths, `publish.mjs` verifies every image returns HTTP `200` `image/*` (falling back to ranged `GET` on `405`; pass `--skip-image-verify` only if an external host blocks automated checks), creates the Notion page atomically with up to 100 initial blocks + cover + properties (rolling back via archive if appending extra batches fails), and records the idempotency receipt in `tmp/publisher-state.json`. Return the live article URL (`/posts/<pageId>`) and Notion URL to the user.

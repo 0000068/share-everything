@@ -7,6 +7,8 @@ const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DEFAULT_CONFIG_PATH = path.join(rootDir, "site.config.json");
 const MAX_SITE_NAME_LENGTH = 80;
 const MAX_FEATURED_NAME_LENGTH = 32;
+const RECOMMENDED_MOBILE_TITLE_UNITS = 18;
+const RESERVED_CATEGORY_NAMES = new Set(["全部", "收藏"]);
 
 function isMainModule(importMetaUrl) {
   if (!process.argv[1]) return false;
@@ -15,6 +17,20 @@ function isMainModule(importMetaUrl) {
   return process.platform === "win32"
     ? invoked.toLowerCase() === current.toLowerCase()
     : invoked === current;
+}
+
+function isSamePath(left, right) {
+  const a = path.resolve(left);
+  const b = path.resolve(right);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function estimateTitleDisplayUnits(label) {
+  let units = 0;
+  for (const ch of String(label || "")) {
+    units += /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1.8 : 1;
+  }
+  return units;
 }
 
 export function normalizeSiteOrigin(rawUrl) {
@@ -62,12 +78,18 @@ export function buildRebrandedConfig(currentConfig, {
     siteUrl: nextConfig.siteUrl || "",
     featuredCategory: nextConfig.categoryNavigation?.featured?.name || "",
   };
+  const warnings = [];
 
   if (String(siteName).trim()) {
     nextConfig.siteName = normalizeBrandLabel(siteName, {
       fieldName: "siteName",
       maxLength: MAX_SITE_NAME_LENGTH,
     });
+    if (estimateTitleDisplayUnits(nextConfig.siteName) > RECOMMENDED_MOBILE_TITLE_UNITS) {
+      warnings.push(
+        `siteName "${nextConfig.siteName}" may overflow the single-line 390px mobile hero title; prefer <=18 Latin or <=10 CJK characters (or adjust .hero-title CSS).`,
+      );
+    }
   }
   if (String(siteUrl).trim()) {
     nextConfig.siteUrl = normalizeSiteOrigin(siteUrl);
@@ -79,6 +101,9 @@ export function buildRebrandedConfig(currentConfig, {
       fieldName: "featuredCategory",
       maxLength: MAX_FEATURED_NAME_LENGTH,
     });
+    if (RESERVED_CATEGORY_NAMES.has(normalizedFeatured)) {
+      throw new Error(`featuredCategory cannot use reserved navigation name: ${normalizedFeatured}`);
+    }
     nextConfig.categoryNavigation = nextConfig.categoryNavigation || {};
     const prevFeaturedName = nextConfig.categoryNavigation.featured?.name || "";
     nextConfig.categoryNavigation.featured = {
@@ -105,39 +130,53 @@ export function buildRebrandedConfig(currentConfig, {
     featuredCategory: nextConfig.categoryNavigation?.featured?.name || "",
   };
   const changed = JSON.stringify(currentConfig) !== JSON.stringify(nextConfig);
-  return { nextConfig, changed, previous, next };
+  return { nextConfig, changed, previous, next, warnings };
 }
 
 export function parseArgs(argv, env = process.env) {
   const args = {
-    name: String(env.SITE_NAME || "").trim(),
-    url: String(env.SITE_URL || "").trim(),
-    featured: String(env.FEATURED_CATEGORY || "").trim(),
+    name: "",
+    url: "",
+    featured: "",
     configPath: DEFAULT_CONFIG_PATH,
     dryRun: false,
     sync: true,
+    fromEnv: false,
   };
+  let hasExplicitBrandFlag = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === "--name" && argv[i + 1] !== undefined) {
       args.name = argv[++i];
+      hasExplicitBrandFlag = true;
     } else if (token === "--url" && argv[i + 1] !== undefined) {
       args.url = argv[++i];
+      hasExplicitBrandFlag = true;
     } else if (token === "--featured" && argv[i + 1] !== undefined) {
       args.featured = argv[++i];
+      hasExplicitBrandFlag = true;
     } else if (token === "--config" && argv[i + 1] !== undefined) {
       args.configPath = path.resolve(argv[++i]);
+    } else if (token === "--from-env") {
+      args.fromEnv = true;
     } else if (token === "--dry-run") {
       args.dryRun = true;
     } else if (token === "--no-sync") {
       args.sync = false;
     }
   }
+
+  if (args.fromEnv || !hasExplicitBrandFlag) {
+    if (!args.name && env.SITE_NAME) args.name = String(env.SITE_NAME).trim();
+    if (!args.url && env.SITE_URL) args.url = String(env.SITE_URL).trim();
+    if (!args.featured && env.FEATURED_CATEGORY) args.featured = String(env.FEATURED_CATEGORY).trim();
+  }
+
   return args;
 }
 
-function runAssetSync(cwd) {
+function runAssetSync() {
   const scripts = [
     path.join(rootDir, "scripts", "build-mobile-fallbacks.mjs"),
     path.join(rootDir, "scripts", "inject-site-meta.mjs"),
@@ -145,7 +184,7 @@ function runAssetSync(cwd) {
   ];
   for (const scriptPath of scripts) {
     execFileSync(process.execPath, [scriptPath], {
-      cwd,
+      cwd: rootDir,
       stdio: "inherit",
     });
   }
@@ -160,9 +199,13 @@ async function runCli() {
     process.exit(1);
   }
 
+  if (!args.dryRun && args.sync && !isSamePath(args.configPath, DEFAULT_CONFIG_PATH)) {
+    throw new Error("Pass --no-sync when using --config outside the repository root so repo assets are not mutated.");
+  }
+
   const raw = await fs.readFile(args.configPath, "utf8");
   const currentConfig = JSON.parse(raw);
-  const { nextConfig, changed, previous, next } = buildRebrandedConfig(currentConfig, {
+  const { nextConfig, changed, previous, next, warnings } = buildRebrandedConfig(currentConfig, {
     siteName: args.name,
     siteUrl: args.url,
     featuredCategory: args.featured,
@@ -175,6 +218,7 @@ async function runCli() {
       changed,
       previous,
       next,
+      warnings,
     }, null, 2));
     return;
   }
@@ -185,7 +229,7 @@ async function runCli() {
 
   let synced = false;
   if (args.sync) {
-    runAssetSync(path.dirname(args.configPath));
+    runAssetSync();
     synced = true;
   }
 
@@ -196,6 +240,7 @@ async function runCli() {
     synced,
     previous,
     next,
+    warnings,
   }, null, 2));
 }
 

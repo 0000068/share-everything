@@ -201,6 +201,9 @@ function assertCondition(condition, message) {
 }
 
 async function runLiveCheck() {
+  await loadDotEnvFile(path.join(rootDir, ".env.local"));
+  await loadDotEnvFile(path.join(rootDir, ".env"));
+
   const strict = process.env.NOTION_LIVE_STRICT === "1";
 
   const failOrSkip = (message) => {
@@ -211,9 +214,6 @@ async function runLiveCheck() {
     }
     console.log(`${message} Skipping because NOTION_LIVE_STRICT is not set.`);
   };
-
-  await loadDotEnvFile(path.join(rootDir, ".env.local"));
-  await loadDotEnvFile(path.join(rootDir, ".env"));
 
   if (!process.env.NOTION_TOKEN || !process.env.NOTION_DATABASE_ID) {
     failOrSkip("Notion live check requires NOTION_TOKEN and NOTION_DATABASE_ID (in shell env, .env.local, or .env).");
@@ -272,6 +272,11 @@ async function runLiveCheck() {
     }
 
     const warnings = [];
+    if (schema.missingRequired.length > 0) {
+      warnings.push(
+        `缺少必须列：${schema.missingRequired.map((item) => `${item.suggestedName} (${item.suggestedType})`).join(", ")}`,
+      );
+    }
     if (schema.typeMismatches.length > 0) {
       warnings.push(...schema.typeMismatches.map((item) => item.hint));
     }
@@ -287,6 +292,7 @@ async function runLiveCheck() {
       fetchedPostDetail,
       schema: {
         matched: schema.matched,
+        missingRequired: schema.missingRequired.map((item) => `${item.suggestedName} (${item.suggestedType})`),
         missingOptional: schema.missingOptional.map((item) => `${item.suggestedName} (${item.suggestedType})`),
         typeMismatches: schema.typeMismatches,
       },

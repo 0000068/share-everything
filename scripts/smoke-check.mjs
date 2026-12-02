@@ -27,6 +27,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeExpectedAssetVersion } from "./lib/asset-fingerprint.mjs";
+import { escapeHtmlAttribute } from "./lib/html-escape.mjs";
 import { VISUAL_SCENARIO_NAMES } from "./lib/visual-scenarios.mjs";
 
 const smokeRequire = createRequire(import.meta.url);
@@ -558,8 +559,9 @@ expectIncludes(blogHtml, 'href="/"', "blog.html should point the home action to 
 expectIncludes(postHtml, 'href="/"', "post.html should point the home action to the canonical root route");
 expectIncludes(indexHtml, 'href="/blog.html#bookmarks"', "index.html should keep bookmark navigation on a hash-only route");
 expectIncludes(indexHtml, 'id="ctaHome" href="/blog.html" aria-label="总览"', "index hero overview CTA should expose an accessible name");
-expectIncludes(indexHtml, `id="ctaStart" href="${featuredCategoryHref}" aria-label="${featuredCategoryName}"`, "index hero featured CTA should expose an accessible name from site.config.json");
-expectIncludes(indexHtml, `<span class="btn-tooltip">${featuredCategoryName}</span>`, "index hero featured CTA tooltip should follow site.config.json");
+const escapedFeaturedCategoryName = escapeHtmlAttribute(featuredCategoryName);
+expectIncludes(indexHtml, `id="ctaStart" href="${featuredCategoryHref}" aria-label="${escapedFeaturedCategoryName}"`, "index hero featured CTA should expose an accessible name from site.config.json");
+expectIncludes(indexHtml, `<span class="btn-tooltip">${escapedFeaturedCategoryName}</span>`, "index hero featured CTA tooltip should follow site.config.json");
 expectIncludes(indexHtml, 'id="ctaWiki" href="/blog.html#bookmarks" rel="nofollow" aria-label="收藏"', "index hero bookmark CTA should expose an accessible name");
 expectIncludes(blogHtml, 'href="/blog.html#bookmarks"', "blog.html should keep bookmark navigation on a hash-only route");
 expectIncludes(postHtml, 'href="/blog.html#bookmarks"', "post.html should keep bookmark navigation on a hash-only route");

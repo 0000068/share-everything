@@ -11,30 +11,35 @@ import {
   buildRebrandedConfig,
   normalizeBrandLabel,
   normalizeSiteOrigin,
+  parseArgs as parseRebrandArgs,
 } from "../rebrand-site.mjs";
 import { checkSiteBrand } from "./site-brand.mjs";
 
-export async function runOnboardingChecks({ assert }) {
-  // 1. inspectDatabaseIdInput diagnostics
-  const compactValid = inspectDatabaseIdInput("32485b780a2580eaa67ecf051676d693");
-  assert.equal(compactValid.valid, true, "32-char hex Notion database ID should be valid");
-  assert.equal(compactValid.normalizedId, "32485b780a2580eaa67ecf051676d693");
+const SYNTHETIC_DB_ID = "a1b2c3d4e5f67890a1b2c3d4e5f67890";
+const SYNTHETIC_DB_UUID = "a1b2c3d4-e5f6-7890-a1b2-c3d4e5f67890";
+const SYNTHETIC_VIEW_ID = "11112222333344445555666677778888";
 
-  const uuidValid = inspectDatabaseIdInput("32485b78-0a25-80ea-a67e-cf051676d693");
+export async function runOnboardingChecks({ assert }) {
+  // 1. inspectDatabaseIdInput diagnostics (strictly synthetic IDs)
+  const compactValid = inspectDatabaseIdInput(SYNTHETIC_DB_ID);
+  assert.equal(compactValid.valid, true, "32-char hex Notion database ID should be valid");
+  assert.equal(compactValid.normalizedId, SYNTHETIC_DB_ID);
+
+  const uuidValid = inspectDatabaseIdInput(SYNTHETIC_DB_UUID);
   assert.equal(uuidValid.valid, true, "dashed UUID Notion database ID should be valid");
-  assert.equal(uuidValid.normalizedId, "32485b780a2580eaa67ecf051676d693");
+  assert.equal(uuidValid.normalizedId, SYNTHETIC_DB_ID);
 
   const appUrlInvalid = inspectDatabaseIdInput(
-    "https://app.notion.com/p/32485b780a2580eaa67ecf051676d693?v=32485b780a2580baa3dc000cf1e2dab4&source=copy_link",
+    `https://app.notion.com/p/${SYNTHETIC_DB_ID}?v=${SYNTHETIC_VIEW_ID}&source=copy_link`,
   );
   assert.equal(appUrlInvalid.valid, false, "full Notion URL should be flagged as invalid database ID");
   assert.equal(appUrlInvalid.looksLikeUrl, true, "full Notion URL should be recognized as URL");
   assert.equal(
     appUrlInvalid.extractedId,
-    "32485b780a2580eaa67ecf051676d693",
+    SYNTHETIC_DB_ID,
     "URL diagnostic should extract exact 32-char ID before ?v=",
   );
-  assert.ok(appUrlInvalid.hint.includes("32485b780a2580eaa67ecf051676d693"), "hint should guide user to the exact extracted ID");
+  assert.ok(appUrlInvalid.hint.includes(SYNTHETIC_DB_ID), "hint should guide user to the exact extracted ID");
 
   const shortInvalid = inspectDatabaseIdInput("not-a-valid-id");
   assert.equal(shortInvalid.valid, false, "malformed ID should be rejected");
@@ -84,14 +89,14 @@ export async function runOnboardingChecks({ assert }) {
   // 3. diagnoseNotionError actionable hints
   const hints404 = diagnoseNotionError(
     { status: 404, notionCode: "object_not_found", message: "Could not find database" },
-    { token: "ntn_example", databaseId: "32485b780a2580eaa67ecf051676d693" },
+    { token: "ntn_example", databaseId: SYNTHETIC_DB_ID },
   );
   assert.ok(hints404.some((line) => line.includes("Connections")), "404 diagnostic should remind user to connect Integration");
   assert.ok(hints404.some((line) => line.includes("Client ID")), "404 diagnostic should warn against pasting Client ID");
 
   const hints401 = diagnoseNotionError(
     { status: 401, notionCode: "unauthorized", message: "API token is invalid" },
-    { token: "bad_prefix_value", databaseId: "32485b780a2580eaa67ecf051676d693" },
+    { token: "bad_prefix_value", databaseId: SYNTHETIC_DB_ID },
   );
   assert.ok(hints401.some((line) => line.includes("ntn_")), "token prefix hint should trigger for non-ntn/secret tokens");
   assert.ok(hints401.some((line) => line.includes("401")), "401 diagnostic should explain invalid token causes");
@@ -99,13 +104,46 @@ export async function runOnboardingChecks({ assert }) {
   const hints403 = diagnoseNotionError({ status: 403, notionCode: "restricted_resource" });
   assert.ok(hints403.some((line) => line.includes("Read content")), "403 diagnostic should point to Read content capability");
 
-  // 4. rebrand-site pure helpers
+  // 4. rebrand-site pure helpers & guardrails
   assert.equal(normalizeSiteOrigin("https://blog.example.com/posts/?a=1#top"), "https://blog.example.com");
   assert.throws(() => normalizeSiteOrigin("ftp://example.com"), /must use http:\/\/ or https:\/\//);
   assert.throws(() => normalizeSiteOrigin("https://user:pass@example.com"), /embedded credentials/);
   assert.throws(() => normalizeBrandLabel("Bad <script>", { fieldName: "siteName", maxLength: 80 }), /angle brackets/);
 
   const baseConfig = JSON.parse(fs.readFileSync("site.config.json", "utf8"));
+  assert.throws(
+    () => buildRebrandedConfig(baseConfig, { featuredCategory: "全部" }),
+    /reserved navigation name/,
+    "rebrand-site must reject reserved category name '全部'",
+  );
+  assert.throws(
+    () => buildRebrandedConfig(baseConfig, { featuredCategory: "收藏" }),
+    /reserved navigation name/,
+    "rebrand-site must reject reserved category name '收藏'",
+  );
+
+  const longTitleResult = buildRebrandedConfig(baseConfig, {
+    siteName: "Alice's Very Long Engineering Blog",
+  });
+  assert.ok(
+    longTitleResult.warnings.some((w) => w.includes("390px mobile hero title")),
+    "rebrand-site should warn when siteName may overflow mobile single-line hero title",
+  );
+
+  // parseArgs must not leak ambient SITE_URL when explicit CLI brand flag is provided without --from-env
+  const explicitNameOnly = parseRebrandArgs(["--name", "Only Name"], { SITE_URL: "https://ambient.example.com" });
+  assert.equal(explicitNameOnly.name, "Only Name");
+  assert.equal(explicitNameOnly.url, "", "explicit CLI --name must not pull ambient SITE_URL from shell env");
+
+  const fromEnvArgs = parseRebrandArgs(["--from-env"], {
+    SITE_NAME: "Env Blog",
+    SITE_URL: "https://env.example.com",
+    FEATURED_CATEGORY: "推荐",
+  });
+  assert.equal(fromEnvArgs.name, "Env Blog");
+  assert.equal(fromEnvArgs.url, "https://env.example.com");
+  assert.equal(fromEnvArgs.featured, "推荐");
+
   const rebrandResult = buildRebrandedConfig(baseConfig, {
     siteName: "Alice Notes",
     siteUrl: "https://alice.example.com/",
@@ -134,6 +172,22 @@ export async function runOnboardingChecks({ assert }) {
     fs.mkdirSync(path.join(rebrandFixtureRoot, "js"));
     fs.copyFileSync("js/app.js", path.join(rebrandFixtureRoot, "js/app.js"));
 
+    // Guard: external --config without --no-sync must fail closed instead of mutating repo root
+    assert.throws(
+      () => execFileSync(
+        process.execPath,
+        [
+          path.resolve("scripts/rebrand-site.mjs"),
+          "--name",
+          "Alice Notes",
+          "--config",
+          path.join(rebrandFixtureRoot, "site.config.json"),
+        ],
+        { stdio: "pipe", timeout: 10_000 },
+      ),
+      "external --config without --no-sync must fail closed",
+    );
+
     const cliOut = execFileSync(
       process.execPath,
       [
@@ -143,7 +197,7 @@ export async function runOnboardingChecks({ assert }) {
         "--url",
         "https://alice.example.com/custom-path/",
         "--featured",
-        "推荐",
+        "Q&A",
         "--no-sync",
         "--config",
         path.join(rebrandFixtureRoot, "site.config.json"),
@@ -174,8 +228,9 @@ export async function runOnboardingChecks({ assert }) {
     });
     assert.ok(rebrandedIndex.includes('href="https://alice.example.com/"'), "rebranded index canonical should point to new origin");
     assert.ok(
-      rebrandedIndex.includes(`/blog.html?category=${encodeURIComponent("推荐")}`),
-      "rebranded home featured CTA should follow updated featured category",
+      rebrandedIndex.includes(`/blog.html?category=${encodeURIComponent("Q&A")}`)
+      && rebrandedIndex.includes('aria-label="Q&amp;A"'),
+      "rebranded home featured CTA should properly escape HTML-special featured category names",
     );
   } finally {
     fs.rmSync(rebrandFixtureRoot, { recursive: true, force: true });
@@ -189,10 +244,14 @@ export async function runOnboardingChecks({ assert }) {
     "rebrand workflow should pin checkout action by full commit SHA",
   );
   assert.ok(
+    rebrandWorkflow.includes("persist-credentials: false"),
+    "rebrand workflow should not leave checkout credentials persisted across npm ci",
+  );
+  assert.ok(
     rebrandWorkflow.includes("actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0"),
     "rebrand workflow should pin setup-node action by full commit SHA",
   );
-  assert.ok(rebrandWorkflow.includes("node scripts/rebrand-site.mjs"), "rebrand workflow should invoke rebrand-site CLI");
+  assert.ok(rebrandWorkflow.includes("node scripts/rebrand-site.mjs --from-env"), "rebrand workflow should invoke rebrand-site CLI with --from-env");
   assert.ok(rebrandWorkflow.includes("npm run check"), "rebrand workflow should verify npm run check before committing");
   assert.ok(rebrandWorkflow.includes("npm run build"), "rebrand workflow should verify npm run build before committing");
   // Prevent GitHub Actions script injection: inputs.* must only appear in env mappings, never inside run shell lines

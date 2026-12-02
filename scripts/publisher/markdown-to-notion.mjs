@@ -1,4 +1,8 @@
 const NOTION_TEXT_CHUNK_LIMIT = 1900;
+const NOTION_MAX_RICH_TEXT_ITEMS = 100;
+const NOTION_MAX_EQUATION_LENGTH = 1000;
+const NOTION_MAX_URL_LENGTH = 2000;
+const NOTION_MAX_TABLE_ROWS = 100;
 
 const CALLOUT_ALERTS = Object.freeze({
   NOTE: { icon: "📝", color: "blue_background" },
@@ -39,6 +43,25 @@ const SUPPORTED_NOTION_CODE_LANGUAGES = new Set([
   "scheme", "scss", "shell", "sql", "swift", "toml", "typescript", "vb.net", "verilog", "vhdl",
   "visual basic", "webassembly", "xml", "yaml",
 ]);
+
+const STANDALONE_IMAGE_RE = /^!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/;
+const INLINE_IMAGE_RE = /!\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))\)/g;
+
+function matchOpeningFence(trimmedLine) {
+  const match = /^(`{3,})([^\s`]*)(.*)$/.exec(trimmedLine);
+  if (!match) return null;
+  // CommonMark info strings on backtick fences cannot contain backticks.
+  if (match[3].includes("`")) return null;
+  return {
+    ticks: match[1].length,
+    lang: match[2],
+  };
+}
+
+function isClosingFence(trimmedLine, openingTicks) {
+  const match = /^(`{3,})\s*$/.exec(trimmedLine);
+  return Boolean(match && match[1].length >= openingTicks);
+}
 
 function normalizeCodeLanguage(raw) {
   const key = String(raw || "").trim().toLowerCase();
@@ -110,15 +133,29 @@ export function parseFrontmatter(source) {
   };
 }
 
-function isSafeLinkUrl(rawUrl) {
+function resolveNotionLinkUrl(rawUrl, siteOrigin = "") {
   const trimmed = String(rawUrl || "").trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (!trimmed) return null;
+
+  let candidate = trimmed;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    if (!siteOrigin) return null;
+    try {
+      candidate = new URL(trimmed, siteOrigin).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  if (candidate.length > NOTION_MAX_URL_LENGTH) return null;
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.toString();
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -144,7 +181,16 @@ function createTextSegments(content, annotations = {}, linkUrl = null) {
   return segments;
 }
 
-export function parseInlineRichText(source) {
+function assertRichTextLimit(tokens, contextLabel = "block") {
+  if (tokens.length > NOTION_MAX_RICH_TEXT_ITEMS) {
+    throw new Error(
+      `Notion API allows at most ${NOTION_MAX_RICH_TEXT_ITEMS} rich_text objects per ${contextLabel} (got ${tokens.length}); split into smaller paragraphs.`,
+    );
+  }
+  return tokens;
+}
+
+export function parseInlineRichText(source, { siteOrigin = "" } = {}) {
   const input = String(source || "");
   if (!input) return [];
   const tokens = [];
@@ -175,8 +221,8 @@ export function parseInlineRichText(source) {
       }
     }
 
-    // Inline math: $...$ (single dollar, non-empty, not starting with $$)
-    if (input[index] === "$" && input[index + 1] !== "$") {
+    // Inline math: $...$ (Pandoc/KaTeX rule: no leading/trailing space, no trailing digit like "$5 and $10")
+    if (input[index] === "$" && input[index + 1] !== "$" && input[index + 1] !== " " && input[index + 1] !== "\t") {
       let end = index + 1;
       while (end < input.length) {
         if (input[end] === "\\" && end + 1 < input.length) {
@@ -186,9 +232,20 @@ export function parseInlineRichText(source) {
         if (input[end] === "$") break;
         end += 1;
       }
-      if (end < input.length && end > index + 1 && input[end] === "$") {
+      const nextChar = input[end + 1] || "";
+      if (
+        end < input.length
+        && end > index + 1
+        && input[end] === "$"
+        && input[end - 1] !== " "
+        && input[end - 1] !== "\t"
+        && !/\d/.test(nextChar)
+      ) {
         const expr = input.slice(index + 1, end).trim();
         if (expr) {
+          if (expr.length > NOTION_MAX_EQUATION_LENGTH) {
+            throw new Error(`Inline equation exceeds Notion's ${NOTION_MAX_EQUATION_LENGTH}-character limit (${expr.length} chars).`);
+          }
           flushPlain();
           tokens.push({ type: "equation", equation: { expression: expr } });
           index = end + 1;
@@ -200,11 +257,14 @@ export function parseInlineRichText(source) {
     // Markdown link: [label](url)
     if (input[index] === "[") {
       const linkMatch = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(input.slice(index));
-      if (linkMatch && isSafeLinkUrl(linkMatch[2])) {
-        flushPlain();
-        tokens.push(...createTextSegments(linkMatch[1], {}, linkMatch[2]));
-        index += linkMatch[0].length;
-        continue;
+      if (linkMatch) {
+        const safeUrl = resolveNotionLinkUrl(linkMatch[2], siteOrigin);
+        if (safeUrl) {
+          flushPlain();
+          tokens.push(...createTextSegments(linkMatch[1], {}, safeUrl));
+          index += linkMatch[0].length;
+          continue;
+        }
       }
     }
 
@@ -257,7 +317,7 @@ export function parseInlineRichText(source) {
   }
 
   flushPlain();
-  return tokens;
+  return assertRichTextLimit(tokens);
 }
 
 function splitTableRow(line) {
@@ -276,9 +336,9 @@ function isBlockBoundary(line) {
   const trimmed = line.trim();
   if (!trimmed) return true;
   if (/^#{1,6}\s+/.test(trimmed)) return true;
-  if (/^```/.test(trimmed)) return true;
+  if (matchOpeningFence(trimmed)) return true;
   if (/^\$\$/.test(trimmed)) return true;
-  if (/^!\[[^\]]*\]\((?:<[^>]+>|[^)\s]+)\)\s*$/.test(trimmed)) return true;
+  if (STANDALONE_IMAGE_RE.test(trimmed)) return true;
   if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) return true;
   if (/^>\s?/.test(trimmed)) return true;
   if (/^[-*+]\s+/.test(trimmed)) return true;
@@ -295,26 +355,64 @@ export function extractLocalImageRefs(meta, body) {
   };
   if (meta?.cover) addIfLocal(meta.cover);
   const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
-  let inFence = false;
+  let activeFenceTicks = 0;
   for (const line of lines) {
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
+    const trimmed = line.trim();
+    if (activeFenceTicks > 0) {
+      if (isClosingFence(trimmed, activeFenceTicks)) {
+        activeFenceTicks = 0;
+      }
       continue;
     }
-    if (inFence) continue;
-    for (const match of line.matchAll(/!\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))\)/g)) {
-      addIfLocal(match[1] || match[2]);
+    const fence = matchOpeningFence(trimmed);
+    if (fence) {
+      activeFenceTicks = fence.ticks;
+      continue;
+    }
+    const standalone = STANDALONE_IMAGE_RE.exec(trimmed);
+    if (standalone) {
+      addIfLocal(standalone[2] || standalone[3]);
     }
   }
   return [...refs];
 }
 
+export function findInlineImages(body) {
+  const findings = [];
+  const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
+  let activeFenceTicks = 0;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const trimmed = lines[idx].trim();
+    if (activeFenceTicks > 0) {
+      if (isClosingFence(trimmed, activeFenceTicks)) {
+        activeFenceTicks = 0;
+      }
+      continue;
+    }
+    const fence = matchOpeningFence(trimmed);
+    if (fence) {
+      activeFenceTicks = fence.ticks;
+      continue;
+    }
+    if (STANDALONE_IMAGE_RE.test(trimmed)) continue;
+    for (const match of trimmed.matchAll(INLINE_IMAGE_RE)) {
+      findings.push({
+        line: idx + 1,
+        target: (match[1] || match[2] || "").trim(),
+      });
+    }
+  }
+  return findings;
+}
+
 export function markdownToNotionBlocks(markdownBody, {
   resolveImageUrl = (raw) => raw,
   requireHttpsImages = true,
+  siteOrigin = "",
 } = {}) {
   const lines = String(markdownBody || "").replace(/\r\n/g, "\n").split("\n");
   const blocks = [];
+  const inlineOptions = { siteOrigin };
   let i = 0;
 
   while (i < lines.length) {
@@ -326,23 +424,27 @@ export function markdownToNotionBlocks(markdownBody, {
       continue;
     }
 
-    // Fenced code block
-    const fenceMatch = /^```([^\s`]*)\s*$/.exec(trimmed);
-    if (fenceMatch) {
-      const language = normalizeCodeLanguage(fenceMatch[1]);
+    // Fenced code block (supports >=3 backticks & info-string metadata like ```js title="a.js")
+    const fence = matchOpeningFence(trimmed);
+    if (fence) {
+      const language = normalizeCodeLanguage(fence.lang);
       const codeLines = [];
       i += 1;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+      while (i < lines.length && !isClosingFence(lines[i].trim(), fence.ticks)) {
         codeLines.push(lines[i]);
         i += 1;
       }
       if (i < lines.length) i += 1;
+      const codeSegments = assertRichTextLimit(
+        createTextSegments(codeLines.join("\n") || " "),
+        "code block",
+      );
       blocks.push({
         object: "block",
         type: "code",
         code: {
           language,
-          rich_text: createTextSegments(codeLines.join("\n") || " "),
+          rich_text: codeSegments,
         },
       });
       continue;
@@ -372,6 +474,9 @@ export function markdownToNotionBlocks(markdownBody, {
         expression = eqLines.join("\n").trim();
       }
       if (expression) {
+        if (expression.length > NOTION_MAX_EQUATION_LENGTH) {
+          throw new Error(`Display equation exceeds Notion's ${NOTION_MAX_EQUATION_LENGTH}-character limit (${expression.length} chars).`);
+        }
         blocks.push({
           object: "block",
           type: "equation",
@@ -397,7 +502,7 @@ export function markdownToNotionBlocks(markdownBody, {
         object: "block",
         type,
         [type]: {
-          rich_text: parseInlineRichText(headingMatch[2].trim()),
+          rich_text: parseInlineRichText(headingMatch[2].trim(), inlineOptions),
         },
       });
       i += 1;
@@ -405,7 +510,7 @@ export function markdownToNotionBlocks(markdownBody, {
     }
 
     // Standalone image: ![caption](url) or ![caption](<path with spaces>)
-    const imageMatch = /^!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/.exec(trimmed);
+    const imageMatch = STANDALONE_IMAGE_RE.exec(trimmed);
     if (imageMatch) {
       const caption = imageMatch[1].trim();
       const rawTarget = (imageMatch[2] || imageMatch[3] || "").trim();
@@ -413,13 +518,16 @@ export function markdownToNotionBlocks(markdownBody, {
       if (!resolvedUrl || (requireHttpsImages && !/^https:\/\//i.test(resolvedUrl))) {
         throw new Error(`Image URL must resolve to an https:// URL before publishing: ${rawTarget}`);
       }
+      if (resolvedUrl.length > NOTION_MAX_URL_LENGTH) {
+        throw new Error(`Image URL exceeds Notion's ${NOTION_MAX_URL_LENGTH}-character limit: ${rawTarget}`);
+      }
       blocks.push({
         object: "block",
         type: "image",
         image: {
           type: "external",
           external: { url: resolvedUrl },
-          ...(caption ? { caption: parseInlineRichText(caption) } : {}),
+          ...(caption ? { caption: parseInlineRichText(caption, inlineOptions) } : {}),
         },
       });
       i += 1;
@@ -444,7 +552,7 @@ export function markdownToNotionBlocks(markdownBody, {
           callout: {
             icon: { type: "emoji", emoji: alertStyle.icon },
             color: alertStyle.color,
-            rich_text: parseInlineRichText(calloutLines.join("\n") || alertKey),
+            rich_text: parseInlineRichText(calloutLines.join("\n") || alertKey, inlineOptions),
           },
         });
       } else {
@@ -452,7 +560,7 @@ export function markdownToNotionBlocks(markdownBody, {
           object: "block",
           type: "quote",
           quote: {
-            rich_text: parseInlineRichText(quoteLines.join("\n")),
+            rich_text: parseInlineRichText(quoteLines.join("\n"), inlineOptions),
           },
         });
       }
@@ -471,6 +579,11 @@ export function markdownToNotionBlocks(markdownBody, {
         rows.push(cells.slice(0, tableWidth));
         i += 1;
       }
+      if (rows.length > NOTION_MAX_TABLE_ROWS) {
+        throw new Error(
+          `Markdown table has ${rows.length} rows, exceeding Notion's ${NOTION_MAX_TABLE_ROWS}-row per-block limit; split into smaller tables.`,
+        );
+      }
       blocks.push({
         object: "block",
         type: "table",
@@ -482,7 +595,7 @@ export function markdownToNotionBlocks(markdownBody, {
             object: "block",
             type: "table_row",
             table_row: {
-              cells: cells.map((cell) => parseInlineRichText(cell)),
+              cells: cells.map((cell) => parseInlineRichText(cell, inlineOptions)),
             },
           })),
         },
@@ -498,7 +611,7 @@ export function markdownToNotionBlocks(markdownBody, {
         type: "to_do",
         to_do: {
           checked: todoMatch[1].toLowerCase() === "x",
-          rich_text: parseInlineRichText(todoMatch[2].trim()),
+          rich_text: parseInlineRichText(todoMatch[2].trim(), inlineOptions),
         },
       });
       i += 1;
@@ -512,7 +625,7 @@ export function markdownToNotionBlocks(markdownBody, {
         object: "block",
         type: "bulleted_list_item",
         bulleted_list_item: {
-          rich_text: parseInlineRichText(bulletMatch[1].trim()),
+          rich_text: parseInlineRichText(bulletMatch[1].trim(), inlineOptions),
         },
       });
       i += 1;
@@ -526,7 +639,7 @@ export function markdownToNotionBlocks(markdownBody, {
         object: "block",
         type: "numbered_list_item",
         numbered_list_item: {
-          rich_text: parseInlineRichText(numberedMatch[1].trim()),
+          rich_text: parseInlineRichText(numberedMatch[1].trim(), inlineOptions),
         },
       });
       i += 1;
@@ -547,7 +660,7 @@ export function markdownToNotionBlocks(markdownBody, {
       object: "block",
       type: "paragraph",
       paragraph: {
-        rich_text: parseInlineRichText(paragraphLines.join(" ")),
+        rich_text: parseInlineRichText(paragraphLines.join(" "), inlineOptions),
       },
     });
   }

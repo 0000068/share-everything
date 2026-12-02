@@ -7,6 +7,7 @@ import { prepareWebpImage } from "./image-prep.mjs";
 import {
   estimateReadTime,
   extractLocalImageRefs,
+  findInlineImages,
   markdownToNotionBlocks,
   parseFrontmatter,
 } from "./markdown-to-notion.mjs";
@@ -16,6 +17,8 @@ const DEFAULT_STATE_PATH = path.join(rootDir, "tmp", "publisher-state.json");
 const NOTION_VERSION = "2022-06-28";
 const MAX_BLOCKS_PER_REQUEST = 100;
 const MAX_RETRY_ATTEMPTS = 4;
+const HTTP_TIMEOUT_MS = 15_000;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 
 function parseArgs(argv) {
   const args = {
@@ -62,6 +65,25 @@ function deriveSourceId(meta, markdownFilePath) {
   return `${base}-${crypto.createHash("sha256").update(meta.title || base).digest("hex").slice(0, 8)}`;
 }
 
+async function readSiteOrigin() {
+  if (process.env.SITE_URL) {
+    try {
+      const parsed = new URL(process.env.SITE_URL.trim());
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.origin;
+    } catch {
+      // fall through to site.config.json
+    }
+  }
+  try {
+    const cfg = JSON.parse(await fs.readFile(path.join(rootDir, "site.config.json"), "utf8"));
+    const parsed = new URL(String(cfg.siteUrl || "").trim());
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.origin;
+  } catch {
+    // ignore missing config
+  }
+  return "";
+}
+
 async function readPublisherState(statePath) {
   try {
     const raw = await fs.readFile(statePath, "utf8");
@@ -84,6 +106,20 @@ function encodeObjectKeyPath(objectKey) {
     .join("/");
 }
 
+export function parseRetryAfterMs(headerValue, nowMs = Date.now()) {
+  const raw = String(headerValue || "").trim();
+  if (!raw) return 2000;
+  const numeric = Number(raw);
+  if (Number.isFinite(numeric)) {
+    return Math.min(10_000, Math.max(1000, Math.round(numeric * 1000)));
+  }
+  const targetMs = Date.parse(raw);
+  if (Number.isFinite(targetMs)) {
+    return Math.min(10_000, Math.max(1000, targetMs - nowMs));
+  }
+  return 2000;
+}
+
 async function uploadToR2ViaApi(prepared, { accountId, bucketName, apiToken }) {
   const bytes = await fs.readFile(prepared.localWebpPath);
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/r2/buckets/${encodeURIComponent(bucketName)}/objects/${encodeObjectKeyPath(prepared.objectKey)}`;
@@ -95,6 +131,7 @@ async function uploadToR2ViaApi(prepared, { accountId, bucketName, apiToken }) {
       "Cache-Control": prepared.cacheControl,
     },
     body: bytes,
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
@@ -106,28 +143,43 @@ async function uploadToR2ViaApi(prepared, { accountId, bucketName, apiToken }) {
 async function verifyPublicImageUrl(url) {
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let res;
     try {
-      const res = await fetch(url, { method: "HEAD" });
-      if (res.ok) {
-        const contentType = String(res.headers.get("content-type") || "").toLowerCase();
-        if (!contentType.includes("image/")) {
-          throw new Error(`Uploaded image returned non-image Content-Type (${contentType}) for ${url}`);
-        }
-        return;
+      res = await fetch(url, {
+        method: "HEAD",
+        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+      });
+      if (res.status === 405) {
+        res = await fetch(url, {
+          method: "GET",
+          headers: { Range: "bytes=0-0" },
+          signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+        });
+        await res.body?.cancel?.().catch(() => {});
       }
-      lastError = new Error(`Uploaded image verification failed (${res.status}) for ${url}`);
-      if (attempt < 2 && (res.status === 404 || res.status >= 500)) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        continue;
-      }
-      throw lastError;
-    } catch (error) {
-      lastError = error;
+    } catch (networkError) {
+      lastError = networkError;
       if (attempt < 2) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         continue;
       }
+      throw lastError;
     }
+
+    if (res.ok) {
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      if (!contentType.includes("image/")) {
+        throw new Error(`Uploaded image returned non-image Content-Type (${contentType}) for ${url}`);
+      }
+      return;
+    }
+
+    lastError = new Error(`Uploaded image verification failed (${res.status}) for ${url}`);
+    if (attempt < 2 && (res.status === 404 || res.status >= 500)) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      continue;
+    }
+    throw lastError;
   }
   throw lastError;
 }
@@ -142,11 +194,12 @@ async function requestNotion(endpoint, { method = "GET", token, body } = {}) {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
     });
 
     if (res.status === 429 && attempt < MAX_RETRY_ATTEMPTS) {
-      const retryAfter = Math.min(10, Math.max(1, Number(res.headers.get("retry-after") || "2")));
-      await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
+      const delayMs = parseRetryAfterMs(res.headers.get("retry-after"));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
       continue;
     }
 
@@ -190,7 +243,11 @@ export function buildNotionProperties(meta, body, databaseProperties) {
 
   const categoryKey = findPropertyByTypeAndName(databaseProperties, ["Category", "分类"], "select");
   if (categoryKey && typeof meta.category === "string" && meta.category.trim()) {
-    props[categoryKey] = { select: { name: meta.category.trim() } };
+    const categoryName = meta.category.trim();
+    if (categoryName.includes(",")) {
+      throw new Error(`Notion select option 'category' cannot contain commas: ${categoryName}`);
+    }
+    props[categoryKey] = { select: { name: categoryName } };
   }
 
   const tagsKey = findPropertyByTypeAndName(databaseProperties, ["Tags", "Tag", "标签"], "multi_select");
@@ -198,6 +255,10 @@ export function buildNotionProperties(meta, body, databaseProperties) {
     ? meta.tags.map((t) => String(t).trim()).filter(Boolean)
     : [];
   if (tagsKey && tags.length > 0) {
+    const invalidTag = tags.find((t) => t.includes(","));
+    if (invalidTag) {
+      throw new Error(`Notion multi_select option 'tags' cannot contain commas: ${invalidTag}`);
+    }
     props[tagsKey] = { multi_select: tags.map((name) => ({ name })) };
   }
 
@@ -209,9 +270,14 @@ export function buildNotionProperties(meta, body, databaseProperties) {
   }
 
   const dateKey = findPropertyByTypeAndName(databaseProperties, ["Date", "Published At", "Publish Date", "发布日期", "发布时间"], "date");
-  const dateValue = typeof meta.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(meta.date.trim())
-    ? meta.date.trim()
-    : new Date().toISOString().slice(0, 10);
+  let dateValue = new Date().toISOString().slice(0, 10);
+  if (typeof meta.date === "string" && meta.date.trim()) {
+    const trimmedDate = meta.date.trim();
+    if (!ISO_DATE_RE.test(trimmedDate)) {
+      throw new Error(`Invalid frontmatter 'date' (expected YYYY-MM-DD or ISO-8601): ${trimmedDate}`);
+    }
+    dateValue = trimmedDate;
+  }
   if (dateKey) {
     props[dateKey] = { date: { start: dateValue } };
   }
@@ -254,9 +320,29 @@ async function runCli() {
     throw new Error("Frontmatter must include a non-empty `title`");
   }
 
+  // Validate frontmatter constraints early in both dry-run and publish modes
+  if (typeof meta.category === "string" && meta.category.includes(",")) {
+    throw new Error(`Notion select option 'category' cannot contain commas: ${meta.category}`);
+  }
+  if (Array.isArray(meta.tags) && meta.tags.some((t) => String(t).includes(","))) {
+    throw new Error("Notion multi_select 'tags' options cannot contain commas.");
+  }
+  if (typeof meta.date === "string" && meta.date.trim() && !ISO_DATE_RE.test(meta.date.trim())) {
+    throw new Error(`Invalid frontmatter 'date' (expected YYYY-MM-DD or ISO-8601): ${meta.date}`);
+  }
+
   const sourceId = deriveSourceId(meta, markdownPath);
   meta.source_id = sourceId;
   const contentSha256 = crypto.createHash("sha256").update(rawMarkdown).digest("hex");
+  const siteOrigin = await readSiteOrigin();
+
+  const inlineImages = findInlineImages(body);
+  const warnings = [];
+  if (inlineImages.length > 0) {
+    warnings.push(
+      `Found ${inlineImages.length} inline image(s) inside text paragraphs (line ${inlineImages.map((x) => x.line).join(", ")}). Notion only supports standalone image blocks; put ![caption](path) on its own line.`,
+    );
+  }
 
   const publicOrigin = process.env.R2_PUBLIC_ORIGIN || "";
   const preMappedImages = args.imageMap
@@ -288,13 +374,13 @@ async function runCli() {
   };
 
   const resolvedCover = meta.cover ? resolveImageUrl(meta.cover) : "";
-  const warnings = [];
   if (preparedImages.length > 0 && !publicOrigin) {
     warnings.push("R2_PUBLIC_ORIGIN is not set; local image URLs are preview placeholders until R2_PUBLIC_ORIGIN or --image-map is provided.");
   }
   const blocks = markdownToNotionBlocks(body, {
     resolveImageUrl,
     requireHttpsImages: args.publish || Boolean(publicOrigin),
+    siteOrigin,
   });
   const blockCounts = blocks.reduce((acc, block) => {
     acc[block.type] = (acc[block.type] || 0) + 1;
@@ -332,6 +418,10 @@ async function runCli() {
       atomicSingleRequest: blocks.length <= MAX_BLOCKS_PER_REQUEST,
     }, null, 2));
     return;
+  }
+
+  if (inlineImages.length > 0) {
+    throw new Error(warnings[0]);
   }
 
   if (existingRecord && !args.forceNew) {
@@ -418,8 +508,28 @@ async function runCli() {
       });
     }
   } catch (error) {
+    let rollbackNote = "attempted archive rollback failed";
+    try {
+      await requestNotion(`/pages/${encodeURIComponent(pageId)}`, {
+        method: "PATCH",
+        token,
+        body: { archived: true },
+      });
+      rollbackNote = "partial page was archived automatically";
+    } catch {
+      // Keep original append error and record partial page state below
+      state.posts = state.posts || {};
+      state.posts[sourceId] = {
+        status: "partial-failed",
+        sourceId,
+        pageId,
+        notionUrl: createdPage.url || "",
+        failedAt: new Date().toISOString(),
+      };
+      await writePublisherState(args.statePath, state).catch(() => {});
+    }
     throw new Error(
-      `Created Notion page ${pageId} (${createdPage.url || "no url"}) but failed while appending remaining blocks: ${error.message}`,
+      `Created Notion page ${pageId} (${createdPage.url || "no url"}) but failed while appending remaining blocks (${rollbackNote}): ${error.message}`,
       { cause: error },
     );
   }

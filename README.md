@@ -106,7 +106,7 @@
 点击 **Deploy** 即可部署。正文和封面代理使用本站相对地址。公开发布前请用下一步设置自己的主域，使 canonical、分享卡片和 sitemap 指向你的站点。
 
 > **改回自己的品牌与域名（3 种方式任选其一）**：
-> - **方式 A（零本地环境，推荐）**：进入你 Fork 后的 GitHub 仓库 → **Actions** → **Rebrand Site** → **Run workflow**，填写你的博客名称与域名后运行，工作流会自动更新 [site.config.json](site.config.json)、同步静态页标题/OG/manifest 与资源指纹，并在通过 `npm run check` 与 `npm run build` 后自动提交 PR（或直推分支）触发 Vercel 重新部署；
+> - **方式 A（零本地环境，推荐）**：进入你 Fork 后的 GitHub 仓库 → **Actions** → **Rebrand Site** → **Run workflow**，填写你的博客名称（建议不超过 18 个英文或 10 个中文字以适配移动端单行主标题）与域名后运行，工作流会自动更新 [site.config.json](site.config.json)、同步静态页标题/OG/manifest 与资源指纹，并在通过 `npm run check` 与 `npm run build` 后默认创建 PR（若 Fork 未在 Settings → Actions → General 中开启 PR 权限，工作流仍会推送分支并输出一键建 PR 链接，也可直接选择 `commit_to_branch`）触发 Vercel 重新部署；
 > - **方式 B（仅改线上域名）**：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
 > - **方式 C（本地命令行）**：运行 `npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"`（或手动修改 [site.config.json](site.config.json) 后执行 `npm run assets:sync`），提交推送即可同步更新所有静态页（`index.html` / `blog.html`）、`manifest.webmanifest`、文章 SSR 与 sitemap。
 
