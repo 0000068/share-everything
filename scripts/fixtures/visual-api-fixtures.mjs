@@ -9,7 +9,8 @@ export function installVisualNotionFixture() {
   const group = "a".repeat(32);
   process.env.NOTION_DATABASE_ID = database;
   process.env.NOTION_TOKEN = process.env.VISUAL_NOTION_TOKEN || "fixture-only-notion-token-for-ssr-tests";
-  delete process.env.SITE_URL;
+  if (process.env.VISUAL_SITE_URL) process.env.SITE_URL = process.env.VISUAL_SITE_URL;
+  else delete process.env.SITE_URL;
   delete process.env.IMAGE_PROXY_SIGNING_SECRET;
   delete process.env.IMAGE_PROXY_SIGNING_SECRET_PREVIOUS;
   const richText = (text) => [{ type: "text", plain_text: text, text: { content: text } }];

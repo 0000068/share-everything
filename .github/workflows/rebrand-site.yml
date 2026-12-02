@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       featured_category:
-        description: "Optional featured category name (leave blank to keep current; cannot be 全部 or 收藏)"
+        description: "Optional featured category name (leave blank to keep current)"
         required: false
         default: ""
         type: string

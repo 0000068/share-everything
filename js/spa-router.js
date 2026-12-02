@@ -17,8 +17,12 @@
   const focusSpaContent = typeof window.focusSpaContent === "function"
     ? window.focusSpaContent
     : () => null;
+  function findSpaContent(doc) {
+    return doc.querySelector?.("[data-spa-content]") || doc.getElementById("spa-content");
+  }
+
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=4"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261202-v816-46b08e723011"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -177,7 +181,7 @@
     if (!response.ok) {
       if (allowNotFoundDocument && response.status === 404) {
         const html = await response.text();
-        if (html.includes('id="spa-content"') && html.includes('id="postEmpty"')) {
+        if ((html.includes("data-spa-content") || html.includes('id="spa-content"')) && (html.includes('data-post-slot="postEmpty"') || html.includes('id="postEmpty"'))) {
           return html;
         }
       }
@@ -641,7 +645,7 @@
     }
 
     pendingRestore = null;
-    const content = document.getElementById("spa-content");
+    const content = findSpaContent(document);
     if (!content) {
       window.location.href = url;
       return;
@@ -731,7 +735,7 @@
           if (currentToken !== navigationToken) return null;
 
           const doc = new DOMParser().parseFromString(html, "text/html");
-          const newContent = doc.getElementById("spa-content");
+          const newContent = findSpaContent(doc);
           if (!newContent) {
             throw new Error("SPA response did not contain #spa-content");
           }
@@ -801,10 +805,10 @@
       content.dataset.pendingFocus = targetPageId || "page";
       pageSwapPendingCommit = true;
 
-      content.querySelectorAll(".page-transition-wrapper").forEach((element) => {
+      content.querySelectorAll("[data-spa-transition], .page-transition-wrapper").forEach((element) => {
         element.style.animation = "none";
       });
-      content.querySelectorAll(".top-actions").forEach((element) => {
+      content.querySelectorAll("[data-spa-actions], .top-actions").forEach((element) => {
         element.style.animation = "none";
         element.style.opacity = "1";
         element.style.transform = "none";
@@ -956,7 +960,7 @@
         navigationToken += 1;
         activeNavigationController.abort();
         activeNavigationController = null;
-        const content = document.getElementById("spa-content");
+        const content = findSpaContent(document);
         if (content) restoreCurrentPage(content, navigationToken);
         PageProgress.finish();
       }

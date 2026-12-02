@@ -1,5 +1,4 @@
 const {
-  ALL_CATEGORY,
   PUBLIC_CATEGORY_QUERY_MAX_LENGTH,
   PUBLIC_SEARCH_QUERY_MAX_LENGTH,
   queryPublicPosts,
@@ -32,7 +31,6 @@ function readCanonicalPostsQuery(query) {
   if (
     (Object.hasOwn(query || {}, "category") && (!category || category !== category.trim()))
     || (Object.hasOwn(query || {}, "search") && (!search || search !== search.trim()))
-    || category === ALL_CATEGORY
     || category.length > PUBLIC_CATEGORY_QUERY_MAX_LENGTH
     || search.length > PUBLIC_SEARCH_QUERY_MAX_LENGTH
   ) {

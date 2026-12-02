@@ -92,7 +92,7 @@
      https://www.notion.so/你的工作区/a1b2c3d4e5f67890a1b2c3d4e5f67890?v=xxxxxxxx
                                       └────────── 这 32 位就是 DATABASE_ID ──────────┘
      ```
-   - 只复制 **`?v=` 前面那一段 32 位字母数字**（带不带连字符 `-` 均可）作为 **`NOTION_DATABASE_ID`**。
+   - 将完整的 Notion **Copy link** 粘贴到 `NOTION_DATABASE_ID` 即可，也可填写 32 位十六进制数据库 ID 或带连字符的 UUID。读端、发布命令与诊断会忽略 `?v=` 视图参数。
 
 ### 第 3 步：一键部署到 Vercel（1 分钟）
 
@@ -101,13 +101,13 @@
 | 环境变量 | 说明 |
 | --- | --- |
 | `NOTION_TOKEN` | 第 2 步复制的 Integration Token |
-| `NOTION_DATABASE_ID` | 第 2 步复制的 32 位数据库 ID |
+| `NOTION_DATABASE_ID` | 数据库的完整 Notion 链接或数据库 ID |
 
 点击 **Deploy** 即可部署。正文和封面代理使用本站相对地址。公开发布前请用下一步设置自己的主域，使 canonical、分享卡片和 sitemap 指向你的站点。
 
 > **改回自己的品牌与域名（3 种方式任选其一）**：
 > - **方式 A（零本地环境，推荐）**：在 Fork 的 **Actions → Rebrand Site → Run workflow** 填写名称与域名。工作流验证并推送独立分支，随后创建 PR。若仓库关闭了 Actions 建 PR 权限，可用日志中的链接手动建 PR。检查通过后合并并部署。
-> - **方式 B（仅改线上域名）**：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
+> - **方式 B（仅改线上域名）**：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`，重新部署后首页、列表、文章 SSR、分享卡片、`robots.txt` 与 `sitemap.xml` 都使用该域名；
 > - **方式 C（本地命令行）**：运行 `npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"`（或手动修改 [site.config.json](site.config.json) 后执行 `npm run assets:sync`），提交推送即可同步更新所有静态页（`index.html` / `blog.html`）、`manifest.webmanifest`、文章 SSR 与 sitemap。
 
 ---
@@ -118,7 +118,9 @@
 
 ### 1. 分类导航与配色
 
-顶部筛选栏会自动读取 Notion 数据库的 `Category`（Select）选项，无需改代码：`全部` 与 `精选` 固定存在，其余分类自动同步。如果想微调分类排序、显示名、Emoji 或卡片渐变配色，编辑 [site.config.json](site.config.json) 中的 `categoryNavigation` 即可：
+`site.config.json` 的 `subtitle` 用于首页分享描述，`shortName` 用于 PWA 短名称。`titles.home`、`titles.blog`、`titles.post`、`titles.article` 支持 `{siteName}` 与 `{title}`。`theme_color` 和 `background_color` 接受六位十六进制颜色。`pageSize`（1–100，默认 9）同时作用于列表和本地收藏。通过改名命令更换站名时会重新生成短名称，也可在配置中指定 `shortName` 后运行 `npm run assets:sync`。
+
+顶部筛选栏会自动读取 Notion 数据库的 `Category`（Select）选项，无需改代码：`全部` 与 `精选` 固定存在，其余分类自动同步。真实分类可以命名为「全部」或「收藏」，筛选器会为同名分类生成 `view=category` 链接。既有分类地址和 `#bookmarks` 收藏地址继续可用。如果想微调分类排序、显示名、Emoji 或卡片渐变配色，编辑 [site.config.json](site.config.json) 中的 `categoryNavigation` 即可：
 
 <details>
 <summary>展开查看 <code>site.config.json</code> 分类定制示例</summary>
@@ -264,7 +266,7 @@ npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"
 
 ### 2. 资源同步与质量门禁
 
-修改前端 JS、CSS、`assets/`、`site.config.json` 或 manifest 后，发布前请先同步生成文件与确定性 12 位资源指纹（顺序固定为 `mobile:fallbacks → meta:inject → assets:stamp`），再运行只读校验：
+修改前端 JS、CSS、`assets/`、`favicon.png`、`og-image.jpg`、`site.config.json` 或 manifest 后，发布前请先同步生成文件与确定性 12 位资源指纹（顺序固定为 `mobile:fallbacks → meta:inject → assets:stamp`），再运行只读校验：
 
 ```powershell
 npm.cmd run assets:sync

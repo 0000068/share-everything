@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-page-size="9" data-blog-title="{title} — {siteName}" data-article-title="{title} — {siteName}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -16,21 +16,21 @@
     <meta property="og:description" content="探索、记录、分享" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://www.0000068.xyz/" />
-    <meta property="og:image" content="https://www.0000068.xyz/og-image.jpg?v=4" />
+    <meta property="og:image" content="https://www.0000068.xyz/og-image.jpg?v=20261202-v816-46b08e723011" />
     <meta property="og:image:alt" content="Share Everything" />
     <link rel="canonical" href="https://www.0000068.xyz/" />
-    <link rel="icon" type="image/png" href="/favicon.png?v=4" />
+    <link rel="icon" type="image/png" href="/favicon.png?v=20261202-v816-46b08e723011" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/style.css?v=20261202-v816-6a74a5ed40ef" />
+    <link rel="stylesheet" href="/css/style.css?v=20261202-v816-46b08e723011" />
     <!-- SITE_MODULE_PRELOADS_START -->
-    <link rel="modulepreload" href="/js/notion-content-shared.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/runtime-core.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/site-utils.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/ui-effects.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/seo-meta.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/spa-router.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/common.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/index-page.js?v=20261202-v816-6a74a5ed40ef" />
+    <link rel="modulepreload" href="/js/notion-content-shared.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/runtime-core.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/site-utils.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/ui-effects.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/seo-meta.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/spa-router.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/common.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/index-page.js?v=20261202-v816-46b08e723011" />
     <!-- SITE_MODULE_PRELOADS_END -->
   </head>
   <body data-page="index">
@@ -49,11 +49,11 @@
     <canvas id="particles-canvas"></canvas>
 
     <!-- Content -->
-    <main id="spa-content">
+    <main id="spa-content" data-spa-content>
       <div class="content-layer">
       <!-- Hero -->
       <section class="hero-section" id="hero">
-        <h1 class="hero-title" data-page-focus>Share Everything</h1>
+        <h1 data-site-title class="hero-title" data-page-focus>Share Everything</h1>
         <form class="hero-search" id="heroSearchForm" action="/blog.html" method="get">
           <input type="search" id="heroSearch" name="search" maxlength="256" aria-label="搜索文章" />
           <button class="search-icon" id="heroSearchSubmit" type="submit" aria-label="搜索文章">
@@ -91,7 +91,7 @@
             </svg>
             <span class="btn-tooltip">总览</span>
           </a>
-          <a class="btn btn-primary" id="ctaStart" href="/blog.html?category=%E7%B2%BE%E9%80%89" aria-label="精选">
+          <a class="btn btn-primary" data-featured-link="" id="ctaStart" href="/blog.html?category=%E7%B2%BE%E9%80%89" aria-label="精选">
             <svg
               aria-hidden="true"
               width="18"
@@ -105,7 +105,7 @@
             >
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
             </svg>
-            <span class="btn-tooltip">精选</span>
+            <span data-featured-label class="btn-tooltip">精选</span>
           </a>
           <a class="btn btn-wiki" id="ctaWiki" href="/blog.html#bookmarks" rel="nofollow" aria-label="收藏">
             <svg
@@ -133,7 +133,7 @@
       </div>
     </main>
 
-    <script src="/js/boot-guard.js?v=20261202-v816-6a74a5ed40ef"></script>
-    <script type="module" src="/js/app.js?v=20261202-v816-6a74a5ed40ef" data-spa-runtime></script>
+    <script src="/js/boot-guard.js?v=20261202-v816-46b08e723011"></script>
+    <script type="module" src="/js/app.js?v=20261202-v816-46b08e723011" data-spa-runtime></script>
   </body>
 </html>

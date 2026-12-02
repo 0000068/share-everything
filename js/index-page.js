@@ -30,7 +30,7 @@
     const searchForm = document.getElementById("heroSearchForm");
     const searchInput = document.getElementById("heroSearch");
     const ctaHome = document.getElementById("ctaHome");
-    const ctaStart = document.getElementById("ctaStart");
+    const ctaStart = document.querySelector?.("[data-featured-link]") || document.getElementById("ctaStart");
     const ctaWiki = document.getElementById("ctaWiki");
 
     if (!searchForm || !searchInput || !ctaHome || !ctaStart || !ctaWiki) {
@@ -63,14 +63,14 @@
 
     function syncButtonLabel(button, label) {
       button.setAttribute("aria-label", label);
-      const tooltip = button.querySelector(".btn-tooltip");
+      const tooltip = button.querySelector("[data-featured-label]") || button.querySelector(".btn-tooltip");
       if (tooltip) {
         tooltip.textContent = label;
       }
     }
 
     ctaHome.href = "/blog.html";
-    ctaStart.href = `/blog.html?category=${encodeURIComponent(featuredCategory)}`;
+    ctaStart.href = `/blog.html?category=${encodeURIComponent(featuredCategory)}${["全部", "收藏"].includes(featuredCategory) ? "&view=category" : ""}`;
     syncButtonLabel(ctaStart, featuredCategory);
     ctaWiki.href =
       typeof siteUtils.buildBookmarkListingUrl === "function"

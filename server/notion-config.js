@@ -92,11 +92,7 @@ function normalizeSiteOrigin(value, fallback = SAFE_FALLBACK_SITE_ORIGIN) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("SITE_URL must use http or https");
     }
-    parsed.username = "";
-    parsed.password = "";
-    parsed.search = "";
-    parsed.hash = "";
-    return parsed.href.replace(/\/+$/, "");
+    return parsed.origin;
   } catch (error) {
     if (candidate !== fallback) {
       console.warn(`Invalid SITE_URL "${candidate}", falling back to ${fallback}.`);

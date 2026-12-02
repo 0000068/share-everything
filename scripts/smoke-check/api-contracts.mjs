@@ -146,11 +146,17 @@ export async function runApiContractChecks(context) {
     "posts-data contract should expose category color fields in the final JSON payload",
   );
 
+  for (const category of ["全部", "收藏"]) {
+    const realCategory = createApiResponseRecorder();
+    await postsDataHandler({ method: "GET", url: "/api/posts-data?" + new URLSearchParams({ category }), query: { category } }, realCategory);
+    assert.equal(realCategory.statusCode, 200);
+    assert.equal(queryCalls.at(-1).category, category);
+  }
+
   for (const invalidQuery of [
     { page: "1" },
     { page: "02" },
     { page: "10001" },
-    { category: "\u5168\u90e8" },
     { search: " padded " },
     { search: ["duplicate", "query"] },
     { unexpected: "1" },
@@ -174,7 +180,7 @@ export async function runApiContractChecks(context) {
     400,
     "posts-data should reject semantically duplicate cache keys with non-canonical query ordering",
   );
-  assert.equal(queryCalls.length, 1, "invalid post-list query variants should not reach Notion");
+  assert.equal(queryCalls.length, 3, "invalid post-list query variants should not reach Notion");
   for (const url of ["/api/posts-data?", "/api/posts-data#fragment"]) {
     const rawVariantResponse = createApiResponseRecorder();
     await postsDataHandler({ method: "GET", url, query: {} }, rawVariantResponse);
@@ -375,6 +381,7 @@ export async function runApiContractChecks(context) {
           getSiteOrigin: () => "https://example.com",
         };
       }
+      if (specifier === "../server/notion-config") return { readSiteConfig: () => ({}) };
       if (specifier === "../js/notion-content-shared") return busySharedContent;
       if (specifier === "../server/public-content") return busyPublicContent;
       if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
@@ -474,6 +481,7 @@ export async function runApiContractChecks(context) {
           getSiteOrigin: () => "https://example.com",
         };
       }
+      if (specifier === "../server/notion-config") return { readSiteConfig: () => ({}) };
       if (specifier === "../js/notion-content-shared") return busySharedContent;
       if (specifier === "../server/public-content") return busyPublicContent;
       if (specifier === "../server/canonical-query") return canonicalQueryHelpers;

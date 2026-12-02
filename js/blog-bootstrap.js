@@ -32,7 +32,9 @@ function buildRequestUrl(rawUrl) {
   const page = normalizePage(pageUrl.searchParams.get("page"));
   const params = new URLSearchParams();
 
-  if (category && category !== ALL_CATEGORY) params.set("category", category);
+  const realCategory = pageUrl.searchParams.get("view") === "category";
+  if (category === "收藏" && !realCategory) return "";
+  if (category && (realCategory || category !== ALL_CATEGORY)) params.set("category", category);
   if (search) params.set("search", search);
   if (page > 1) params.set("page", String(page));
 

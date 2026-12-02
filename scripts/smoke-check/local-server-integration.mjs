@@ -192,6 +192,13 @@ export async function runLocalServerIntegrationChecks({ assert }) {
     assert.equal(indexResponse.statusCode, 200);
     assert.match(indexResponse.body.toString("utf8"), /<!doctype html>/i, "local server should serve the real home document");
 
+    for (const [name, mime] of [["favicon.png", "image/png"], ["og-image.jpg", "image/jpeg"]]) {
+      const asset = await request(origin, "/" + name + "?v=smoke");
+      assert.equal(asset.statusCode, 200);
+      assert.equal(asset.headers["content-type"], mime);
+      assert.ok(asset.body.length > 0);
+    }
+
     const malformedResponse = await request(origin, "//[");
     assert.equal(malformedResponse.statusCode, 400, "malformed request targets must return 400");
     assert.equal((await request(origin, "/")).statusCode, 200, "malformed URLs must not kill the server");

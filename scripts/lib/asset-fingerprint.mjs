@@ -48,9 +48,13 @@ export function readAssetVersion(rootDir) {
 export function listFingerprintInputs(rootDir) {
   return [
     ...[...PUBLIC_FINGERPRINT_DIRECTORIES].flatMap(([dir, extensions]) => listFiles(path.join(rootDir, dir), extensions)),
-    path.join(rootDir, "manifest.webmanifest"),
+    ...["manifest.webmanifest", "favicon.png", "og-image.jpg"].map(file => path.join(rootDir, file)),
   ]
     .filter((file) => fs.existsSync(file) && fs.statSync(file).isFile())
+    .map(file => {
+      if (fs.lstatSync(file).isSymbolicLink()) throw new Error("Fingerprinted asset must not be a symlink: " + file);
+      return file;
+    })
     .sort((left, right) => left.localeCompare(right, "en"));
 }
 

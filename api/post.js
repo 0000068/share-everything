@@ -14,7 +14,7 @@ const {
   renderPostContent,
   resolveShareImageUrl,
 } = require("../server/notion-server");
-const { DEFAULT_SHARE_IMAGE_PATH } = require("../js/notion-content-shared");
+const { getSitePresentation, formatSiteTitle, DEFAULT_SHARE_IMAGE_PATH } = require("../js/notion-content-shared");
 const {
   applyPublicErrorHeaders,
   getPublicPostErrorStatus,
@@ -22,6 +22,7 @@ const {
   rejectUnsupportedReadMethod,
   readPublicPostId,
 } = require("../server/public-content");
+const { readSiteConfig } = require("../server/notion-config");
 const { escapeHtmlAttribute } = require("../server/html-escape");
 const { applyHtmlSecurityHeaders } = require("../server/security-policy");
 const {
@@ -76,7 +77,7 @@ function formatFallbackTitle(title, siteName) {
 }
 
 function formatPostTitle(title, siteName) {
-  return `${title} — ${siteName}`;
+  return formatSiteTitle(getSitePresentation(readSiteConfig()).titles.article, { title, siteName });
 }
 
 function getTemplate() {
@@ -145,7 +146,7 @@ function findTemplateNode(doc, key, predicate) {
 }
 
 function findElementById(doc, id) {
-  return findTemplateNode(doc, "id:" + id, (node) => getAttribute(node, "id") === id);
+  return findTemplateNode(doc, "slot:" + id, node => getAttribute(node, "data-post-slot") === id) || findTemplateNode(doc, "id:" + id, (node) => getAttribute(node, "id") === id);
 }
 
 function findElementByTag(doc, tagName) {
@@ -323,11 +324,12 @@ function injectInitialPostData(htmlOrEditor, payload) {
 
 function replacePostContent(htmlOrEditor, post, { renderedContent, baseOrigin }) {
   const articleMarkup = renderPostArticle(post, { renderedContent, baseOrigin });
-  const replacement = `<div id="postContent" style="display: block;">${articleMarkup}</div>`;
+  const replacement = `<div data-post-slot="postContent" id="postContent" style="display: block;">${articleMarkup}</div>`;
   return withTemplateEditor(htmlOrEditor, (editor) => {
     const postContent = findElementById(editor.doc, "postContent");
     if (postContent) {
-      replaceElement(editor, postContent, replacement, "postContent");
+      replaceStartTag(editor, postContent, { style: "display: block;" }, "postContent");
+      editor.addPatch({ ...innerRange(postContent), markup: articleMarkup });
       return;
     }
 
@@ -433,7 +435,7 @@ function replaceEmptyStateContent(htmlOrEditor, { message, linkText = "返回博
       return;
     }
 
-    const messageNode = walk(emptyState, (node) => (
+    const messageNode = walk(emptyState, node => hasAttribute(node, "data-post-message")) || walk(emptyState, (node) => (
       isElement(node, "p") && getAttribute(node, "class") !== "empty-state-helper"
     ));
     const emptyLink = walk(emptyState, (node) => isElement(node, "a") && hasAttribute(node, "data-empty-link"));

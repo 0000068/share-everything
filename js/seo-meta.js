@@ -1,8 +1,10 @@
 (() => {
   const siteUtils = window.SiteUtils || {};
+  const canonical = document.querySelector?.('link[rel="canonical"]')?.href;
+  const configuredOrigin = new URL(canonical || window.location.href, window.location.origin).origin;
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=4"),
-    window.location.origin,
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261202-v816-46b08e723011"),
+    configuredOrigin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
     typeof siteUtils.getSiteName === "function" ? siteUtils.getSiteName() : "Site";
@@ -55,6 +57,13 @@
     resolvedUrl.hash = "";
     const resolvedCanonicalUrl = new URL(canonicalUrl, window.location.href);
     resolvedCanonicalUrl.hash = "";
+    for (const target of [resolvedUrl, resolvedCanonicalUrl]) {
+      if (target.origin === window.location.origin) {
+        const publicOrigin = new URL(configuredOrigin);
+        target.protocol = publicOrigin.protocol;
+        target.host = publicOrigin.host;
+      }
+    }
     const resolvedOgImage = sanitizeMetaImageUrl(ogImage);
 
     if (typeof title === "string" && title) {

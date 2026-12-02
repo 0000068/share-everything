@@ -5,7 +5,6 @@ const {
   normalizeSearchText,
 } = require("../js/notion-content");
 const {
-  ALL_CATEGORY,
   PUBLIC_CATEGORY_QUERY_MAX_LENGTH,
   buildCategoryOptionLookup,
   createCategoryNavigation,
@@ -51,7 +50,8 @@ const {
   withCoverImageSignature,
 } = require("./image-source-policy");
 
-const DEFAULT_POST_PAGE_SIZE = 9;
+const { getSitePresentation } = require("../js/notion-content-shared");
+const DEFAULT_POST_PAGE_SIZE = getSitePresentation(SITE_CONFIG).pageSize;
 const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 256;
 const DATABASE_METADATA_TTL_MS = normalizeNonNegativeNumber(process.env.DATABASE_METADATA_TTL_MS, 300_000);
 const PUBLIC_PAGE_SUMMARY_CACHE_TTL_MS = normalizeNonNegativeNumber(process.env.PUBLIC_PAGE_SUMMARY_CACHE_TTL_MS, 120_000);
@@ -258,7 +258,7 @@ function sortPostsByDateDesc(posts) {
 }
 
 function filterPostsByCategory(posts, category) {
-  if (!category || category === ALL_CATEGORY) {
+  if (!category) {
     return posts.slice();
   }
 
@@ -384,7 +384,6 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
   const categoryOptions = readCategorySelectOptions(metadata.database, metadata.contentSchema);
   const isKnownCategory = (
     !filters.category
-    || filters.category === ALL_CATEGORY
     || categoryOptions.some((option) => option.name === filters.category)
   );
   if (!isKnownCategory) {

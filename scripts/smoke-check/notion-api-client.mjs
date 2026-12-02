@@ -19,6 +19,22 @@ const listingContentGlobals = Object.freeze({
   NotionContentUtils: notionContentUtilsHelpers,
   SiteUtils: siteUtilsHarness.window.SiteUtils,
 });
+const categoryUrls = [];
+const categoryClient = loadBrowserScript("js/notion-api.js", {
+  window: { ...listingContentGlobals, location: new URL("https://fork.example/blog.html") },
+  document: { documentElement: { dataset: { pageSize: "4" } } },
+  fetch: async url => {
+    categoryUrls.push(new URL(url, "https://fork.example"));
+    return createJsonResponse({ results: [], categories: [], totalPages: 1 });
+  },
+});
+assert.equal(categoryClient.window.NotionAPI.getPageSize(), 4);
+for (const category of ["全部", "收藏"]) {
+  await categoryClient.window.NotionAPI.queryPosts({ category, categoryView: "category" });
+  assert.equal(categoryUrls.at(-1).searchParams.get("category"), category);
+}
+await categoryClient.window.NotionAPI.queryPosts({ category: "全部" });
+assert.equal(categoryUrls.at(-1).search, "");
 const buildTestPostId = (value) => Number(value).toString(16).padStart(32, "0");
 const sessionPostId = "550e8400e29b41d4a716446655440000";
 const hyphenatedSessionPostId = "550e8400-e29b-41d4-a716-446655440000";

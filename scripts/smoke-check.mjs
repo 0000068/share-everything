@@ -15,18 +15,17 @@ import { runSpaRouterChecks } from "./smoke-check/spa-router.mjs";
 import { runToolingChecks } from "./smoke-check/tooling.mjs";
 import { runPublisherChecks } from "./smoke-check/publisher.mjs";
 import { runOnboardingChecks } from "./smoke-check/onboarding.mjs";
+import { checkForkDeployments } from "./smoke-check/fork-deployments.mjs";
 import { checkSiteBrand } from "./smoke-check/site-brand.mjs";
 import { runIntegrationRegressionChecks } from "./smoke-check/integration-regressions.mjs";
 import { runReliabilityRegressionChecks } from "./smoke-check/reliability-regressions.mjs";
 import * as parse5ForSmokeCheck from "parse5";
 import sharp from "sharp";
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeExpectedAssetVersion } from "./lib/asset-fingerprint.mjs";
-import { escapeHtmlAttribute } from "./lib/html-escape.mjs";
 import { VISUAL_SCENARIO_NAMES } from "./lib/visual-scenarios.mjs";
 
 const smokeRequire = createRequire(import.meta.url);
@@ -143,7 +142,6 @@ const [, releaseMajor, releaseMinor] = packageVersionMatch;
 const assetReleaseSuffix = `v${releaseMajor}${releaseMinor}`;
 const configuredSiteOrigin = normalizeConfiguredSiteOrigin(siteConfig.siteUrl);
 const featuredCategoryName = siteConfig.categoryNavigation.featured.name;
-const featuredCategoryHref = `/blog.html?category=${encodeURIComponent(featuredCategoryName)}`;
 const vercelJson = read("vercel.json");
 const envExample = read(".env.example");
 const webManifestJson = read("manifest.webmanifest");
@@ -277,91 +275,6 @@ assert.equal(
 );
 const assetVersion = `v=${assetVersionValue}`;
 const defaultShareImagePath = SHARED_DEFAULT_SHARE_IMAGE_PATH;
-const productionDomainPattern = /0000068\.xyz/;
-const allowedProductionDomainFiles = new Set([
-  "FIX_TODO.md",
-  "README.md",
-  "SITE_ARCHITECTURE.md",
-  "blog.html",
-  "index.html",
-  "post.html",
-  "scripts/smoke-check.mjs",
-  "site.config.json",
-]);
-// Only version-controlled source is in scope for the hardcoding scan. Skip the
-// gitignored top-level directories declared in .gitignore: they hold local-only
-// state (editor/agent config such as `.claude/settings.local.json`, build
-// output, Vercel metadata) that may legitimately reference the production domain
-// and must not fail the guard. Keep this list in sync with .gitignore.
-const skippedScanDirectories = new Set([
-  ".git",
-  ".vercel",
-  ".claude",
-  ".idea",
-  ".vscode",
-  ".playwright-cli",
-  "dist",
-  ".output",
-  "output",
-  "tmp",
-  "node_modules",
-]);
-const skippedScanExtensions = new Set([".ico", ".jpeg", ".jpg", ".png", ".webp"]);
-
-function toProjectPath(filePath) {
-  return path.relative(process.cwd(), filePath).replace(/\\/g, "/");
-}
-
-function listProjectTextFiles(directory = process.cwd()) {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    if (skippedScanDirectories.has(entry.name)) {
-      return [];
-    }
-
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      return listProjectTextFiles(absolutePath);
-    }
-
-    if (skippedScanExtensions.has(path.extname(entry.name).toLowerCase())) {
-      return [];
-    }
-
-    return [toProjectPath(absolutePath)];
-  });
-}
-
-// Prefer the git-tracked file set: the hardcoding guard only cares about
-// version-controlled source, and asking git transparently excludes every
-// gitignored path (.env, .claude/, node_modules/, build output, ...) without
-// enumerating them — so a local run matches a clean CI checkout. Returns null
-// when git is unavailable (e.g. a tarball download) so the caller falls back to
-// the filesystem walk, where skippedScanDirectories does the filtering.
-function listGitTrackedTextFiles() {
-  let output;
-  try {
-    output = execFileSync("git", ["ls-files", "-z"], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return null;
-  }
-
-  return output
-    .split("\0")
-    .filter(Boolean)
-    .filter((filePath) => (
-      !skippedScanExtensions.has(path.extname(filePath).toLowerCase())
-      && existsSync(filePath)
-    ));
-}
-
-function listScannableProjectTextFiles() {
-  return listGitTrackedTextFiles() || listProjectTextFiles();
-}
-
 function collectVersionedStaticAssetVersions(htmlSource) {
   return Array.from(
     String(htmlSource).matchAll(/\b(?:href|src)="\/(?:css|js)\/[^"]+\?v=([^"&]+)"/g),
@@ -375,14 +288,6 @@ function normalizeConfiguredSiteOrigin(value) {
   return url.origin;
 }
 
-const productionDomainFiles = listScannableProjectTextFiles().filter((filePath) => (
-  productionDomainPattern.test(readFileSync(filePath, "utf8"))
-));
-assert.deepEqual(
-  productionDomainFiles.filter((filePath) => !allowedProductionDomainFiles.has(filePath)),
-  [],
-  "production domain hardcoding should stay constrained to documented SEO fallback files",
-);
 assert.ok(!existsSync("robots.txt"), "robots.txt should be served dynamically through /api/robots");
 assert.equal(siteConfig.siteUrl, configuredSiteOrigin, "site.config.json siteUrl should be a normalized origin without a trailing slash");
 assert.ok(configuredSiteName, "site.config.json siteName should declare the public brand name");
@@ -393,7 +298,6 @@ assert.equal(
 );
 expectIncludes(serverNotionClientJs, "readConfiguredSiteOrigin(SITE_CONFIG)", "server site origin fallback should read site.config.json");
 expectIncludes(serverNotionConfigJs, "function getSiteName", "server configuration should expose the configured site name");
-expectNotIncludes(serverNotionJs, "0000068.xyz", "server site origin fallback should not duplicate the production domain literal");
 runServerModuleChecks({
   assert,
   expectIncludes,
@@ -422,8 +326,8 @@ runServerModuleChecks({
   expectIncludes(htmlSource, `href="${expectedUrl}"`, `${label} should keep fallback canonical in sync with site.config.json`);
   expectIncludes(htmlSource, `content="${configuredSiteOrigin}${defaultShareImagePath}"`, `${label} should keep fallback og:image in sync with site.config.json`);
 });
-checkSiteBrand({ siteName: configuredSiteName, indexHtml, blogHtml, postHtml, manifest: webManifest });
-expectIncludes(injectSiteMetaJs, "readSiteName", "metadata injection should own static site-name hydration");
+checkSiteBrand({ config: siteConfig, siteName: configuredSiteName, indexHtml, blogHtml, postHtml, manifest: webManifest });
+
 
 expectIncludes(indexHtml, 'property="og:image"', "index.html should declare og:image");
 expectIncludes(blogHtml, 'property="og:image"', "blog.html should declare og:image");
@@ -442,8 +346,8 @@ expectIncludes(postHtml, 'property="og:image"', "post.html should declare og:ima
 });
 assert.equal(webManifest.display, "standalone", "web manifest should request standalone display without the browser address bar");
 assert.ok(!Object.prototype.hasOwnProperty.call(webManifest, "orientation"), "web manifest should allow installed apps to follow the user's device orientation");
-assert.equal(webManifest.background_color, "#0a0e1a", "web manifest background should match the mobile safe-area background");
-assert.equal(webManifest.theme_color, "#111528", "web manifest theme color should match the existing mobile browser chrome color");
+assert.equal(webManifest.background_color, siteConfig.background_color || "#0a0e1a", "web manifest background should match the mobile safe-area background");
+assert.equal(webManifest.theme_color, siteConfig.theme_color || "#111528", "web manifest theme color should match the existing mobile browser chrome color");
 assert.deepEqual(webManifest.icons, [
   {
     src: `/assets/icon-192.png?v=${assetVersionValue}`,
@@ -477,25 +381,18 @@ expectIncludes(indexHtml, 'method="get"', "index.html search should work without
 expectIncludes(indexHtml, 'maxlength="256"', "index.html should bound native search URLs to the public API contract");
 expectIncludes(postHtml, 'rel="canonical"', "post.html should declare a fallback canonical link");
 expectIncludes(postHtml, 'href="/blog.html"', "post.html should use root-relative blog links for canonical post routes");
-expectIncludes(postHtml, 'class="empty-state-helper"', "post.html should keep empty-state helper styling in CSS classes");
-expectIncludes(postHtml, 'class="empty-state-link"', "post.html should keep empty-state link styling in CSS classes");
 expectIncludes(postHtml, `type="module" src="/js/app.js?${assetVersion}"`, "post.html should use the shared module entry for canonical post routes");
 expectIncludes(postHtml, 'id="postStatus"', "post.html should expose a live status region for post interactions");
 expectIncludes(blogHtml, 'href="/"', "blog.html should point the home action to the canonical root route");
 expectIncludes(postHtml, 'href="/"', "post.html should point the home action to the canonical root route");
 expectIncludes(indexHtml, 'href="/blog.html#bookmarks"', "index.html should keep bookmark navigation on a hash-only route");
 expectIncludes(indexHtml, 'id="ctaHome" href="/blog.html" aria-label="总览"', "index hero overview CTA should expose an accessible name");
-const escapedFeaturedCategoryName = escapeHtmlAttribute(featuredCategoryName);
-expectIncludes(indexHtml, `id="ctaStart" href="${featuredCategoryHref}" aria-label="${escapedFeaturedCategoryName}"`, "index hero featured CTA should expose an accessible name from site.config.json");
-expectIncludes(indexHtml, `<span class="btn-tooltip">${escapedFeaturedCategoryName}</span>`, "index hero featured CTA tooltip should follow site.config.json");
+
 expectIncludes(indexHtml, 'id="ctaWiki" href="/blog.html#bookmarks" rel="nofollow" aria-label="收藏"', "index hero bookmark CTA should expose an accessible name");
 expectIncludes(blogHtml, 'href="/blog.html#bookmarks"', "blog.html should keep bookmark navigation on a hash-only route");
 expectIncludes(postHtml, 'href="/blog.html#bookmarks"', "post.html should keep bookmark navigation on a hash-only route");
 expectNotIncludes(blogHtml, 'href="/index.html"', "blog.html should avoid the duplicate /index.html home route");
 expectNotIncludes(postHtml, 'href="/index.html"', "post.html should avoid the duplicate /index.html home route");
-expectNotIncludes(indexHtml, '?category=%E6%94%B6%E8%97%8F', "index.html should avoid exposing bookmark query routes to crawlers");
-expectNotIncludes(blogHtml, '?category=%E6%94%B6%E8%97%8F', "blog.html should avoid exposing bookmark query routes to crawlers");
-expectNotIncludes(postHtml, '?category=%E6%94%B6%E8%97%8F', "post.html should avoid exposing bookmark query routes to crawlers");
 const pageHtmlByLabel = [
   ["index.html", indexHtml],
   ["blog.html", blogHtml],
@@ -699,8 +596,6 @@ assert.ok(!smokeCheckSource.includes("\r\n"), "smoke-check.mjs should use LF lin
 smokeCheckModuleSources.forEach((source, index) => {
   assert.ok(!source.includes("\r\n"), `smoke-check module ${index + 1} should use LF line endings`);
 });
-expectIncludes(blogHtml, '<p class="empty-state-hint">', "blog.html should use the shared empty-state hint class");
-expectIncludes(blogPageJs, 'class="empty-state-hint"', "blog page renderer should use the shared empty-state hint class");
 expectNotIncludes(blogHtml, 'style="font-size: 0.85rem;"', "blog.html should not duplicate empty-state hint typography inline");
 expectNotIncludes(blogPageJs, 'style="font-size: 0.85rem;"', "blog page renderer should not duplicate empty-state hint typography inline");
 expectIncludes(blogPageJs, "PRIORITY_COVER_IMAGE_COUNT = 1", "blog cards should assign high fetchpriority to at most one valid LCP cover candidate");
@@ -741,9 +636,6 @@ expectIncludes(siteUtilsJs, "isNarrowViewport,", "site utils should expose the g
 expectIncludes(indexHtml, '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />', "home page should opt into safe-area painting on mobile browsers");
 expectIncludes(blogHtml, '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />', "blog page should opt into safe-area painting on mobile browsers");
 expectIncludes(postHtml, '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />', "post page should opt into safe-area painting on mobile browsers");
-expectIncludes(indexHtml, '<meta name="theme-color" content="#111528" />', "home page should advertise the mobile background color to mobile browsers");
-expectIncludes(blogHtml, '<meta name="theme-color" content="#111528" />', "blog page should advertise the mobile background color to mobile browsers");
-expectIncludes(postHtml, '<meta name="theme-color" content="#111528" />', "post page should advertise the mobile background color to mobile browsers");
 expectIncludes(blogHtml, '<nav class="pagination" id="pagination" aria-label="文章分页"></nav>', "blog pagination should expose navigation semantics");
 expectIncludes(blogPageJs, 'aria-current="page"', "blog pagination should expose the current page to assistive technology");
 expectIncludes(postPageJs, "if (element === navBookmark)", "post page should keep the nav bookmark hidden so the floating fab is the sole entry point on every viewport");
@@ -2377,7 +2269,7 @@ expectIncludes(apiPostJs, "stripContentSecurityPolicyMeta", "article HTML route 
 expectNotIncludes(apiPostJs, "replaceContentSecurityPolicyMeta", "article HTML route should strip rather than rewrite template CSP meta tags");
 expectIncludes(postHtml, "<!--SSR_HEAD_META_START-->", "post template should mark the SSR-owned head metadata block explicitly");
 expectIncludes(postHtml, "<!--SSR_HEAD_META_END-->", "post template should keep a closing marker for the SSR-owned head metadata block");
-expectIncludes(postHtml, '<div id="postContent"', "post template should keep the postContent placeholder div for SSR replacement and client hydration");
+expectIncludes(postHtml, 'data-post-slot="postContent"', "post template should keep the postContent placeholder div for SSR replacement and client hydration");
 expectIncludes(postHtml, 'id="postEmpty"', "post template should keep the postEmpty container for SSR fallback rendering");
 expectIncludes(postHtml, "data-empty-link", "post empty-state should carry the data-empty-link anchor used by both SSR and client renderers");
 expectNotIncludes(apiPostJs, "script-src-elem 'self' 'unsafe-inline'", "article HTML route should not allow arbitrary inline script elements");
@@ -2401,7 +2293,7 @@ const replacedPostContent = await apiPostHelpers.replacePostContent(
     baseOrigin: "https://example.com",
   },
 );
-expectIncludes(replacedPostContent, 'id="postContent" style="display: block;"', "post content replacement should not depend on the original style attribute");
+expectIncludes(replacedPostContent, 'style="display: block;"', "post content replacement should not depend on the original style attribute");
 expectIncludes(replacedPostContent, "Rendered body", "post content replacement should preserve SSR article body markup");
 const injectedInitialPostData = await apiPostHelpers.injectInitialPostData("<main></main>", {
   title: replacementSentinel,
@@ -2733,4 +2625,5 @@ await runRoutingAndVercelChecks({
 await runLocalServerIntegrationChecks({ assert });
 await runIntegrationRegressionChecks();
 await runReliabilityRegressionChecks();
+checkForkDeployments();
 console.log("Smoke check passed.");

@@ -47,7 +47,7 @@ export function runServerModuleChecks(context) {
 
   assert.equal(
     serverNotionConfigHelpers.normalizeSiteOrigin("https://user:pass@example.com/blog/?preview=1#top"),
-    "https://example.com/blog",
+    "https://example.com",
     "notion-config.js should normalize configured site URLs before server use",
   );
   assert.equal(

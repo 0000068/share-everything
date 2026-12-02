@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readShortSiteName } from "../lib/site-brand.mjs";
+import shared from "../../js/notion-content-shared.js";
 import { parseHtml, findElement, findMetaByName, findMetaByProperty } from "../lib/html-rewriter.mjs";
 
 function textContent(node) {
@@ -10,11 +10,13 @@ function content(node) {
   return node?.attrs?.find((attr) => attr.name === "content")?.value;
 }
 
-export function checkSiteBrand({ siteName, indexHtml, blogHtml, postHtml, manifest }) {
+export function checkSiteBrand({ config = {}, siteName, indexHtml, blogHtml, postHtml, manifest }) {
+  const brand = shared.getSitePresentation({ ...config, siteName });
+  const titleFor = (key, title = "") => shared.formatSiteTitle(brand.titles[key], { siteName, title });
   for (const [page, html, title, ogTitle] of [
-    ["index", indexHtml, siteName, siteName],
-    ["blog", blogHtml, `总览 — ${siteName}`, `总览 — ${siteName}`],
-    ["post", postHtml, `文章 — ${siteName}`, siteName],
+    ["index", indexHtml, titleFor("home"), titleFor("home")],
+    ["blog", blogHtml, titleFor("blog", "总览"), titleFor("blog", "总览")],
+    ["post", postHtml, titleFor("post", "文章"), siteName],
   ]) {
     const doc = parseHtml(html);
     assert.equal(textContent(findElement(doc, (node) => node.tagName === "title")), title, `${page} title`);
@@ -23,11 +25,21 @@ export function checkSiteBrand({ siteName, indexHtml, blogHtml, postHtml, manife
     for (const name of ["application-name", "apple-mobile-web-app-title"]) {
       assert.equal(content(findMetaByName(doc, name)), siteName, `${page} ${name}`);
     }
+    assert.equal(content(findMetaByName(doc, "theme-color")), brand.themeColor);
     if (page === "index") {
+      const featured = config.categoryNavigation?.featured?.name;
+      if (featured) {
+        const link = findElement(doc, node => node.attrs?.some(attr => attr.name === "data-featured-link"));
+        const href = new URL(link.attrs.find(attr => attr.name === "href").value, "https://fixture.invalid");
+        assert.equal(href.searchParams.get("category"), featured);
+        assert.equal(href.searchParams.get("view"), ["全部", "收藏"].includes(featured) ? "category" : null);
+        assert.equal(link.attrs.find(attr => attr.name === "aria-label").value, featured);
+        assert.equal(textContent(findElement(link, node => node.attrs?.some(attr => attr.name === "data-featured-label"))), featured);
+      }
       assert.equal(textContent(findElement(doc, (node) => node.tagName === "h1")), siteName, "home heading");
-      assert.equal(content(findMetaByName(doc, "description")), `${siteName} — 探索、记录、分享`, "home description");
+      assert.equal(content(findMetaByName(doc, "description")), [siteName, brand.subtitle].filter(Boolean).join(" — "), "home description");
     }
   }
   assert.equal(manifest.name, siteName, "manifest name");
-  assert.equal(manifest.short_name, readShortSiteName(siteName), "manifest short name");
+  assert.equal(manifest.short_name, brand.shortName, "manifest short name");
 }

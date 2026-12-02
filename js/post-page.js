@@ -36,7 +36,7 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=4", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261202-v816-46b08e723011", seoOrigin,
     ).href;
     const bookmarkElements = [fab, navBookmark].filter(Boolean);
     let isDisposed = false;
@@ -381,7 +381,7 @@
           typeof siteUtils.resolveShareImageUrl === "function"
             ? siteUtils.resolveShareImageUrl(post.coverImage, defaultShareImageUrl, seoOrigin)
             : defaultShareImageUrl;
-        const title = `${post.title} — ${siteName}`;
+        const title = window.NotionContentShared.formatSiteTitle(document.documentElement?.dataset?.articleTitle || "{title} — {siteName}", { title: post.title, siteName });
         const description = post.excerpt || post.title;
         if (typeof window.updateSeoMeta === "function") {
           window.updateSeoMeta({

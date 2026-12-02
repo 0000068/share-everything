@@ -2,7 +2,6 @@ const {
   DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES,
   resolveNotionContentSchema,
 } = require("../js/notion-content");
-const { ALL_CATEGORY } = require("./category-navigation");
 const { readCsvEnv } = require("./notion-config");
 
 const CONTENT_PROPERTY_ENV_NAMES = Object.freeze({
@@ -58,7 +57,7 @@ function buildDatabaseSorts(schema) {
 
 function buildCategoryFilter(category, schema) {
   const normalizedCategory = typeof category === "string" ? category.trim() : "";
-  if (!normalizedCategory || normalizedCategory === ALL_CATEGORY) {
+  if (!normalizedCategory) {
     return null;
   }
 

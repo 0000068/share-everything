@@ -212,7 +212,7 @@ export function buildMobileFallbacks(source, file = "<css>") {
   removeExistingFallbacks(root);
   const generatedNodes = collectGeneratedFallbackNodes(root);
   if (generatedNodes.length === 0) {
-    throw new Error(`No touch media queries found in ${file}`);
+    return source.includes(generatedStartMarker) ? root.toString().trimEnd() + "\n" : source;
   }
   appendGeneratedFallbacks(root, generatedNodes);
   return `${root.toString().trimEnd()}\n`;

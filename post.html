@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- Template note: api/post.js uses this file for SSR and overwrites CSP, OG, and canonical metadata. -->
-<html lang="zh-CN">
+<html lang="zh-CN" data-page-size="9" data-blog-title="{title} — {siteName}" data-article-title="{title} — {siteName}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -18,29 +18,29 @@
     <meta property="og:description" content="阅读文章详情" />
     <meta property="og:type" content="article" />
     <meta property="og:url" content="https://www.0000068.xyz/post.html" />
-    <meta property="og:image" content="https://www.0000068.xyz/og-image.jpg?v=4" />
+    <meta property="og:image" content="https://www.0000068.xyz/og-image.jpg?v=20261202-v816-46b08e723011" />
     <meta property="og:image:alt" content="Share Everything" />
     <link rel="canonical" href="https://www.0000068.xyz/post.html" />
     <!--SSR_HEAD_META_END-->
-    <link rel="icon" type="image/png" href="/favicon.png?v=4" />
+    <link rel="icon" type="image/png" href="/favicon.png?v=20261202-v816-46b08e723011" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/style.css?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="stylesheet" href="/css/post-page.css?v=20261202-v816-6a74a5ed40ef" />
+    <link rel="stylesheet" href="/css/style.css?v=20261202-v816-46b08e723011" />
+    <link rel="stylesheet" href="/css/post-page.css?v=20261202-v816-46b08e723011" />
     <!-- SITE_MODULE_PRELOADS_START -->
-    <link rel="modulepreload" href="/js/notion-content-shared.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/runtime-core.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/site-utils.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/ui-effects.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/seo-meta.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/spa-router.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/common.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/notion-content-utils.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/notion-content-url.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/notion-article-renderer.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/notion-content.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/notion-api.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/bookmark.js?v=20261202-v816-6a74a5ed40ef" />
-    <link rel="modulepreload" href="/js/post-page.js?v=20261202-v816-6a74a5ed40ef" />
+    <link rel="modulepreload" href="/js/notion-content-shared.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/runtime-core.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/site-utils.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/ui-effects.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/seo-meta.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/spa-router.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/common.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/notion-content-utils.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/notion-content-url.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/notion-article-renderer.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/notion-content.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/notion-api.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/bookmark.js?v=20261202-v816-46b08e723011" />
+    <link rel="modulepreload" href="/js/post-page.js?v=20261202-v816-46b08e723011" />
     <!-- SITE_MODULE_PRELOADS_END -->
   </head>
   <body data-page="post">
@@ -57,9 +57,9 @@
     <!-- Particles -->
     <canvas id="particles-canvas"></canvas>
 
-    <main id="spa-content">
+    <main id="spa-content" data-spa-content>
     <!-- Top Actions -->
-    <div class="top-actions" id="topActions">
+    <div class="top-actions" id="topActions" data-spa-actions>
       <a href="/" class="action-btn" data-nav="home">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -89,12 +89,12 @@
     </div>
 
     <!-- Page Transition Wrapper -->
-    <div class="page-transition-wrapper" id="pageWrapper">
+    <div class="page-transition-wrapper" id="pageWrapper" data-spa-transition>
     <!-- Content -->
     <div class="post-container">
-      <article class="post-article" id="postArticle">
+      <article class="post-article" data-post-slot="postArticle" id="postArticle">
         <!-- Back -->
-        <button class="post-back" id="postBack" type="button" aria-label="返回博客列表">
+        <button class="post-back" data-post-slot="postBack" id="postBack" type="button" aria-label="返回博客列表">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="19" y1="12" x2="5" y2="12"></line>
             <polyline points="12 19 5 12 12 5"></polyline>
@@ -103,7 +103,7 @@
         </button>
 
         <!-- Loading Skeleton -->
-        <div id="postSkeleton">
+        <div data-post-slot="postSkeleton" id="postSkeleton">
           <div class="skeleton" style="width: 80px; height: 24px; margin-bottom: 20px;"></div>
           <div class="skeleton" style="width: 100%; height: 48px; margin-bottom: 12px;"></div>
           <div class="skeleton" style="width: 60%; height: 48px; margin-bottom: 24px;"></div>
@@ -115,15 +115,15 @@
         </div>
 
         <!-- Post Content (rendered by JS) -->
-        <div id="postContent" style="display: none;"></div>
+        <div data-post-slot="postContent" id="postContent" style="display: none;"></div>
 
         <!-- Empty State -->
-        <div class="empty-state" id="postEmpty" style="display: none;">
+        <div class="empty-state" data-post-slot="postEmpty" id="postEmpty" style="display: none;">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
           </svg>
-          <p>文章不存在</p>
+          <p data-post-message>文章不存在</p>
           <p class="empty-state-helper">
             <a class="empty-state-link" data-empty-link href="/blog.html">返回博客列表</a>
           </p>
@@ -134,7 +134,7 @@
     <!-- Floating Bookmark Button -->
     </div> <!-- End Page Transition Wrapper -->
 
-    <button class="fab-bookmark" id="fabBookmark" type="button" style="display: none;" aria-label="收藏文章">
+    <button class="fab-bookmark" data-post-slot="fabBookmark" id="fabBookmark" type="button" style="display: none;" aria-label="收藏文章">
       <svg class="fab-bookmark-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
       </svg>
@@ -144,7 +144,7 @@
     <div class="visually-hidden" id="postStatus" role="status" aria-live="polite" aria-atomic="true"></div>
     </main>
 
-    <script src="/js/boot-guard.js?v=20261202-v816-6a74a5ed40ef"></script>
-    <script type="module" src="/js/app.js?v=20261202-v816-6a74a5ed40ef" data-spa-runtime></script>
+    <script src="/js/boot-guard.js?v=20261202-v816-46b08e723011"></script>
+    <script type="module" src="/js/app.js?v=20261202-v816-46b08e723011" data-spa-runtime></script>
   </body>
 </html>

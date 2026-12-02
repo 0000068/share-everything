@@ -50,6 +50,7 @@ const topActionBookmark = {
   dataset: { nav: "bookmarks" },
   querySelector: (selector) => (selector === "span" ? { textContent: "鏀惰棌" } : null),
 };
+const categoryQueries = [];
 const blogLocation = new URL("https://example.com/blog.html");
 const blogHistory = {
   pushCalls: [],
@@ -78,16 +79,20 @@ loadBrowserScript("js/blog-page.js", {
         { name: "Bookmarks", emoji: "🔖" },
       ],
       getPageSize: () => 9,
-      queryPosts: async () => ({
-        results: [],
+      queryPosts: async options => {
+        categoryQueries.push(options);
+        return { results: [],
         categories: [
-          { name: allCategory, label: allCategory, emoji: "📚" },
+          { view: "all", name: allCategory, label: allCategory, emoji: "📚" },
+          { view: "category", name: "全部" },
+          { view: "category", name: "收藏" },
           { name: "AI", label: "AI Lab", emoji: "🤖" },
         ],
         total: 0,
         totalPages: 1,
         currentPage: 1,
-      }),
+        };
+      },
     },
     PageRuntime: {
       register(pageId, pageModule) {
@@ -151,6 +156,16 @@ assert.equal(
   "false",
   "blog page should mark inactive filters with aria-pressed=false",
 );
+for (const name of ["全部", "收藏"]) {
+  const button = blogFiltersEl.children.find(child => child.dataset.view === "category" && child.dataset.category === name);
+  assert.ok(button, "real Notion categories should coexist with system views");
+  blogFiltersEl.dispatch("click", { target: { dataset: button.dataset, closest: () => button } });
+  assert.equal(blogLocation.searchParams.get("view"), "category");
+  assert.equal(blogLocation.searchParams.get("category"), name);
+  assert.equal(blogLocation.hash, "");
+  assert.equal(categoryQueries.at(-1).category, name);
+  if (name === allCategory) assert.equal(categoryQueries.at(-1).categoryView, "category");
+}
 const filterButton = {
     dataset: { category: "Tech" },
   closest(selector) {

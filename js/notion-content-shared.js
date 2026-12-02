@@ -13,7 +13,7 @@
   // Single source of truth for the OpenGraph share image path. Bump the v= query
   // string to cache-bust; consumers (HTML files via inject-site-meta.mjs, SSR
   // helpers, and runtime JS) read this constant instead of hardcoding the path.
-  const DEFAULT_SHARE_IMAGE_PATH = "/og-image.jpg?v=4";
+  const DEFAULT_SHARE_IMAGE_PATH = "/og-image.jpg?v=20261202-v816-46b08e723011";
   const FEATURED_CATEGORY_DEFINITIONS = Object.freeze([
     Object.freeze({
       name: "\u7cbe\u9009",
@@ -28,11 +28,11 @@
     }),
   ]);
   const REMOTE_BLOG_CATEGORIES = Object.freeze([
-    Object.freeze({ name: ALL_CATEGORY, emoji: "\u{1f4cb}", color: "cyan" }),
+    Object.freeze({ view: "all", name: ALL_CATEGORY, emoji: "\u{1f4cb}", color: "cyan" }),
     ...FEATURED_CATEGORY_DEFINITIONS.map(({ name, emoji, color }) => Object.freeze({ name, emoji, color })),
   ]);
   const BOOKMARK_ONLY_CATEGORIES = Object.freeze([
-    Object.freeze({ name: BOOKMARK_CATEGORY, emoji: "\u{1f4da}" }),
+    Object.freeze({ view: "bookmarks", name: BOOKMARK_CATEGORY, emoji: "\u{1f4da}" }),
   ]);
   const SUPPORTED_BLOG_CATEGORIES = Object.freeze([
     ...REMOTE_BLOG_CATEGORIES.map((category) => category.name),
@@ -89,7 +89,30 @@
     return CATEGORY_COLORS[category] || DEFAULT_CATEGORY_COLOR;
   }
 
+  const titleDefaults = Object.freeze({
+    home: "{siteName}", blog: "{title} — {siteName}", post: "{title} — {siteName}", article: "{title} — {siteName}",
+  });
+
+  function formatSiteTitle(template, { title = "", siteName = "" }) {
+    return template.replace(/\{(title|siteName)\}/g, (_, token) => token === "title" ? title : siteName);
+  }
+
+  function getSitePresentation(config = {}) {
+    const name = typeof config.siteName === "string" && config.siteName.trim() ? config.siteName.trim() : DEFAULT_SITE_NAME;
+    const color = (value, fallback) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+    const titles = Object.fromEntries(Object.entries(titleDefaults).map(([key, fallback]) =>
+      [key, typeof config.titles?.[key] === "string" && config.titles[key].trim() ? config.titles[key] : fallback]));
+    return {
+      name, titles, subtitle: String(config.subtitle ?? "探索、记录、分享"),
+      shortName: String(config.shortName || Array.from(name).slice(0, 12).join("")),
+      themeColor: color(config.theme_color, "#111528"), backgroundColor: color(config.background_color, "#0a0e1a"),
+      pageSize: Number.isInteger(config.pageSize) && config.pageSize >= 1 && config.pageSize <= 100 ? config.pageSize : 9,
+    };
+  }
+
   return Object.freeze({
+    getSitePresentation,
+    formatSiteTitle,
     ALL_CATEGORY,
     BOOKMARK_CATEGORY,
     BOOKMARK_ONLY_CATEGORIES,

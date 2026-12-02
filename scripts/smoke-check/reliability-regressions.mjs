@@ -337,7 +337,7 @@ function checkBrandAndDeployment() {
     for (const directory of ["js", "css", "assets"]) fs.cpSync(path.join(root, directory), path.join(fixture, directory), { recursive: true });
     const config = JSON.parse(read("site.config.json"));
     for (const siteName of ["Share Everything", "审计品牌", 'A&B <博客> "分享"', "😀".repeat(13)]) {
-      fs.writeFileSync(path.join(fixture, "site.config.json"), JSON.stringify({ ...config, siteName }));
+      fs.writeFileSync(path.join(fixture, "site.config.json"), JSON.stringify({ ...config, siteName, shortName: undefined }));
       execFileSync(process.execPath, [path.join(root, "scripts/inject-site-meta.mjs")], { cwd: fixture, stdio: "pipe", timeout: 10_000 });
       checkSiteBrand({
         siteName,

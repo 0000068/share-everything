@@ -1,3 +1,4 @@
+const { parseDatabaseId } = require("./notion-id");
 const {
   SAFE_FALLBACK_SITE_ORIGIN,
   normalizePositiveNumber,
@@ -33,9 +34,9 @@ function getNotionToken() {
 }
 
 function getDatabaseId() {
-  const id = process.env.NOTION_DATABASE_ID;
+  const id = parseDatabaseId(process.env.NOTION_DATABASE_ID);
   if (!id) {
-    throw createNotionRequestError("NOTION_DATABASE_ID is not configured", {
+    throw createNotionRequestError("NOTION_DATABASE_ID must be a database ID or Notion database link", {
       status: 500,
       code: "notion_config_error",
     });

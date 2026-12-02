@@ -2,7 +2,7 @@
   const CONFIG = {
     postsEndpoint: "/api/posts-data",
     postEndpoint: "/api/post-data",
-    pageSize: 9,
+    pageSize: Number(globalThis.document?.documentElement?.dataset?.pageSize) || 9,
   };
   const PUBLIC_CONTENT_REQUEST_TIMEOUT_MS = 35000;
   const POST_SUMMARY_CACHE_PREFIX = "notion_post_summary_";
@@ -115,6 +115,7 @@
     if (!name) return null;
     return {
       name,
+      view: category.view === "category" || name !== ALL_CATEGORY ? "category" : "all",
       label: truncateText(category.label, POST_SUMMARY_SESSION_MAX_CATEGORY_LABEL_LENGTH, name),
       emoji: truncateText(category.emoji, 8),
       color: normalizeColorName(category.color),
@@ -128,7 +129,7 @@
     const seen = new Set();
     return categories.map(normalizeCategoryItem).filter((category) => {
       if (!category) return false;
-      const key = normalizeSearchText(category.name);
+      const key = category.view + ":" + normalizeSearchText(category.name);
       if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -741,10 +742,10 @@
     }
   }
 
-  function buildPostQueryString({ category, search, page } = {}) {
+  function buildPostQueryString({ category, categoryView, search, page } = {}) {
     const params = new URLSearchParams();
 
-    if (category && category !== ALL_CATEGORY) {
+    if (category && (categoryView === "category" || category !== ALL_CATEGORY)) {
       params.set("category", category);
     }
 
@@ -836,9 +837,9 @@
     }
   }
 
-  async function fetchPostsRemote({ category, search, page = 1 } = {}, { signal } = {}) {
+  async function fetchPostsRemote({ category, categoryView, search, page = 1 } = {}, { signal } = {}) {
     throwIfAborted(signal);
-    const query = { category, search, page };
+    const query = { category, categoryView, search, page };
     const requestKey = buildPostsRequestKey(query);
     const cachedResponse = readCachedPostsResponse(requestKey);
     if (cachedResponse) {

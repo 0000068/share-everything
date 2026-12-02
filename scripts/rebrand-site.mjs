@@ -7,7 +7,6 @@ const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DEFAULT_CONFIG_PATH = path.join(rootDir, "site.config.json");
 const MAX_SITE_NAME_LENGTH = 80;
 const MAX_FEATURED_NAME_LENGTH = 32;
-const RESERVED_CATEGORY_NAMES = new Set(["全部", "收藏"]);
 
 function isMainModule(importMetaUrl) {
   if (!process.argv[1]) return false;
@@ -76,6 +75,7 @@ export function buildRebrandedConfig(currentConfig, {
       fieldName: "siteName",
       maxLength: MAX_SITE_NAME_LENGTH,
     });
+    if (nextConfig.siteName !== previous.siteName) delete nextConfig.shortName;
   }
   if (String(siteUrl).trim()) {
     nextConfig.siteUrl = normalizeSiteOrigin(siteUrl);
@@ -87,9 +87,6 @@ export function buildRebrandedConfig(currentConfig, {
       fieldName: "featuredCategory",
       maxLength: MAX_FEATURED_NAME_LENGTH,
     });
-    if (RESERVED_CATEGORY_NAMES.has(normalizedFeatured)) {
-      throw new Error(`featuredCategory cannot use reserved navigation name: ${normalizedFeatured}`);
-    }
     nextConfig.categoryNavigation = nextConfig.categoryNavigation || {};
     const prevFeaturedName = nextConfig.categoryNavigation.featured?.name || "";
     nextConfig.categoryNavigation.featured = {

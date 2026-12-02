@@ -46,17 +46,18 @@ export async function runOnboardingChecks({ assert }) {
   assert.equal(uuidValid.valid, true, "dashed UUID Notion database ID should be valid");
   assert.equal(uuidValid.normalizedId, SYNTHETIC_DB_ID);
 
-  const appUrlInvalid = inspectDatabaseIdInput(
+  const appUrl = inspectDatabaseIdInput(
     `https://app.notion.com/p/${SYNTHETIC_DB_ID}?v=${SYNTHETIC_VIEW_ID}&source=copy_link`,
   );
-  assert.equal(appUrlInvalid.valid, false, "full Notion URL should be flagged as invalid database ID");
-  assert.equal(appUrlInvalid.looksLikeUrl, true, "full Notion URL should be recognized as URL");
+  assert.equal(appUrl.valid, true, "full Notion Copy link should resolve to its database");
+  assert.equal(appUrl.looksLikeUrl, true, "full Notion URL should be recognized as URL");
   assert.equal(
-    appUrlInvalid.extractedId,
+    appUrl.extractedId,
     SYNTHETIC_DB_ID,
     "URL diagnostic should extract exact 32-char ID before ?v=",
   );
-  assert.ok(appUrlInvalid.hint.includes(SYNTHETIC_DB_ID), "hint should guide user to the exact extracted ID");
+  assert.equal(appUrl.normalizedId, SYNTHETIC_DB_ID);
+  assert.equal(inspectDatabaseIdInput("https://other.example/" + SYNTHETIC_DB_ID).valid, false);
 
   const shortInvalid = inspectDatabaseIdInput("not-a-valid-id");
   assert.equal(shortInvalid.valid, false, "malformed ID should be rejected");
@@ -118,6 +119,7 @@ export async function runOnboardingChecks({ assert }) {
   assert.ok(hints401.some((line) => line.includes("ntn_")), "token prefix hint should trigger for non-ntn/secret tokens");
   assert.ok(hints401.some((line) => line.includes("401")), "401 diagnostic should explain invalid token causes");
 
+  assert.ok(diagnoseNotionError({ notionCode: "multiple_data_sources_for_database" }).some(line => line.includes("单数据源")));
   const hints403 = diagnoseNotionError({ status: 403, notionCode: "restricted_resource" });
   assert.ok(hints403.some((line) => line.includes("Read content")), "403 diagnostic should point to Read content capability");
 
@@ -128,16 +130,7 @@ export async function runOnboardingChecks({ assert }) {
   assert.throws(() => normalizeBrandLabel("Bad <script>", { fieldName: "siteName", maxLength: 80 }), /angle brackets/);
 
   const baseConfig = JSON.parse(fs.readFileSync("site.config.json", "utf8"));
-  assert.throws(
-    () => buildRebrandedConfig(baseConfig, { featuredCategory: "全部" }),
-    /reserved navigation name/,
-    "rebrand-site must reject reserved category name '全部'",
-  );
-  assert.throws(
-    () => buildRebrandedConfig(baseConfig, { featuredCategory: "收藏" }),
-    /reserved navigation name/,
-    "rebrand-site must reject reserved category name '收藏'",
-  );
+  for (const name of ["全部", "收藏"]) assert.doesNotThrow(() => buildRebrandedConfig(baseConfig, { featuredCategory: name }));
 
   const longTitleResult = buildRebrandedConfig(baseConfig, {
     siteName: "Alice's Very Long Engineering Blog",

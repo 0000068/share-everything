@@ -19,7 +19,7 @@
     "audit:dependencies": "npm audit --audit-level=high",
     "assets:stamp": "node scripts/stamp-asset-version.mjs",
     "assets:sync": "npm run mobile:fallbacks && npm run meta:inject && npm run assets:stamp",
-    "build": "node scripts/build-mobile-fallbacks.mjs --check && node scripts/inject-site-meta.mjs --check && node scripts/build-static.mjs",
+    "build": "node scripts/build-mobile-fallbacks.mjs --check && node scripts/inject-site-meta.mjs --check && node scripts/build-static.mjs && node scripts/inject-site-meta.mjs --deploy",
     "architecture:check": "node scripts/architecture-check.mjs",
     "check": "npm run lint && npm run architecture:check && node scripts/build-mobile-fallbacks.mjs --check && node scripts/inject-site-meta.mjs --check && node scripts/smoke-check.mjs",
     "dev": "node scripts/local-server.mjs",

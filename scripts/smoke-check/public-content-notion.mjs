@@ -100,7 +100,7 @@ assert.equal(
     status: 404,
     notionCode: "object_not_found",
     resourceType: "database",
-    detail: "Could not find database with ID: test-database",
+    detail: "Could not find database with ID: 1f5ef39d6187b3e55fdfb0d1b1bc47e6",
   }),
   500,
   "public post helper should treat missing database metadata as a server-side configuration error",
@@ -767,7 +767,7 @@ const queryCacheServerNotion = loadCommonJsModule("server/notion-server.js", [],
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "query-cache-database",
+      NOTION_DATABASE_ID: "774e5730f4c604cfc59a026143279a65",
       SITE_URL: "https://example.com",
       PUBLIC_PAGE_SUMMARY_CACHE_TTL_MS: "120000",
     },
@@ -775,7 +775,7 @@ const queryCacheServerNotion = loadCommonJsModule("server/notion-server.js", [],
   fetch: async (url, init = {}) => {
     const requestUrl = String(url);
 
-    if (requestUrl.endsWith("/databases/query-cache-database")) {
+    if (requestUrl.endsWith("/databases/774e5730f4c604cfc59a026143279a65")) {
       queryCacheFetchCounts.database += 1;
       return createJsonResponse({
         properties: {
@@ -797,7 +797,7 @@ const queryCacheServerNotion = loadCommonJsModule("server/notion-server.js", [],
       });
     }
 
-    if (requestUrl.endsWith("/databases/query-cache-database/query")) {
+    if (requestUrl.endsWith("/databases/774e5730f4c604cfc59a026143279a65/query")) {
       queryCacheFetchCounts.pageQueries += 1;
       const requestBody = JSON.parse(init?.body || "{}");
       queryCacheRequestBodies.push(requestBody);
@@ -963,7 +963,7 @@ const staleMetadataService = loadCommonJsModule("server/post-service.js", [], {
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "stale-metadata-database",
+      NOTION_DATABASE_ID: "6a2a44f211eccbafa0706ca4d11607ae",
       DATABASE_METADATA_TTL_MS: "120000",
       SITE_URL: "https://example.com",
       VERCEL: "1",
@@ -1051,14 +1051,14 @@ const dedupedServerNotion = loadCommonJsModule("server/notion-server.js", [], {
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "test-database",
+      NOTION_DATABASE_ID: "1f5ef39d6187b3e55fdfb0d1b1bc47e6",
       SITE_URL: "https://example.com",
     },
   },
   fetch: async (url) => {
     const requestUrl = String(url);
 
-    if (requestUrl.endsWith("/databases/test-database")) {
+    if (requestUrl.endsWith("/databases/1f5ef39d6187b3e55fdfb0d1b1bc47e6")) {
       dedupedFetchCounts.database += 1;
       return createJsonResponse({
         properties: {
@@ -1072,7 +1072,7 @@ const dedupedServerNotion = loadCommonJsModule("server/notion-server.js", [], {
       await new Promise((resolve) => setTimeout(resolve, 15));
       return createJsonResponse({
         id: "post-1",
-        parent: { database_id: "test-database" },
+        parent: { database_id: "1f5ef39d6187b3e55fdfb0d1b1bc47e6" },
         properties: {
           Name: {
             id: "title",
@@ -1139,7 +1139,7 @@ const encodedPathServerNotion = loadCommonJsModule("server/notion-server.js", []
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "encoded/database",
+      NOTION_DATABASE_ID: "ca4dd1ebd4207ce07f6f4adf58f19eb6",
       SITE_URL: "https://example.com",
     },
   },
@@ -1147,7 +1147,7 @@ const encodedPathServerNotion = loadCommonJsModule("server/notion-server.js", []
     const requestUrl = String(url);
     encodedPathRequests.push(requestUrl);
 
-    if (requestUrl.endsWith("/databases/encoded%2Fdatabase")) {
+    if (requestUrl.endsWith("/databases/ca4dd1ebd4207ce07f6f4adf58f19eb6")) {
       return createJsonResponse({
         properties: {
           Name: { id: "title", name: "Name", type: "title" },
@@ -1158,7 +1158,7 @@ const encodedPathServerNotion = loadCommonJsModule("server/notion-server.js", []
     if (requestUrl.endsWith("/pages/unsafe%2Fpost%3Fdebug%3D1")) {
       return createJsonResponse({
         id: "safe-post-id",
-        parent: { database_id: "encoded/database" },
+        parent: { database_id: "ca4dd1ebd4207ce07f6f4adf58f19eb6" },
         properties: {
           Name: {
             id: "title",
@@ -1211,7 +1211,7 @@ const retryServerNotion = loadCommonJsModule("server/notion-server.js", [], {
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "retry-database",
+      NOTION_DATABASE_ID: "190ba547ecfb940f2ecbc8917f0f5c37",
       NOTION_SINGLE_FLIGHT_ERROR_COOLDOWN_MS: "2000",
       SITE_URL: "https://example.com",
     },
@@ -1219,7 +1219,7 @@ const retryServerNotion = loadCommonJsModule("server/notion-server.js", [], {
   fetch: async (url) => {
     const requestUrl = String(url);
 
-    if (requestUrl.endsWith("/databases/retry-database")) {
+    if (requestUrl.endsWith("/databases/190ba547ecfb940f2ecbc8917f0f5c37")) {
       retryFetchCounts.database += 1;
       return createJsonResponse({
         properties: {
@@ -1242,7 +1242,7 @@ const retryServerNotion = loadCommonJsModule("server/notion-server.js", [], {
 
       return createJsonResponse({
         id: "retry-post",
-        parent: { database_id: "retry-database" },
+        parent: { database_id: "190ba547ecfb940f2ecbc8917f0f5c37" },
         properties: {
           Name: {
             id: "title",
@@ -1317,7 +1317,7 @@ const invalidPostCacheServerNotion = loadCommonJsModule("server/notion-server.js
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "ttl-post-database",
+      NOTION_DATABASE_ID: "ec2d23142ac3116a099536604b95876a",
       PUBLIC_POST_CACHE_TTL_MS: "not-a-number",
       SITE_URL: "https://example.com",
     },
@@ -1325,7 +1325,7 @@ const invalidPostCacheServerNotion = loadCommonJsModule("server/notion-server.js
   fetch: async (url) => {
     const requestUrl = String(url);
 
-    if (requestUrl.endsWith("/databases/ttl-post-database")) {
+    if (requestUrl.endsWith("/databases/ec2d23142ac3116a099536604b95876a")) {
       invalidPostCacheFetchCounts.database += 1;
       return createJsonResponse({
         properties: {
@@ -1338,7 +1338,7 @@ const invalidPostCacheServerNotion = loadCommonJsModule("server/notion-server.js
       invalidPostCacheFetchCounts.page += 1;
       return createJsonResponse({
         id: "ttl-post",
-        parent: { database_id: "ttl-post-database" },
+        parent: { database_id: "ec2d23142ac3116a099536604b95876a" },
         properties: {
           Name: {
             id: "title",
@@ -1386,7 +1386,7 @@ const invalidMetadataServerNotion = loadCommonJsModule("server/notion-server.js"
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "ttl-metadata-database",
+      NOTION_DATABASE_ID: "66c2c7d559b355eacc2e0dacb860fa0d",
       DATABASE_METADATA_TTL_MS: "not-a-number",
       SITE_URL: "https://example.com",
     },
@@ -1394,7 +1394,7 @@ const invalidMetadataServerNotion = loadCommonJsModule("server/notion-server.js"
   fetch: async (url) => {
     const requestUrl = String(url);
 
-    if (requestUrl.endsWith("/databases/ttl-metadata-database")) {
+    if (requestUrl.endsWith("/databases/66c2c7d559b355eacc2e0dacb860fa0d")) {
       invalidMetadataFetchCounts.database += 1;
       return createJsonResponse({
         properties: {
@@ -1403,7 +1403,7 @@ const invalidMetadataServerNotion = loadCommonJsModule("server/notion-server.js"
       });
     }
 
-    if (requestUrl.endsWith("/databases/ttl-metadata-database/query")) {
+    if (requestUrl.endsWith("/databases/66c2c7d559b355eacc2e0dacb860fa0d/query")) {
       invalidMetadataFetchCounts.query += 1;
       return createJsonResponse({
         results: [],
@@ -1480,7 +1480,7 @@ const blockBudgetService = loadCommonJsModule("server/block-service.js", [], {
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "block-budget-database",
+      NOTION_DATABASE_ID: "eb0288b26bf036f768f670d8723d9c66",
       NOTION_BLOCK_CHILD_CONCURRENCY: "1",
       NOTION_BLOCK_TOTAL_LIMIT: "3",
     },
@@ -1560,7 +1560,7 @@ const singleFlightCooldownServerNotion = loadCommonJsModule("server/notion-serve
     env: {
       ...process.env,
       NOTION_TOKEN: "test-token",
-      NOTION_DATABASE_ID: "single-flight-cooldown-database",
+      NOTION_DATABASE_ID: "fd7fa990ea62f967cb29e34cfa0f8708",
       NOTION_SINGLE_FLIGHT_ERROR_COOLDOWN_MS: "1000",
       SITE_URL: "https://example.com",
       VERCEL: "1",
@@ -1569,7 +1569,7 @@ const singleFlightCooldownServerNotion = loadCommonJsModule("server/notion-serve
   fetch: async (url) => {
     const requestUrl = String(url);
 
-    if (requestUrl.endsWith("/databases/single-flight-cooldown-database")) {
+    if (requestUrl.endsWith("/databases/fd7fa990ea62f967cb29e34cfa0f8708")) {
       singleFlightCooldownFetchCounts.database += 1;
       if (singleFlightCooldownNow < 51_001) {
         return createJsonResponse({
@@ -1588,7 +1588,7 @@ const singleFlightCooldownServerNotion = loadCommonJsModule("server/notion-serve
       });
     }
 
-    if (requestUrl.endsWith("/databases/single-flight-cooldown-database/query")) {
+    if (requestUrl.endsWith("/databases/fd7fa990ea62f967cb29e34cfa0f8708/query")) {
       singleFlightCooldownFetchCounts.query += 1;
       return createJsonResponse({
         results: [],

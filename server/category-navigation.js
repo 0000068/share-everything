@@ -351,7 +351,7 @@ function createCategoryNavigation(rawConfig = {}) {
     const addCategory = (name, details = {}) => {
       const normalizedName = normalizeCategoryName(name);
       const key = normalizeName(normalizedName);
-      if (!key || normalizedName === ALL_CATEGORY || normalizedName === BOOKMARK_CATEGORY) {
+      if (!key) {
         return;
       }
 
@@ -410,11 +410,12 @@ function createCategoryNavigation(rawConfig = {}) {
       if (item.emoji) {
         usedCategoryEmojis.add(item.emoji);
       }
-      return item;
+      return { ...item, view: "category" };
     });
 
     return [
       {
+        view: "all",
         name: ALL_CATEGORY,
         label: ALL_CATEGORY,
         emoji: "\u{1f4cb}",

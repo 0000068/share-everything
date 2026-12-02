@@ -1,3 +1,4 @@
+import notionId from "../../server/notion-id.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -5,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { loadDotEnvFile } from "../lib/dotenv.mjs";
 import { collectImageRefs, estimateReadTime, findInlineImages, markdownToNotionBlocks, parseFrontmatter } from "./markdown-to-notion.mjs";
 import { checkImageMap, classifyImage, imageOrigin, preparePublicationImages, uploadImage, verifyImage } from "./publication-images.mjs";
-import { buildNotionProperties, createNotionClient, pageIdOf, planRequests, propertySchema } from "./notion-write.mjs";
+import { buildNotionProperties, createNotionClient, planRequests, propertySchema } from "./notion-write.mjs";
 import { publishPage } from "./publish-page.mjs";
 import { readPublisherState, sha256, writeAtomicJson } from "./publisher-state.mjs";
 export { buildNotionProperties, parseRetryAfterMs } from "./notion-write.mjs";
@@ -105,7 +106,7 @@ export async function runPublisher(argv, { env = process.env, request, upload = 
     if (!preview) throw new Error("R2_PUBLIC_ORIGIN is required to upload or publish local images");
     warnings.push("Local images have preview-only URLs until R2_PUBLIC_ORIGIN is configured.");
   }
-  const databaseId = env.NOTION_DATABASE_ID ? pageIdOf(env.NOTION_DATABASE_ID) : "";
+  const databaseId = notionId.parseDatabaseId(env.NOTION_DATABASE_ID);
   const bucket = env.R2_BUCKET_NAME || "";
   const reader = args.action === "publish" ? env.NOTION_PUBLISHER_TOKEN : env.NOTION_TOKEN || env.NOTION_PUBLISHER_TOKEN;
   const schemaChecked = Boolean(databaseId && reader && !args.offline);

@@ -24,9 +24,19 @@
   }
 
   const LISTING_CONTENT = createListingContentFacade();
-  const ALL_CATEGORY = LISTING_CONTENT.ALL_CATEGORY;
-  const BOOKMARK_CATEGORY = LISTING_CONTENT.BOOKMARK_CATEGORY;
-  const DEFAULT_PAGE_SIZE = 9;
+  const ALL_CATEGORY = Symbol("all");
+  const BOOKMARK_CATEGORY = Symbol("bookmarks");
+
+  function categoryKey(name, view) {
+    if (view === "category") return name;
+    if (view === "bookmarks" || name === LISTING_CONTENT.BOOKMARK_CATEGORY) return BOOKMARK_CATEGORY;
+    if (view === "all" || !name || name === LISTING_CONTENT.ALL_CATEGORY) return ALL_CATEGORY;
+    return name;
+  }
+
+  function readCategory(params) {
+    return categoryKey(normalizeListingCategory(params.get("category")), params.get("view"));
+  }
   const PRIORITY_COVER_IMAGE_COUNT = 1;
   const EAGER_COVER_IMAGE_COUNT = 3;
   const PAGINATION_SIBLING_COUNT = 2;
@@ -151,7 +161,7 @@
     const preloadedCoverImages = new Set();
     const preloadedCoverLinks = new Set();
     let categories = hasRemoteSource ? notionApi.getCategories() : BOOKMARK_ONLY_CATEGORIES;
-    let validCategories = new Set([...categories.map((cat) => cat.name), BOOKMARK_CATEGORY]);
+    let validCategories = new Set([...categories.map(cat => categoryKey(cat.name, cat.view)), BOOKMARK_CATEGORY]);
 
     const params = new URLSearchParams(window.location.search);
     const rawCategory = params.get("category");
@@ -160,7 +170,7 @@
     const bookmarkHashState = parseBookmarkListingHash(window.location.hash);
 
     if (rawCategory !== null) {
-      currentCategory = normalizeListingCategory(rawCategory) || defaultCategory;
+      currentCategory = readCategory(params) || defaultCategory;
       if (currentCategory !== rawCategory || currentCategory === defaultCategory) {
         didNormalizeRoute = true;
       }
@@ -220,7 +230,7 @@
       return null;
     }
 
-    const pageSize = notionApi?.getPageSize?.() || DEFAULT_PAGE_SIZE;
+    const pageSize = notionApi?.getPageSize?.() || Number(document.documentElement?.dataset?.pageSize) || 9;
     searchInput.setAttribute("aria-controls", "blogGrid");
 
     function clearCardReveal() {
@@ -313,7 +323,7 @@
       if (bookmarkState.active) return { category: BOOKMARK_CATEGORY, search: bookmarkState.search, page: bookmarkState.page };
       if (targetUrl.hash) return null;
       return {
-        category: normalizeListingCategory(targetUrl.searchParams.get("category") || ALL_CATEGORY),
+        category: readCategory(targetUrl.searchParams),
         search: normalizeListingSearch(targetUrl.searchParams.get("search") || ""),
         page: normalizeListingPage(targetUrl.searchParams.get("page"), 1),
       };
@@ -323,7 +333,7 @@
       clearTimeout(searchDebounce);
       searchDebounce = null;
       clearBookmarkRemovalTimer();
-      const rawCategory = normalizeListingCategory(category) || defaultCategory;
+      const rawCategory = category === ALL_CATEGORY || category === BOOKMARK_CATEGORY ? category : normalizeListingCategory(category) || defaultCategory;
       const nextCategory = hasRemoteSource || validCategories.has(rawCategory) ? rawCategory : defaultCategory;
       const nextSearch = normalizeListingSearch(search);
       const nextPage = normalizeListingPage(page, 1);
@@ -560,12 +570,12 @@
     }
 
     function updatePageUI() {
-      const displayCategory = currentCategory === ALL_CATEGORY ? "总览" : currentCategory;
+      const displayCategory = isBookmarkView() ? LISTING_CONTENT.BOOKMARK_CATEGORY : currentCategory === ALL_CATEGORY ? "总览" : currentCategory;
       const titleEl = document.querySelector(".page-title");
       if (titleEl) titleEl.textContent = displayCategory;
 
       const isLocalBookmarkView = isBookmarkView();
-      const title = `${displayCategory} — ${siteName}`;
+      const title = window.NotionContentShared.formatSiteTitle(document.documentElement?.dataset?.blogTitle || "{title} — {siteName}", { title: displayCategory, siteName });
       const description = isLocalBookmarkView
         ? "浏览当前浏览器中保存的本地收藏文章。"
         : currentSearch
@@ -605,7 +615,7 @@
       const seen = new Set();
       const normalized = nextCategories.map(normalizeCategoryNavItem).filter((cat) => {
         if (!cat) return false;
-        const key = cat.name.toLowerCase();
+        const key = categoryKey(cat.name.toLowerCase(), cat.view);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -613,32 +623,34 @@
       if (normalized.length === 0) return false;
       if (
         normalized.length === categories.length
-        && normalized.every((next, i) => categories[i]?.name === next.name && categories[i]?.label === next.label && categories[i]?.emoji === next.emoji)
+        && normalized.every((next, i) => categories[i]?.view === next.view && categories[i]?.name === next.name && categories[i]?.label === next.label && categories[i]?.emoji === next.emoji)
       ) return false;
 
       categories = normalized;
-      validCategories = new Set([...categories.map((cat) => cat.name), BOOKMARK_CATEGORY]);
+      validCategories = new Set([...categories.map(cat => categoryKey(cat.name, cat.view)), BOOKMARK_CATEGORY]);
       return true;
     }
 
     function renderFilters() {
       const buttons = Array.from(filtersEl.children);
       const reusable = buttons.length === categories.length && buttons.every((button, i) =>
-        button.dataset.category === categories[i].name);
-      const focusedCategory = filtersEl.contains(document.activeElement)
-        ? document.activeElement?.dataset?.category : null;
+        button.dataset.category === categories[i].name && button.dataset.view === (categories[i].view || ""));
+      const focusedCategory = document.activeElement?.dataset?.category && filtersEl.contains(document.activeElement)
+        ? categoryKey(document.activeElement?.dataset?.category, document.activeElement?.dataset?.view) : null;
       if (!reusable) filtersEl.replaceChildren();
       categories.forEach((category, index) => {
-        const active = category.name === currentCategory;
+        const key = categoryKey(category.name, category.view);
+        const active = key === currentCategory;
         const button = reusable ? buttons[index] : document.createElement("button");
         button.type = "button";
         button.className = `filter-btn${active ? " active" : ""}`;
         button.dataset.category = category.name;
+        button.dataset.view = category.view || "";
         button.setAttribute("aria-pressed", String(active));
         button.textContent = `${category.emoji ? category.emoji + " " : ""}${category.label || category.name}`;
         if (!reusable) {
           filtersEl.appendChild(button);
-          if (category.name === focusedCategory) button.focus();
+          if (key === focusedCategory) button.focus();
         }
       });
     }
@@ -648,7 +660,10 @@
         return buildBookmarkListingUrl({ pathname: window.location.pathname, search: currentSearch, page: currentPage });
       }
       const nextParams = new URLSearchParams();
-      if (currentCategory !== ALL_CATEGORY) nextParams.set("category", currentCategory);
+      if (currentCategory !== ALL_CATEGORY) {
+        nextParams.set("category", currentCategory);
+        if ([LISTING_CONTENT.ALL_CATEGORY, LISTING_CONTENT.BOOKMARK_CATEGORY].includes(currentCategory)) nextParams.set("view", "category");
+      }
       if (currentSearch) nextParams.set("search", currentSearch);
       if (currentPage > 1) nextParams.set("page", String(currentPage));
       const qs = nextParams.toString();
@@ -840,7 +855,8 @@
 
     async function loadCurrentPageData(signal) {
       if (!isBookmarkView()) {
-        return notionApi.queryPosts({ category: currentCategory, search: currentSearch, page: currentPage }, { signal });
+        return notionApi.queryPosts({ category: currentCategory === ALL_CATEGORY ? LISTING_CONTENT.ALL_CATEGORY : currentCategory,
+          ...(currentCategory === LISTING_CONTENT.ALL_CATEGORY ? { categoryView: "category" } : {}), search: currentSearch, page: currentPage }, { signal });
       }
       return buildBookmarkPageData({ bookmarkManager, search: currentSearch, page: currentPage, pageSize, onBeforeRead: scheduleBookmarkMetadataHydration });
     }
@@ -957,7 +973,7 @@
 
       commitPendingSearch();
       clearBookmarkRemovalTimer();
-      currentCategory = button.dataset.category || ALL_CATEGORY;
+      currentCategory = categoryKey(button.dataset.category, button.dataset.view);
       currentPage = 1;
       syncListingUrl(HISTORY_MODE_PUSH);
       updatePageUI();
@@ -1123,9 +1139,10 @@
         } else {
           if (!isBookmarkView()) return;
           if (!hasRemoteSource) { syncListingUrl(HISTORY_MODE_REPLACE); return; }
-          currentCategory = ALL_CATEGORY;
-          currentSearch = "";
-          currentPage = 1;
+          const restored = readListingStateFromUrl(window.location.href);
+          currentCategory = restored?.category || ALL_CATEGORY;
+          currentSearch = restored?.search || "";
+          currentPage = restored?.page || 1;
         }
         searchInput.value = currentSearch;
         updatePageUI();

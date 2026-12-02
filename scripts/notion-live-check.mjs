@@ -1,3 +1,4 @@
+import notionId from "../server/notion-id.js";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,51 +27,11 @@ function isMainModule(importMetaUrl) {
 
 export function inspectDatabaseIdInput(rawValue) {
   const raw = String(rawValue || "").trim();
-  if (!raw) {
-    return {
-      valid: false,
-      normalizedId: "",
-      looksLikeUrl: false,
-      extractedId: "",
-      hint: "NOTION_DATABASE_ID 为空。请在 Notion 数据库页面点击 Copy link，提取 `?v=` 前面的 32 位字母数字 ID。",
-    };
-  }
-
-  const looksLikeUrl = /^https?:\/\//i.test(raw) || raw.includes("notion.so/") || raw.includes("notion.com/");
-  if (looksLikeUrl) {
-    const withoutQuery = raw.split(/[?#]/, 1)[0];
-    const urlIdMatch = /([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/)?$/i.exec(withoutQuery);
-    const extractedId = urlIdMatch ? urlIdMatch[1].replace(/-/g, "").toLowerCase() : "";
-    return {
-      valid: false,
-      normalizedId: "",
-      looksLikeUrl: true,
-      extractedId,
-      hint: extractedId
-        ? `检测到你把完整的 Notion 链接填进了 NOTION_DATABASE_ID。请只保留 32 位数据库 ID：${extractedId}`
-        : "检测到你填入了 Notion 网页链接，但未能提取 32 位数据库 ID。请只复制 `?v=` 前面那段 32 位十六进制字符串。",
-    };
-  }
-
-  const compact = raw.replace(/-/g, "").toLowerCase();
-  const validFormat = /^[0-9a-f]{32}$/.test(compact)
-    && (raw.length === 32 || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw));
-  if (!validFormat) {
-    return {
-      valid: false,
-      normalizedId: "",
-      looksLikeUrl: false,
-      extractedId: "",
-      hint: `NOTION_DATABASE_ID 格式无效（当前长度 ${raw.length}）。它应为 32 位十六进制字符（允许带连字符 UUID 格式）。`,
-    };
-  }
-
+  const normalizedId = notionId.parseDatabaseId(raw);
   return {
-    valid: true,
-    normalizedId: compact,
-    looksLikeUrl: false,
-    extractedId: compact,
-    hint: "",
+    valid: Boolean(normalizedId), normalizedId, extractedId: normalizedId,
+    looksLikeUrl: /^https?:\/\//i.test(raw),
+    hint: normalizedId ? "" : "请输入 32 位数据库 ID、UUID 或数据库页面的完整 Notion Copy link。",
   };
 }
 
@@ -180,6 +141,9 @@ export function diagnoseNotionError(error, { token = "", databaseId = "" } = {})
     hints.push("请求 Notion API 超时或网络不可达：请检查本地网络/代理设置，或适当调大 `NOTION_REQUEST_TIMEOUT_MS`。");
   }
 
+  if (/multiple[\s_-]+data[\s_-]+sources|more than one data source/i.test([message, notionCode, code, error?.detail].join(" "))) {
+    hints.push("当前读端支持单数据源数据库。请为此博客选择仅有一个数据源的数据库。");
+  }
   return hints;
 }
 

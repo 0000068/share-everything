@@ -1,6 +1,17 @@
 {
   "siteUrl": "https://www.0000068.xyz",
   "siteName": "Share Everything",
+  "shortName": "Share",
+  "subtitle": "探索、记录、分享",
+  "titles": {
+    "home": "{siteName}",
+    "blog": "{title} — {siteName}",
+    "post": "{title} — {siteName}",
+    "article": "{title} — {siteName}"
+  },
+  "theme_color": "#111528",
+  "background_color": "#0a0e1a",
+  "pageSize": 9,
   "categoryNavigation": {
     "featured": {
       "name": "精选",
