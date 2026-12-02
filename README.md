@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-8.16.0-00e5ff?style=flat-square" alt="Version" />
+  <a href="package.json">查看当前版本</a>
   <img src="https://img.shields.io/badge/node-22.13--22.x%20%7C%2024.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node" />
   <img src="https://img.shields.io/badge/deploy-Vercel-000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
   <img src="https://img.shields.io/badge/CMS-Notion-000?style=flat-square&logo=notion&logoColor=white" alt="Notion" />
@@ -119,6 +119,8 @@
 ### 1. 分类导航与配色
 
 `site.config.json` 的 `subtitle` 用于首页分享描述，`shortName` 用于 PWA 短名称。`titles.home`、`titles.blog`、`titles.post`、`titles.article` 支持 `{siteName}` 与 `{title}`。`theme_color` 和 `background_color` 接受六位十六进制颜色。`pageSize`（1–100，默认 9）同时作用于列表和本地收藏。通过改名命令更换站名时会重新生成短名称，也可在配置中指定 `shortName` 后运行 `npm run assets:sync`。
+
+首屏预算把 HTML 与其本地关键样式、脚本分别按 Gzip level 6 压缩。首页、列表、文章的上限依次为 44、82、94 KiB，最多 14、21、23 次请求（含 HTML）。Smoke 同时报告未压缩 JavaScript 字节数。
 
 订阅地址为 `/rss.xml`。阅读器可以从首页、列表和文章页面自动发现订阅。订阅提供最近 30 篇公开文章的标题、摘要与永久链接。
 
@@ -316,7 +318,7 @@ Notion Database
 | 前端 | 原生 HTML5 + CSS3 + Vanilla JS（零框架） | 静态入口、SPA 预取导航、本地书签、MathML 公式渲染 |
 | 服务端 | Vercel Serverless Functions + Sharp | 公开数据 API、文章 SSR、封面转码、签名图片代理、SEO 端点 |
 | CMS | Notion API v2022-06-28 | 唯一内容与分类元数据来源 |
-| 测试 | ESLint + 架构门禁 + Smoke / 并发回归 + 真实浏览器回归 | 边界隔离、256 KiB 性能红线、视觉与无障碍契约 |
+| 测试 | ESLint + 架构门禁 + Smoke / 并发回归 + 真实浏览器回归 | 边界隔离、首屏 Gzip 字节与请求数、视觉与无障碍回归 |
 
 <details>
 <summary>展开查看完整目录结构</summary>

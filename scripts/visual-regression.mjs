@@ -976,7 +976,7 @@ function buildReadinessExpression(readiness) {
     return `(() => {
       const title = document.querySelector(".hero-title");
       const search = document.querySelector(".hero-search");
-      const actions = document.querySelector(".hero-cta-group");
+      const actions = document.querySelector("main a[aria-label]");
       const ready = document.body?.dataset.page === "index"
         && Boolean(title?.textContent.trim())
         && Boolean(search)
@@ -1185,17 +1185,21 @@ async function checkHomeLayout(client, viewport) {
   const metrics = await evaluate(client, `(() => {
     const title = document.querySelector("h1");
     const search = document.querySelector('form[role="search"], #heroSearchForm');
-    const actions = document.querySelector(".hero-cta-group");
+    const titleBox = title.getBoundingClientRect(), searchBox = search.getBoundingClientRect();
+    const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const links = [...document.querySelectorAll("main a[href]")].filter(link => link.getClientRects().length);
     return {
       title: title.textContent.trim(), rect: title.getBoundingClientRect().toJSON(),
       fits: title.scrollWidth <= title.clientWidth + 1,
-      searchTop: search.getBoundingClientRect().top, searchBottom: search.getBoundingClientRect().bottom,
-      actionsTop: actions.getBoundingClientRect().top, width: document.documentElement.scrollWidth
+      clear: !overlap(titleBox, searchBox) && links.every(link => {
+        const box = link.getBoundingClientRect();
+        return !overlap(titleBox, box) && !overlap(searchBox, box);
+      }), width: document.documentElement.scrollWidth
     };
   })()`);
   assertRectInsideViewport(metrics.rect, viewport, "home title");
   assert.ok(metrics.fits && metrics.width <= viewport.width + 1, "title and document should fit the viewport");
-  assert.ok(metrics.searchTop >= metrics.rect.bottom && metrics.actionsTop >= metrics.searchBottom, "home controls should not overlap");
+  assert.ok(metrics.clear, "title, search and navigation must not obscure one another");
   return metrics.title;
 }
 
@@ -1216,24 +1220,41 @@ async function checkLongBrandNames(client) {
   }
 }
 
+async function checkPrimaryTargets(client, selector) {
+  const samples = await evaluate(client, `(() => {
+    const visible = element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+    const neighbors = [...document.querySelectorAll('a[href],button:not(:disabled),input:not(:disabled),select,textarea,[role="button"]')].filter(visible);
+    return [...document.querySelectorAll(${JSON.stringify(selector)})].filter(visible).map(target => {
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+      const box = target.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const hit = (dx, dy) => target.contains(document.elementFromPoint(x + dx, y + dy));
+      // Includes any transparent hit padding contributed by pseudo-elements.
+      const hasArea = [-11.99, 0, 11.99].every(dx => [-11.99, 0, 11.99].every(dy => hit(dx, dy)));
+      const spaced = neighbors.every(other => {
+        if (other === target) return true;
+        const r = other.getBoundingClientRect();
+        if (r.width < 24 || r.height < 24) {
+          return Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2) >= 24;
+        }
+        return Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom)) >= 12;
+      });
+      return { label: target.id || target.getAttribute("aria-label") || target.textContent.trim(), pass: hasArea || (hit(0, 0) && spaced) };
+    });
+  })()`);
+  assert.ok(samples.length, "expected visible primary controls");
+  assert.deepEqual(samples.filter(sample => !sample.pass).map(sample => sample.label), [], "pointer target size or spacing");
+  return samples.length;
+}
+
 async function checkBookmarkInput(client) {
   const hit = await evaluate(client, `(() => {
     const button = document.querySelector("button[data-bookmark-id]");
     button.scrollIntoView({ block: "center", behavior: "instant" });
     const box = button.getBoundingClientRect();
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
-    const hitsButton = (dx, dy) => button.contains(document.elementFromPoint(x + dx, y + dy));
-    // Hit-test the painted target, including transparent pseudo-element padding.
-    const hasArea = [-11.99, 0, 11.99].every(dx => [-11.99, 0, 11.99].every(dy => hitsButton(dx, dy)));
-    const spaced = [...document.querySelectorAll('a[href],button,input,select,textarea,[role="button"]')].every(other => {
-      if (other === button || !other.getClientRects().length) return true;
-      const r = other.getBoundingClientRect();
-      if (r.width < 24 || r.height < 24) return Math.hypot(x - r.left - r.width/2, y - r.top - r.height/2) >= 24;
-      return Math.hypot(Math.max(r.left-x, 0, x-r.right), Math.max(r.top-y, 0, y-r.bottom)) >= 12;
-    });
-    return { x, y, hasArea, spaced, before: button.getAttribute("aria-pressed") };
+    return { x, y, before: button.getAttribute("aria-pressed") };
   })()`);
-  assert.ok(hit.hasArea || hit.spaced, "bookmark pointer target should meet WCAG size or spacing");
   await client.command("Emulation.setEmitTouchEventsForMouse", { enabled: false });
   await client.command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hit.x, y: hit.y }] });
   await client.command("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -1553,6 +1574,7 @@ async function checkListingInteractions(client, origin) {
   await configureViewport(client, { width: 390, height: 844, mobile: true });
   await navigate(client, origin + "/__visual/blog.html");
   await waitForBrowserState(client, 'document.querySelector(".blog-card.visible") && document.querySelector(".filter-btn[data-category=engineering]") && window.BookmarkManager');
+  const targetCount = await checkPrimaryTargets(client, "[data-nav], #blogSearch, button[data-category], button[data-bookmark-id], button[data-page]");
   await checkBookmarkInput(client);
   await evaluate(client, `(() => {
     const fetchPage = window.fetch.bind(window);
@@ -1581,6 +1603,7 @@ async function checkListingInteractions(client, origin) {
     document.querySelector('.page-btn[data-page="2"]').click();
   })()`);
   await waitForBrowserState(client, 'new URL(location.href).searchParams.get("search") === "changed" && !new URL(location.href).searchParams.has("page")');
+  return targetCount;
 }
 
 async function checkBookmarkAcrossTabs(client, debugPort, origin) {
@@ -1677,7 +1700,12 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
     await configureViewport(client, { width: 320, height: 640, mobile: true });
     const contrast = await checkArticleContrast(client);
     console.log(`SSR article text contrast: ${contrast.toFixed(2)}:1 at 320px`);
-    await checkListingInteractions(client, firstOrigin);
+    const articleTargets = await checkPrimaryTargets(client, "[data-nav], [data-post-slot=postBack], [data-post-slot=fabBookmark]");
+    await navigate(client, firstOrigin + "/");
+    await waitForBrowserState(client, 'document.querySelector("h1") && document.querySelector("form input")');
+    await waitForFiniteCssMotion(client);
+    const homeTargets = await checkPrimaryTargets(client, "main form input, main form button, main a[aria-label]");
+    const listingTargets = await checkListingInteractions(client, firstOrigin);
     await checkBookmarkAcrossTabs(client, debugPort, firstOrigin);
     await checkHistoryRecovery(client, firstOrigin);
     assert.notEqual(sources[0], sources[1], "independent Fork credentials must produce different signatures");
@@ -1713,6 +1741,7 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
       og: document.querySelector('meta[property="og:url"]').content, robots: document.querySelector('meta[name="robots"]').content })`);
     assert.deepEqual(emptySeo, { url: missingRoute, canonical: expected, og: expected, robots: "noindex, nofollow" });
     return { deployments: 2, aliasEmptyCanonical: true, articleStatuses: [200, 404, 502], contrast: Number(contrast.toFixed(2)),
+      pointerTargets: { home: homeTargets, listing: listingTargets, article: articleTargets },
       historyRetry: true, keyboardFilters: true, concurrentBookmarkTabs: 2 };
   } finally {
     client?.close();
@@ -1736,6 +1765,11 @@ async function runScenario({ debugPort, appOrigin, scenario }) {
       }
       await scenario.check(client, scenario.viewport);
       await stabilizeInfiniteCssMotion(client);
+      // Allow text layers to repaint after the final animation transform and font load.
+      await evaluate(client, `(async () => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      })()`);
       const bytes = await captureScreenshot(client, scenario.name);
       await scenario.afterCaptureCheck?.(client);
       return { name: scenario.name, screenshotBytes: bytes };

@@ -47,7 +47,7 @@ export function collectPagePerformanceMetrics(rootDir, html) {
     gzipBytes += gzipSync(bytes, { level: 6 }).length;
     if (new URL(url, "https://local.invalid").pathname.endsWith(".js")) rawJsBytes += bytes.length;
   }
-  return { assetUrls, requestCount: assetUrls.length, gzipBytes, rawJsBytes };
+  return { assetUrls, requestCount: 1 + assetUrls.length, gzipBytes, rawJsBytes };
 }
 
 function assertBudget(assert, label, metrics) {
@@ -60,7 +60,7 @@ export function runPerformanceContractChecks({ assert, pageHtmlByLabel, rootDir,
   for (const [label, html] of pageHtmlByLabel) {
     const metrics = collectPagePerformanceMetrics(rootDir, html);
     assertBudget(assert, label, metrics);
-    console.log(label + ": " + metrics.requestCount + " critical assets, " + metrics.gzipBytes + " gzip B, " + metrics.rawJsBytes + " uncompressed JS B");
+    console.log(label + ": " + metrics.requestCount + " critical requests, " + metrics.gzipBytes + " gzip B, " + metrics.rawJsBytes + " uncompressed JS B");
     const { maxRequests, maxGzip } = PAGE_BUDGETS[label];
     assert.throws(() => assertBudget(assert, label, { requestCount: maxRequests + 1, gzipBytes: 0 }), /request count/);
     assert.throws(() => assertBudget(assert, label, { requestCount: 0, gzipBytes: maxGzip + 1 }), /critical bytes/);
