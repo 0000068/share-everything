@@ -14,12 +14,29 @@ import {
   parseArgs as parseRebrandArgs,
 } from "../rebrand-site.mjs";
 import { checkSiteBrand } from "./site-brand.mjs";
+import categoryNavigation from "../../server/category-navigation.js";
 
 const SYNTHETIC_DB_ID = "a1b2c3d4e5f67890a1b2c3d4e5f67890";
 const SYNTHETIC_DB_UUID = "a1b2c3d4-e5f6-7890-a1b2-c3d4e5f67890";
 const SYNTHETIC_VIEW_ID = "11112222333344445555666677778888";
 
 export async function runOnboardingChecks({ assert }) {
+  const ignoreFixture = fs.mkdtempSync(path.join(os.tmpdir(), "blog-git-ignore-"));
+  try {
+    fs.copyFileSync(".gitignore", path.join(ignoreFixture, ".gitignore"));
+    const git = (args) => execFileSync("git", args, { cwd: ignoreFixture, encoding: "utf8", windowsHide: true });
+    git(["init", "--quiet"]);
+    const privateNames = [".env", ".env.local", ".env.production", ".env.preview", ".env.development"];
+    const ignored = git(["check-ignore", "--no-index", "--", ...privateNames, ".env.example"]);
+    assert.deepEqual(ignored.trim().split(/\r?\n/), privateNames, "private environment files are ignored, the example is shareable");
+  } finally {
+    fs.rmSync(ignoreFixture, { recursive: true, force: true });
+  }
+  const categories = categoryNavigation.createCategoryNavigation({ featured: { name: "AI" } }).buildPublicCategories({
+    database: { properties: { Category: { type: "select", select: { options: [{ name: "AI" }, { name: "Notes" }] } } } },
+    schema: { category: { name: "Category", type: "select" } }, posts: [{ category: "AI" }],
+  });
+  assert.deepEqual(categories.map(item => item.name), ["全部", "AI", "Notes"]);
   // 1. inspectDatabaseIdInput diagnostics (strictly synthetic IDs)
   const compactValid = inspectDatabaseIdInput(SYNTHETIC_DB_ID);
   assert.equal(compactValid.valid, true, "32-char hex Notion database ID should be valid");
@@ -238,6 +255,8 @@ export async function runOnboardingChecks({ assert }) {
 
   // 6. GitHub Actions rebrand-site.yml security & contract checks
   const rebrandWorkflow = fs.readFileSync(".github/workflows/rebrand-site.yml", "utf8");
+  assert.doesNotMatch(rebrandWorkflow, /commit_to_branch|HEAD:\$TARGET_BRANCH|delivery_mode/);
+  assert.match(rebrandWorkflow, /gh pr create/);
   assert.ok(!rebrandWorkflow.includes("\r\n"), "rebrand-site.yml should use LF line endings");
   assert.ok(
     rebrandWorkflow.includes("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0"),

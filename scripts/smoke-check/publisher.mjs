@@ -7,13 +7,14 @@ import sharp from "sharp";
 import { prepareWebpImage } from "../publisher/image-prep.mjs";
 import {
   estimateReadTime,
-  extractLocalImageRefs,
+  collectImageRefs,
   findInlineImages,
   markdownToNotionBlocks,
   parseFrontmatter,
   parseInlineRichText,
 } from "../publisher/markdown-to-notion.mjs";
-import { buildNotionProperties, parseRetryAfterMs } from "../publisher/publish.mjs";
+import { buildNotionProperties, parseRetryAfterMs } from "../publisher/notion-write.mjs";
+import { runPublicationWorkflowChecks } from "./publication-workflow.mjs";
 
 export async function runPublisherChecks({ assert }) {
   const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-publisher-"));
@@ -185,18 +186,18 @@ export async function runPublisherChecks({ assert }) {
       "---",
       "",
       "![Sample Caption](<./sample photo.png>)",
-      "![Remote](https://cdn.example.test/already-hosted.webp)",
+      "![Remote](https://external.example.test/already-hosted.webp)",
     ].join("\n");
 
-    const extracted = extractLocalImageRefs({ cover: "./sample photo.png" }, sampleBody);
+    const extracted = collectImageRefs("./sample photo.png", markdownToNotionBlocks(sampleBody, { requireHttpsImages: false }));
     assert.deepEqual(
       extracted,
-      ["./sample photo.png"],
+      ["./sample photo.png", "https://external.example.test/already-hosted.webp"],
       "extractLocalImageRefs should deduplicate local refs, handle angle-bracket paths, and ignore code blocks & remote URLs",
     );
 
     const inlineCheckBody = "Here is ![inline](./inline.png) embedded in text.";
-    assert.deepEqual(extractLocalImageRefs({}, inlineCheckBody), [], "inline images inside paragraphs must not be silently queued for R2 upload");
+    assert.deepEqual(collectImageRefs("", markdownToNotionBlocks(inlineCheckBody)), [], "inline images inside paragraphs must not be silently queued for R2 upload");
     assert.equal(findInlineImages(inlineCheckBody).length, 1, "findInlineImages should flag inline images embedded in paragraphs");
 
     assert.throws(
@@ -326,8 +327,11 @@ export async function runPublisherChecks({ assert }) {
         "--file",
         mdPath,
         "--dry-run",
+        "--offline",
         "--state",
         statePath,
+        "--manifest",
+        path.join(fixtureDir, "preview.json"),
         "--assets-dir",
         cliAssetsDir,
       ],
@@ -335,6 +339,10 @@ export async function runPublisherChecks({ assert }) {
         encoding: "utf8",
         env: {
           ...process.env,
+          NOTION_DATABASE_ID: "a".repeat(32),
+          R2_BUCKET_NAME: "fixture",
+          CLOUDFLARE_ACCOUNT_ID: "fixture",
+          SITE_URL: "https://blog.example.test",
           R2_PUBLIC_ORIGIN: "https://cdn.example.test",
         },
         timeout: 15_000,
@@ -349,6 +357,7 @@ export async function runPublisherChecks({ assert }) {
     assert.equal(summary.atomicSingleRequest, true, "CLI dry-run should report single-request atomicity for <=100 blocks");
     assert.ok(fs.existsSync(summary.preparedImages[0].localWebpPath), "CLI dry-run should materialize compressed WebP into --assets-dir");
     assert.ok(!fs.existsSync(statePath), "CLI dry-run must not mutate publisher state file");
+    await runPublicationWorkflowChecks({ assert, fixtureDir, pngBuffer });
   } finally {
     fs.rmSync(fixtureDir, { recursive: true, force: true });
   }

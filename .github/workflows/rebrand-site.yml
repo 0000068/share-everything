@@ -16,14 +16,6 @@ on:
         required: false
         default: ""
         type: string
-      delivery_mode:
-        description: "How to apply the rebrand changes (pull_request requires Actions PR permission enabled)"
-        required: true
-        default: "pull_request"
-        type: choice
-        options:
-          - pull_request
-          - commit_to_branch
 
 concurrency:
   group: rebrand-site-${{ github.ref }}
@@ -75,9 +67,8 @@ jobs:
 
       - name: Deliver rebrand changes
         env:
-          DELIVERY_MODE: ${{ inputs.delivery_mode }}
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           TARGET_BRANCH: ${{ github.ref_name }}
           REPO_SLUG: ${{ github.repository }}
         run: |
@@ -90,22 +81,16 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
 
-          if [ "$DELIVERY_MODE" = "commit_to_branch" ]; then
-            git add site.config.json index.html blog.html post.html manifest.webmanifest js css assets
-            git commit -m "chore(rebrand): update site branding and sync assets"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "HEAD:$TARGET_BRANCH"
-          else
-            BRANCH_NAME="rebrand/site-config-$RUN_ID"
-            git checkout -b "$BRANCH_NAME"
-            git add site.config.json index.html blog.html post.html manifest.webmanifest js css assets
-            git commit -m "chore(rebrand): update site branding and sync assets"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push -u origin "$BRANCH_NAME"
-            if ! gh pr create \
-              --base "$TARGET_BRANCH" \
-              --head "$BRANCH_NAME" \
-              --title "chore(rebrand): update site branding and sync assets" \
-              --body 'Automated rebrand generated via the **Rebrand Site** GitHub Action (`site.config.json` updated, static metadata & asset fingerprints synced, `npm run check` and `npm run build` passed).'; then
-              echo "::warning::Branch $BRANCH_NAME was pushed, but automatic PR creation is disabled in repository Settings → Actions → General."
-              echo "Open PR manually: https://github.com/$REPO_SLUG/compare/$TARGET_BRANCH...$BRANCH_NAME?expand=1"
-            fi
+          BRANCH_NAME="rebrand/site-config-$RUN_ID"
+          git checkout -b "$BRANCH_NAME"
+          git add site.config.json index.html blog.html post.html manifest.webmanifest js css assets
+          git commit -m "chore(rebrand): update site branding and sync assets"
+          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push -u origin "$BRANCH_NAME"
+          if ! gh pr create \
+            --base "$TARGET_BRANCH" \
+            --head "$BRANCH_NAME" \
+            --title "chore(rebrand): update site branding and sync assets" \
+            --body 'Automated rebrand generated via the **Rebrand Site** GitHub Action (`site.config.json` updated, static metadata & asset fingerprints synced, `npm run check` and `npm run build` passed).'; then
+            echo "::warning::Branch $BRANCH_NAME was pushed, but automatic PR creation is disabled in repository Settings → Actions → General."
+            echo "Open PR manually: https://github.com/$REPO_SLUG/compare/$TARGET_BRANCH...$BRANCH_NAME?expand=1"
           fi

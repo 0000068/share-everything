@@ -10,7 +10,11 @@ import { getVisualApiFixture, installVisualNotionFixture, VISUAL_IMAGE } from ".
 const require = createRequire(import.meta.url);
 const rootDir = await realpath(fileURLToPath(new URL("../", import.meta.url)));
 
-await loadDotEnvFile(path.join(rootDir, ".env"));
+const visualFixtures = process.env.VISUAL_REGRESSION_STATIC_TEMPLATES === "1";
+if (!visualFixtures) {
+  await loadDotEnvFile(path.join(rootDir, ".env.local"));
+  await loadDotEnvFile(path.join(rootDir, ".env"));
+}
 
 // Enable development-mode behavior (e.g. template hot-reload) before loading
 // API handlers that inspect NODE_ENV at require time.
@@ -18,7 +22,6 @@ if (!process.env.NODE_ENV) {
   process.env.NODE_ENV = "development";
 }
 
-const visualFixtures = process.env.VISUAL_REGRESSION_STATIC_TEMPLATES === "1";
 if (visualFixtures) installVisualNotionFixture();
 
 const parsedPort = Number.parseInt(process.env.PORT ?? "4173", 10);

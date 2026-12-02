@@ -106,7 +106,7 @@
 点击 **Deploy** 即可部署。正文和封面代理使用本站相对地址。公开发布前请用下一步设置自己的主域，使 canonical、分享卡片和 sitemap 指向你的站点。
 
 > **改回自己的品牌与域名（3 种方式任选其一）**：
-> - **方式 A（零本地环境，推荐）**：进入你 Fork 后的 GitHub 仓库 → **Actions** → **Rebrand Site** → **Run workflow**，填写你的博客名称（建议不超过 18 个英文或 10 个中文字以适配移动端单行主标题）与域名后运行，工作流会自动更新 [site.config.json](site.config.json)、同步静态页标题/OG/manifest 与资源指纹，并在通过 `npm run check` 与 `npm run build` 后默认创建 PR（若 Fork 未在 Settings → Actions → General 中开启 PR 权限，工作流仍会推送分支并输出一键建 PR 链接，也可直接选择 `commit_to_branch`）触发 Vercel 重新部署；
+> - **方式 A（零本地环境，推荐）**：在 Fork 的 **Actions → Rebrand Site → Run workflow** 填写名称与域名。工作流验证并推送独立分支，随后创建 PR。若仓库关闭了 Actions 建 PR 权限，可用日志中的链接手动建 PR。检查通过后合并并部署。
 > - **方式 B（仅改线上域名）**：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`（立即生效于文章 SSR、`robots.txt` 与 `sitemap.xml`）；
 > - **方式 C（本地命令行）**：运行 `npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"`（或手动修改 [site.config.json](site.config.json) 后执行 `npm run assets:sync`），提交推送即可同步更新所有静态页（`index.html` / `blog.html`）、`manifest.webmanifest`、文章 SSR 与 sitemap。
 
@@ -247,7 +247,7 @@ npm.cmd ci
 Copy-Item .env.example .env
 ```
 
-在 `.env`（或 `.env.local`）中填入 `NOTION_TOKEN` 和 `NOTION_DATABASE_ID`，可先跑一次联调自检确认令牌权限、数据库 ID 格式与 6 列 Schema 类型完全匹配，再启动本地开发服务：
+开发服务器与 Notion 自检都按 shell 环境、`.env.local`、`.env` 的优先级读取配置。将 `NOTION_TOKEN` 和 `NOTION_DATABASE_ID` 放入其中一个本地文件后，可先自检再启动服务。
 
 ```bash
 npm run notion:live-check   # 检查 Notion 连通性、列名/类型匹配并输出精准排障建议
@@ -260,7 +260,7 @@ npm run dev                 # Windows PowerShell 使用: npm.cmd run dev
 npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"
 ```
 
-> **可选：本地 Markdown + Cloudflare R2 永久图床发布工具链**：仓库同时提供零新增依赖的本地发布脚本（`scripts/publisher/publish.mjs`），支持本地 `sharp` 转 WebP（自动剥离 EXIF/GPS、按 SHA-256 寻址）、Markdown 转 Notion 原生块与 `--dry-run` 预演；相关可选环境变量见 [.env.example](.env.example)。
+> **可选的本地发布工具**使用 `sharp` 生成 WebP，并将最终图片哈希、目标数据库和请求摘要写入预览清单。`--upload-only` 和 `--publish` 各自需要对应的确认摘要。默认每篇稿件一次建页，详细用法见 [发布规程](.agents/skills/blog-publisher/SKILL.md) 与 [.env.example](.env.example)。
 
 ### 2. 资源同步与质量门禁
 

@@ -159,13 +159,17 @@ function resolveNotionLinkUrl(rawUrl, siteOrigin = "") {
   }
 }
 
-function createTextSegments(content, annotations = {}, linkUrl = null) {
+export function createTextSegments(content, annotations = {}, linkUrl = null) {
   const text = String(content || "");
   if (!text) return [];
   const hasAnnotations = Object.values(annotations).some(Boolean);
   const segments = [];
-  for (let offset = 0; offset < text.length; offset += NOTION_TEXT_CHUNK_LIMIT) {
-    const chunk = text.slice(offset, offset + NOTION_TEXT_CHUNK_LIMIT);
+  for (let offset = 0; offset < text.length;) {
+    let end = Math.min(offset + NOTION_TEXT_CHUNK_LIMIT, text.length);
+    if (end < text.length && text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff
+      && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end -= 1;
+    const chunk = text.slice(offset, end);
+    offset = end;
     const segment = {
       type: "text",
       text: {
@@ -346,35 +350,14 @@ function isBlockBoundary(line) {
   return false;
 }
 
+export function collectImageRefs(cover, blocks) {
+  return [...new Set([cover, ...blocks.filter((block) => block.type === "image")
+    .map((block) => block.image.external.url)].filter(Boolean))];
+}
+
 export function extractLocalImageRefs(meta, body) {
-  const refs = new Set();
-  const addIfLocal = (raw) => {
-    const value = String(raw || "").trim();
-    if (!value || /^https?:\/\//i.test(value)) return;
-    refs.add(value);
-  };
-  if (meta?.cover) addIfLocal(meta.cover);
-  const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
-  let activeFenceTicks = 0;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (activeFenceTicks > 0) {
-      if (isClosingFence(trimmed, activeFenceTicks)) {
-        activeFenceTicks = 0;
-      }
-      continue;
-    }
-    const fence = matchOpeningFence(trimmed);
-    if (fence) {
-      activeFenceTicks = fence.ticks;
-      continue;
-    }
-    const standalone = STANDALONE_IMAGE_RE.exec(trimmed);
-    if (standalone) {
-      addIfLocal(standalone[2] || standalone[3]);
-    }
-  }
-  return [...refs];
+  const blocks = markdownToNotionBlocks(body, { requireHttpsImages: false });
+  return collectImageRefs(meta?.cover, blocks).filter(ref => !/^https?:\/\//i.test(ref));
 }
 
 export function findInlineImages(body) {
@@ -395,7 +378,8 @@ export function findInlineImages(body) {
       continue;
     }
     if (STANDALONE_IMAGE_RE.test(trimmed)) continue;
-    for (const match of trimmed.matchAll(INLINE_IMAGE_RE)) {
+    const prose = trimmed.replace(/(\x60+)(?!\x60)(.*?)\1(?!\x60)/g, "");
+    for (const match of prose.matchAll(INLINE_IMAGE_RE)) {
       findings.push({
         line: idx + 1,
         target: (match[1] || match[2] || "").trim(),

@@ -117,7 +117,7 @@ async function stopServer(child) {
   clearTimeout(timer);
 }
 
-async function withLocalServer(cwd, args, check) {
+async function withLocalServer(cwd, args, check, env = {}) {
   const port = await reservePort();
   const origin = `http://${host}:${port}`;
   const child = spawn(process.execPath, args, {
@@ -129,6 +129,7 @@ async function withLocalServer(cwd, args, check) {
       PORT: String(port),
       LOCAL_SERVER_LIFECYCLE_PROBE: "1",
       VISUAL_REGRESSION_STATIC_TEMPLATES: "1",
+      ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -160,6 +161,11 @@ async function checkLinkedWorkspace(assert) {
       await fs.copyFile(path.join(rootDir, relative), dest);
     }
     await fs.mkdir(path.join(site, "js"));
+    await fs.mkdir(path.join(site, "api"));
+    await fs.writeFile(path.join(site, ".env.local"), "SMOKE_SITE_VALUE=local\nSMOKE_SHELL_VALUE=file\n");
+    await fs.writeFile(path.join(site, ".env"), "SMOKE_SITE_VALUE=base\nSMOKE_BASE_VALUE=fallback\n");
+    await fs.writeFile(path.join(site, "api/robots.js"),
+      "module.exports = (_, res) => res.end([process.env.SMOKE_SITE_VALUE, process.env.SMOKE_SHELL_VALUE, process.env.SMOKE_BASE_VALUE].join('/'));");
     await fs.mkdir(outside);
     await fs.writeFile(path.join(site, "index.html"), "public fixture");
     await fs.writeFile(path.join(outside, "fixture.js"), "outside fixture");
@@ -168,8 +174,9 @@ async function checkLinkedWorkspace(assert) {
     await withLocalServer(alias, ["--preserve-symlinks-main", path.join(alias, "scripts/local-server.mjs")],
       async (origin, index) => {
         assert.equal(index.body.toString(), "public fixture");
+        assert.equal((await request(origin, "/api/robots")).body.toString(), "local/shell/fallback");
         assert.equal((await request(origin, "/js/linked/fixture.js")).statusCode, 403);
-      });
+      }, { VISUAL_REGRESSION_STATIC_TEMPLATES: "0", SMOKE_SHELL_VALUE: "shell" });
   } finally {
     const resolved = await fs.realpath(fixture);
     assert.equal(path.dirname(resolved), temp);
