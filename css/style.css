@@ -698,7 +698,7 @@ body.has-cursor-glow .cursor-glow {
 
   .ambient-background {
     background-color: #0b1021;
-    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261202-v816-59d5295425da");
+    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261202-v816-6a74a5ed40ef");
     background-position: center top;
     background-repeat: no-repeat;
     background-size: cover;
@@ -726,8 +726,8 @@ body.has-cursor-glow .cursor-glow {
 
   .hero-title {
     max-width: 100%;
-    white-space: nowrap;
-    overflow-wrap: normal;
+    white-space: normal;
+    overflow-wrap: anywhere;
     word-break: normal;
     position: relative;
     top: 0;

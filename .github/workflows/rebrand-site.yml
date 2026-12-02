@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       site_name:
-        description: "Your blog brand name (keep <=18 Latin or <=10 CJK chars for mobile single-line hero)"
+        description: "Your blog brand name"
         required: true
         type: string
       site_url:

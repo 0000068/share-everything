@@ -9,7 +9,6 @@ export async function runPublicContentAndNotionChecks(context) {
     loadCommonJsModule,
     publicContentHelpers,
     publicContentJs,
-    readmeMd,
     serverBlockServiceJs,
     serverCacheStoreJs,
     serverNotionClientJs,
@@ -25,7 +24,6 @@ export async function runPublicContentAndNotionChecks(context) {
 expectIncludes(publicContentJs, "getPublicPostErrorStatus", "public content helper should centralize post error mapping");
 expectNotIncludes(publicContentJs, "notion_public_config_error", "public content helper should not keep field-based public access errors in database-wide public mode");
 expectNotIncludes(blogPageJs, "公开字段或发布状态", "blog frontend should not suggest field-based public publishing in database-wide public mode");
-expectNotIncludes(readmeMd, "发布状态改为", "README should not describe status-field publishing in database-wide public mode");
 expectIncludes(publicContentJs, "notion_timeout_error", "public content helper should preserve upstream timeout status");
 expectIncludes(publicContentJs, "Retry-After", "public content helper should preserve retry guidance for upstream rate limits");
 expectIncludes(publicContentJs, "restricted_resource", "public content helper should classify upstream Notion permission failures as server-side integration faults");

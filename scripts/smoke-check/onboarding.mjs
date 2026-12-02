@@ -142,10 +142,7 @@ export async function runOnboardingChecks({ assert }) {
   const longTitleResult = buildRebrandedConfig(baseConfig, {
     siteName: "Alice's Very Long Engineering Blog",
   });
-  assert.ok(
-    longTitleResult.warnings.some((w) => w.includes("390px mobile hero title")),
-    "rebrand-site should warn when siteName may overflow mobile single-line hero title",
-  );
+  assert.deepEqual(longTitleResult.warnings, []);
 
   // parseArgs must not leak ambient SITE_URL when explicit CLI brand flag is provided without --from-env
   const explicitNameOnly = parseRebrandArgs(["--name", "Only Name"], { SITE_URL: "https://ambient.example.com" });

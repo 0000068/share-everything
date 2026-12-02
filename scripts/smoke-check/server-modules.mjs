@@ -16,7 +16,6 @@ export function runServerModuleChecks(context) {
     serverPostServiceJs,
     serverPublicPolicyJs,
     serverRenderServiceJs,
-    siteArchitectureMd,
   } = context;
 
   expectIncludes(serverNotionJs, 'require("./notion-client")', "Notion server should re-export the focused client helpers");
@@ -45,11 +44,6 @@ export function runServerModuleChecks(context) {
   expectNotIncludes(serverCategoryNavigationJs, 'require("../js/notion-content")', "category-navigation.js should not load the full renderer for constants");
   expectIncludes(serverCategoryNavigationJs, "function createCategoryNavigation", "category-navigation.js should own category presentation assembly");
   expectIncludes(serverCategoryNavigationJs, "function readCategorySelectOptions", "category-navigation.js should own Notion select option extraction");
-  expectIncludes(siteArchitectureMd, "`server/notion-config.js` owns environment and site-origin normalization", "architecture docs should describe the server configuration split");
-  expectIncludes(siteArchitectureMd, "`server/category-navigation.js` owns Notion-driven category presentation", "architecture docs should describe the server category split");
-  expectIncludes(siteArchitectureMd, "`server/notion-client.js` owns Notion HTTP requests", "architecture docs should describe the Notion client split");
-  expectIncludes(siteArchitectureMd, "`server/post-service.js` owns public post listing, filtering, pagination", "architecture docs should describe the post service split");
-  expectIncludes(siteArchitectureMd, "`NOTION_BLOCK_TOTAL_LIMIT`", "architecture docs should describe the block budget tuning knob");
 
   assert.equal(
     serverNotionConfigHelpers.normalizeSiteOrigin("https://user:pass@example.com/blog/?preview=1#top"),

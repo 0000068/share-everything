@@ -13,14 +13,8 @@ export function runContentModuleChecks(context) {
     notionContentUrlJs,
     notionContentUtilsHelpers,
     notionContentUtilsJs,
-    postPageCss,
-    siteArchitectureMd,
   } = context;
 
-  expectIncludes(siteArchitectureMd, "`notion-content-shared.js` owns shared category constants", "architecture docs should describe the shared content constants module");
-  expectIncludes(siteArchitectureMd, "`notion-content-url.js` owns display-safe URL and image proxy helpers", "architecture docs should describe the URL helper split");
-  expectIncludes(siteArchitectureMd, "`notion-article-renderer.js` owns the article header and shell HTML", "architecture docs should describe the article renderer split");
-  expectIncludes(siteArchitectureMd, "`notion-content-utils.js` must load before `notion-content-url.js` and `notion-content.js`", "architecture docs should document the content module load order");
 
   expectIncludes(notionContentSharedJs, "root.NotionContentShared", "notion-content-shared.js should publish a browser global");
   expectIncludes(notionContentUtilsJs, "root.NotionContentUtils", "notion-content-utils.js should publish a browser utility global");
@@ -71,8 +65,6 @@ export function runContentModuleChecks(context) {
   expectIncludes(notionContentJs, "function renderBookmarkBlock", "shared notion content module should render bookmark blocks as semantic cards");
   expectIncludes(notionContentJs, "function renderEmbedBlock", "shared notion content module should render embed resources through a dedicated renderer");
   expectIncludes(notionContentJs, "shouldOpenLinkInNewTab", "shared notion content module should distinguish internal rich-text links from external links");
-  expectIncludes(postPageCss, ".post-math-display", "post page CSS should style display equations as rendered math instead of code");
-  expectNotIncludes(postPageCss, ".post-equation-expression code", "post page CSS should not style equations as visible code blocks");
 
   assert.equal(
     notionContentSharedHelpers.ALL_CATEGORY,

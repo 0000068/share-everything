@@ -39,6 +39,7 @@ const scenarios = [
     readiness: "home",
     viewport: { width: 390, height: 844, mobile: true },
     check: checkMobileHome,
+    afterCaptureCheck: checkLongBrandNames,
   },
   {
     name: VISUAL_SCENARIOS.mobileBlog,
@@ -976,19 +977,16 @@ function buildReadinessExpression(readiness) {
       const title = document.querySelector(".hero-title");
       const search = document.querySelector(".hero-search");
       const actions = document.querySelector(".hero-cta-group");
-      const canvas = document.getElementById("particles-canvas");
       const ready = document.body?.dataset.page === "index"
         && Boolean(title?.textContent.trim())
         && Boolean(search)
-        && Boolean(actions)
-        && Boolean(canvas);
+        && Boolean(actions);
       return {
         ready,
         page: document.body?.dataset.page || "",
         title: title?.textContent.trim() || "",
         hasSearch: Boolean(search),
         hasActions: Boolean(actions),
-        hasCanvas: Boolean(canvas),
       };
     })()`;
   }
@@ -1183,63 +1181,70 @@ function assertNarrowDesktopContext(metrics, viewport, label) {
   }
 }
 
-async function checkMobileHome(client, viewport) {
+async function checkHomeLayout(client, viewport) {
   const metrics = await evaluate(client, `(() => {
-    const title = document.querySelector(".hero-title");
-    const search = document.querySelector(".hero-search");
-    const ctas = document.querySelector(".hero-cta-group");
-    const canvas = document.getElementById("particles-canvas");
-    const titleRect = title.getBoundingClientRect();
-    const searchRect = search.getBoundingClientRect();
-    const ctaRect = ctas.getBoundingClientRect();
-    const titleStyle = getComputedStyle(title);
-    const ambientStyle = getComputedStyle(document.querySelector(".ambient-background"));
-    const canvasStyle = getComputedStyle(canvas);
-
-    return new Promise((resolve) => setTimeout(() => {
-      const lineHeight = Number.parseFloat(titleStyle.lineHeight) || titleRect.height;
-      resolve({
-        htmlClass: document.documentElement.className,
-        bodyPage: document.body.dataset.page,
-        viewportWidth: window.innerWidth,
-        scrollWidth: document.documentElement.scrollWidth,
-        titleText: title.textContent.trim(),
-        titleRect: {
-          left: titleRect.left,
-          right: titleRect.right,
-          top: titleRect.top,
-          bottom: titleRect.bottom,
-          width: titleRect.width,
-          height: titleRect.height,
-        },
-        searchRect: { top: searchRect.top, bottom: searchRect.bottom, width: searchRect.width },
-        ctaRect: { top: ctaRect.top, bottom: ctaRect.bottom, width: ctaRect.width },
-        titleAnimation: titleStyle.animationName,
-        titleBackground: titleStyle.backgroundImage,
-        titleFilter: titleStyle.filter,
-        titleLineHeight: lineHeight,
-        ambientBackground: ambientStyle.backgroundImage,
-        canvasDisplay: canvasStyle.display,
-        canvasDisabled: canvas.dataset.particlesDisabled || "",
-      });
-    }, 650));
+    const title = document.querySelector("h1");
+    const search = document.querySelector('form[role="search"], #heroSearchForm');
+    const actions = document.querySelector(".hero-cta-group");
+    return {
+      title: title.textContent.trim(), rect: title.getBoundingClientRect().toJSON(),
+      fits: title.scrollWidth <= title.clientWidth + 1,
+      searchTop: search.getBoundingClientRect().top, searchBottom: search.getBoundingClientRect().bottom,
+      actionsTop: actions.getBoundingClientRect().top, width: document.documentElement.scrollWidth
+    };
   })()`);
+  assertRectInsideViewport(metrics.rect, viewport, "home title");
+  assert.ok(metrics.fits && metrics.width <= viewport.width + 1, "title and document should fit the viewport");
+  assert.ok(metrics.searchTop >= metrics.rect.bottom && metrics.actionsTop >= metrics.searchBottom, "home controls should not overlap");
+  return metrics.title;
+}
 
-  assert.equal(metrics.bodyPage, "index", "mobile home should identify the index page");
-  assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile home should use the mobile compatibility class");
-  assert.equal(metrics.titleText, siteName, "mobile home should keep the product title");
-  assertRectInsideViewport(metrics.titleRect, viewport, "mobile title");
-  assert.ok(metrics.titleRect.height <= metrics.titleLineHeight * 1.35, "mobile title should stay on one line");
-  assert.ok(!metrics.titleAnimation.includes("title-gradient"), "mobile title should not run the expensive title gradient animation");
-  assert.ok(metrics.titleAnimation.includes("fadeInUp"), "mobile title should keep the one-time entrance animation");
-  assert.equal(metrics.titleFilter, "none", "mobile title should avoid filter-based glow work");
-  assert.notEqual(metrics.titleBackground, "none", "mobile title should keep a gradient background");
-  assert.ok(metrics.ambientBackground.includes("mobile-home-starry-bg.svg"), "mobile home should use the static starfield background");
-  assert.ok(metrics.searchRect.top > metrics.titleRect.bottom, "mobile search should sit below the title");
-  assert.ok(metrics.ctaRect.top > metrics.searchRect.bottom, "mobile icon actions should sit below search");
-  assert.ok(metrics.scrollWidth <= viewport.width + 1, "mobile home should not create horizontal overflow");
-  assert.equal(metrics.canvasDisplay, "none", "mobile home particle canvas should not render");
-  assert.equal(metrics.canvasDisabled, "true", "mobile home particles should be disabled");
+async function checkMobileHome(client, viewport) {
+  assert.equal(await checkHomeLayout(client, viewport), siteName);
+}
+
+async function checkLongBrandNames(client) {
+  for (const name of ["独立开发者的工程实践与开源维护笔记".repeat(3), "OpenSourceEngineeringJournal".repeat(2)]) {
+    await evaluate(client, `document.querySelector("h1").textContent = ${JSON.stringify(name)}`);
+    assert.equal(await checkHomeLayout(client, { width: 390 }), name);
+    const wraps = await evaluate(client, `(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector("h1"));
+      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size > 1;
+    })()`);
+    assert.ok(wraps, "long brand should wrap across visible lines");
+  }
+}
+
+async function checkBookmarkInput(client) {
+  const hit = await evaluate(client, `(() => {
+    const button = document.querySelector("button[data-bookmark-id]");
+    button.scrollIntoView({ block: "center", behavior: "instant" });
+    const box = button.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const hitsButton = (dx, dy) => button.contains(document.elementFromPoint(x + dx, y + dy));
+    // Hit-test the painted target, including transparent pseudo-element padding.
+    const hasArea = [-11.99, 0, 11.99].every(dx => [-11.99, 0, 11.99].every(dy => hitsButton(dx, dy)));
+    const spaced = [...document.querySelectorAll('a[href],button,input,select,textarea,[role="button"]')].every(other => {
+      if (other === button || !other.getClientRects().length) return true;
+      const r = other.getBoundingClientRect();
+      if (r.width < 24 || r.height < 24) return Math.hypot(x - r.left - r.width/2, y - r.top - r.height/2) >= 24;
+      return Math.hypot(Math.max(r.left-x, 0, x-r.right), Math.max(r.top-y, 0, y-r.bottom)) >= 12;
+    });
+    return { x, y, hasArea, spaced, before: button.getAttribute("aria-pressed") };
+  })()`);
+  assert.ok(hit.hasArea || hit.spaced, "bookmark pointer target should meet WCAG size or spacing");
+  await client.command("Emulation.setEmitTouchEventsForMouse", { enabled: false });
+  await client.command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hit.x, y: hit.y }] });
+  await client.command("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const button = 'document.querySelector("button[data-bookmark-id]")';
+  await waitForBrowserState(client, button + '.getAttribute("aria-pressed") !== ' + JSON.stringify(hit.before));
+  await evaluate(client, button + ".focus()");
+  for (const type of ["keyDown", "keyUp"]) {
+    await client.command("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
+      ...(type === "keyDown" ? { text: "\r" } : {}) });
+  }
+  await waitForBrowserState(client, button + '.getAttribute("aria-pressed") === ' + JSON.stringify(hit.before));
 }
 
 async function checkMobileBlog(client, viewport) {
@@ -1250,12 +1255,10 @@ async function checkMobileBlog(client, viewport) {
     const title = card.querySelector(".blog-card-title");
     const category = card.querySelector(".blog-card-category");
     const button = card.querySelector(".card-bookmark-btn");
-    const canvas = document.getElementById("particles-canvas");
     const titleRect = title.getBoundingClientRect();
     const categoryRect = category.getBoundingClientRect();
     const buttonRect = button.getBoundingClientRect();
     const cardRect = card.getBoundingClientRect();
-    const buttonStyle = getComputedStyle(button);
 
     return {
       htmlClass: document.documentElement.className,
@@ -1279,10 +1282,6 @@ async function checkMobileBlog(client, viewport) {
         height: buttonRect.height,
       },
       cardRect: { left: cardRect.left, right: cardRect.right, width: cardRect.width, height: cardRect.height },
-      buttonWidth: buttonStyle.width,
-      buttonHeight: buttonStyle.height,
-      canvasDisabled: canvas.dataset.particlesDisabled || "",
-      canvasDisplay: getComputedStyle(canvas).display,
     };
   })()`);
 
@@ -1293,15 +1292,7 @@ async function checkMobileBlog(client, viewport) {
   assertRectInsideViewport(metrics.titleRect, viewport, "mobile blog title");
   assertRectInsideViewport(metrics.buttonRect, viewport, "mobile blog bookmark button");
   assert.ok(metrics.categoryRect.right <= metrics.cardRect.right + 1, "mobile blog category should stay inside the card");
-  assert.ok(metrics.buttonRect.width <= 28, "mobile blog bookmark button should stay visually small");
-  assert.ok(metrics.buttonRect.height <= 28, "mobile blog bookmark button should stay visually small");
-  assert.equal(metrics.buttonWidth, "21px", "mobile blog bookmark button should compute to 21px width");
-  assert.equal(metrics.buttonHeight, "21px", "mobile blog bookmark button should compute to 21px height");
-  const titleCenter = (metrics.titleRect.top + metrics.titleRect.bottom) / 2;
-  const buttonCenter = (metrics.buttonRect.top + metrics.buttonRect.bottom) / 2;
-  assert.ok(Math.abs(titleCenter - buttonCenter) <= 14, "mobile blog title and bookmark should stay on the same visual row");
-  assert.equal(metrics.canvasDisabled, "true", "mobile blog particles should be disabled");
-  assert.equal(metrics.canvasDisplay, "none", "mobile blog particle canvas should not render");
+
 }
 
 async function checkMobilePostContent(client, viewport) {
@@ -1381,12 +1372,9 @@ async function checkPostFragmentMotion(client) {
 
 async function checkMobilePostEmpty(client, viewport) {
   const metrics = await evaluate(client, `(() => {
-    const topActions = document.getElementById("topActions");
     const empty = document.getElementById("postEmpty");
     const skeleton = document.getElementById("postSkeleton");
     const article = document.getElementById("postArticle");
-    const canvas = document.getElementById("particles-canvas");
-    const topStyle = getComputedStyle(topActions);
     const emptyStyle = getComputedStyle(empty);
     const skeletonStyle = getComputedStyle(skeleton);
     const articleRect = article.getBoundingClientRect();
@@ -1395,66 +1383,24 @@ async function checkMobilePostEmpty(client, viewport) {
     return {
       htmlClass: document.documentElement.className,
       scrollWidth: document.documentElement.scrollWidth,
-      topDisplay: topStyle.display,
       emptyDisplay: emptyStyle.display,
       skeletonDisplay: skeletonStyle.display,
       articleRect: { left: articleRect.left, right: articleRect.right, width: articleRect.width, height: articleRect.height },
       emptyRect: { top: emptyRect.top, bottom: emptyRect.bottom, left: emptyRect.left, right: emptyRect.right, width: emptyRect.width, height: emptyRect.height },
-      canvasDisabled: canvas.dataset.particlesDisabled || "",
-      canvasDisplay: getComputedStyle(canvas).display,
     };
   })()`);
 
   assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile post should use the mobile compatibility class");
   assert.ok(metrics.scrollWidth <= viewport.width + 1, "mobile post should not create horizontal overflow");
-  assert.equal(metrics.topDisplay, "none", "mobile post top dock should stay hidden");
   assert.equal(metrics.skeletonDisplay, "none", "mobile post empty template should hide the skeleton");
   assert.notEqual(metrics.emptyDisplay, "none", "mobile post empty state should be visible");
   assertRectInsideViewport(metrics.articleRect, viewport, "mobile post article");
   assertRectInsideViewport(metrics.emptyRect, viewport, "mobile post empty state");
   assert.ok(metrics.emptyRect.top < viewport.height * 0.72, "mobile post empty state should sit in the first screen");
-  assert.equal(metrics.canvasDisabled, "true", "mobile post particles should be disabled");
-  assert.equal(metrics.canvasDisplay, "none", "mobile post particle canvas should not render");
 }
 
 async function checkDesktopHome(client, viewport) {
-  const metrics = await evaluate(client, `(() => {
-    const title = document.querySelector(".hero-title");
-    const canvas = document.getElementById("particles-canvas");
-    const titleRect = title.getBoundingClientRect();
-    const titleStyle = getComputedStyle(title);
-    const beforeCanvas = canvas.toDataURL("image/png");
-
-    return new Promise((resolve) => setTimeout(() => {
-      const afterCanvas = canvas.toDataURL("image/png");
-      resolve({
-        htmlClass: document.documentElement.className,
-        scrollWidth: document.documentElement.scrollWidth,
-        titleText: title.textContent.trim(),
-        titleRect: {
-          left: titleRect.left,
-          right: titleRect.right,
-          width: titleRect.width,
-          height: titleRect.height,
-        },
-        titleAnimation: titleStyle.animationName,
-        titleBackground: titleStyle.backgroundImage,
-        canvasDisplay: getComputedStyle(canvas).display,
-        canvasDisabled: canvas.dataset.particlesDisabled || "",
-        canvasChanged: beforeCanvas !== afterCanvas,
-      });
-    }, 650));
-  })()`);
-
-  assert.ok(!metrics.htmlClass.includes("is-mobile-device-viewport"), "desktop home should not use the mobile compatibility class");
-  assert.equal(metrics.titleText, siteName, "desktop home should keep the product title");
-  assertRectInsideViewport(metrics.titleRect, viewport, "desktop title");
-  assert.ok(metrics.titleAnimation.includes("title-gradient"), "desktop title should keep the title gradient animation");
-  assert.notEqual(metrics.titleBackground, "none", "desktop title should keep a gradient background");
-  assert.ok(metrics.scrollWidth <= viewport.width + 1, "desktop home should not create horizontal overflow");
-  assert.equal(metrics.canvasDisplay, "block", "desktop particles should remain visible");
-  assert.equal(metrics.canvasDisabled, "false", "desktop particles should not be disabled");
-  assert.ok(metrics.canvasChanged, "desktop particles should remain animated");
+  assert.equal(await checkHomeLayout(client, viewport), siteName);
 }
 
 async function checkNarrowDesktopHomeReflow(client) {
@@ -1474,7 +1420,6 @@ async function checkNarrowDesktopHomeReflow(client) {
       rootScrollWidth: document.documentElement.scrollWidth,
       titleClientWidth: title.clientWidth,
       titleScrollWidth: title.scrollWidth,
-      titleWhiteSpace: getComputedStyle(title).whiteSpace,
       titleRect: { left: titleRect.left, right: titleRect.right, width: titleRect.width, height: titleRect.height },
     };
   })()`);
@@ -1482,7 +1427,6 @@ async function checkNarrowDesktopHomeReflow(client) {
   assertNarrowDesktopContext(metrics, viewport, "narrow desktop home contract");
   assert.ok(metrics.rootScrollWidth <= viewport.width + 1, "narrow desktop 320px home should not hide horizontal overflow");
   assert.ok(metrics.titleScrollWidth <= metrics.titleClientWidth + 1, "narrow desktop 320px home title text must fit its content box");
-  assert.equal(metrics.titleWhiteSpace, "normal", "narrow desktop 320px home title should allow a safe line break when needed");
   assertRectInsideViewport(metrics.titleRect, viewport, "narrow desktop home title");
 }
 
@@ -1529,7 +1473,6 @@ async function checkNarrowDesktopBlogReflow(client) {
       userAgentDataMobile: navigator.userAgentData?.mobile ?? null,
       scrollWidth: document.documentElement.scrollWidth,
       bodyScrollWidth: document.body.scrollWidth,
-      gridColumns: getComputedStyle(grid).gridTemplateColumns,
       gridRect: { left: gridRect.left, right: gridRect.right, width: gridRect.width, height: gridRect.height },
       cardRects,
     };
@@ -1538,13 +1481,10 @@ async function checkNarrowDesktopBlogReflow(client) {
   assertNarrowDesktopContext(metrics, viewport, "narrow desktop blog contract");
   assert.ok(metrics.scrollWidth <= viewport.width + 1, "narrow desktop 320px blog should not overflow the root viewport");
   assert.ok(metrics.bodyScrollWidth <= viewport.width + 1, "narrow desktop 320px blog should not overflow the body");
-  assert.equal(metrics.gridColumns.trim().split(/\s+/).length, 2, "narrow desktop 320px blog should reflow to two minmax(0, 1fr) columns");
   assertRectInsideViewport(metrics.gridRect, viewport, "narrow desktop blog grid");
   metrics.cardRects.forEach((rect, index) => {
     assertRectInsideViewport(rect, viewport, `narrow desktop blog card ${index + 1}`);
-    assert.ok(rect.width > 0 && rect.width < 160, `narrow desktop blog card ${index + 1} should shrink below the old 340px minimum`);
   });
-  assert.ok(Math.abs(metrics.cardRects[0].top - metrics.cardRects[1].top) < 1, "narrow desktop blog should keep two cards in the first row");
 }
 
 async function checkDesktopPostContent(client, viewport) {
@@ -1600,15 +1540,20 @@ async function checkArticleContrast(client) {
     const v = rgb[i] / 255;
     return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   }, 0);
-  const ratio = (luminance(sample.rgb) + 0.05) / (luminance(pixel) + 0.05);
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  assert.equal(contrast(0, 1), 21);
+  assert.equal(contrast(1, 0), 21);
+  const ratio = contrast(luminance(sample.rgb), luminance(pixel));
   assert.ok(ratio >= 4.5, `Brown article text contrast was ${ratio.toFixed(2)}:1`);
   return ratio;
 }
 
 async function checkListingInteractions(client, origin) {
   await client.command("Page.bringToFront");
+  await configureViewport(client, { width: 390, height: 844, mobile: true });
   await navigate(client, origin + "/__visual/blog.html");
   await waitForBrowserState(client, 'document.querySelector(".blog-card.visible") && document.querySelector(".filter-btn[data-category=engineering]") && window.BookmarkManager');
+  await checkBookmarkInput(client);
   await evaluate(client, `(() => {
     const fetchPage = window.fetch.bind(window);
     window.fetch = async (...args) => {

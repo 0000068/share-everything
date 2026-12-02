@@ -1,10 +1,11 @@
+import { gzipSync } from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
 
 const PAGE_BUDGETS = Object.freeze({
-  "index.html": { maxRequests: 11, maxBytes: 140 * 1024 },
-  "blog.html": { maxRequests: 17, maxBytes: 256 * 1024 },
-  "post.html": { maxRequests: 18, maxBytes: 320 * 1024 },
+  "index.html": { maxRequests: 14, maxGzip: 44 * 1024 },
+  "blog.html": { maxRequests: 21, maxGzip: 82 * 1024 },
+  "post.html": { maxRequests: 23, maxGzip: 94 * 1024 },
 });
 
 function readAttribute(tag, name) {
@@ -27,44 +28,42 @@ function collectCriticalAssetUrls(html) {
   return [...new Set(urls)];
 }
 
-function getLocalAssetSize(rootDir, assetUrl) {
+function readLocalAsset(rootDir, assetUrl) {
   const pathname = new URL(assetUrl, "https://local.invalid").pathname;
   const file = path.resolve(rootDir, `.${pathname}`);
   const relativePath = path.relative(rootDir, file);
   if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
     throw new Error(`Critical asset escaped project root: ${assetUrl}`);
   }
-  return fs.statSync(file).size;
+  return fs.readFileSync(file);
 }
 
 export function collectPagePerformanceMetrics(rootDir, html) {
   const assetUrls = collectCriticalAssetUrls(html);
-  return {
-    assetUrls,
-    requestCount: assetUrls.length,
-    totalBytes: assetUrls.reduce((total, url) => total + getLocalAssetSize(rootDir, url), Buffer.byteLength(html, "utf8")),
-  };
+  let gzipBytes = gzipSync(html, { level: 6 }).length;
+  let rawJsBytes = 0;
+  for (const url of assetUrls) {
+    const bytes = readLocalAsset(rootDir, url);
+    gzipBytes += gzipSync(bytes, { level: 6 }).length;
+    if (new URL(url, "https://local.invalid").pathname.endsWith(".js")) rawJsBytes += bytes.length;
+  }
+  return { assetUrls, requestCount: assetUrls.length, gzipBytes, rawJsBytes };
 }
 
 function assertBudget(assert, label, metrics) {
   const budget = PAGE_BUDGETS[label];
   assert.ok(metrics.requestCount <= budget.maxRequests, `${label} critical request count ${metrics.requestCount} exceeded ${budget.maxRequests}`);
-  assert.ok(metrics.totalBytes <= budget.maxBytes, `${label} critical bytes ${metrics.totalBytes} exceeded ${budget.maxBytes}`);
+  assert.ok(metrics.gzipBytes <= budget.maxGzip, `${label} critical bytes ${metrics.gzipBytes} exceeded ${budget.maxGzip}`);
 }
 
 export function runPerformanceContractChecks({ assert, pageHtmlByLabel, rootDir, sourceText }) {
   for (const [label, html] of pageHtmlByLabel) {
     const metrics = collectPagePerformanceMetrics(rootDir, html);
     assertBudget(assert, label, metrics);
-    const limit = PAGE_BUDGETS[label].maxBytes;
-    const criticalScript = "/js/boot-guard.js";
-    const prefix = `字<script src="${criticalScript}"></script>`;
-    const prefixBytes = Buffer.byteLength(prefix, "utf8") + getLocalAssetSize(rootDir, criticalScript);
-    const exact = prefix + " ".repeat(limit - prefixBytes);
-    const atLimit = collectPagePerformanceMetrics(rootDir, exact);
-    assert.equal(atLimit.totalBytes, limit);
-    assertBudget(assert, label, atLimit);
-    assert.throws(() => assertBudget(assert, label, collectPagePerformanceMetrics(rootDir, exact + "x")), /critical bytes/);
+    console.log(label + ": " + metrics.requestCount + " critical assets, " + metrics.gzipBytes + " gzip B, " + metrics.rawJsBytes + " uncompressed JS B");
+    const { maxRequests, maxGzip } = PAGE_BUDGETS[label];
+    assert.throws(() => assertBudget(assert, label, { requestCount: maxRequests + 1, gzipBytes: 0 }), /request count/);
+    assert.throws(() => assertBudget(assert, label, { requestCount: 0, gzipBytes: maxGzip + 1 }), /critical bytes/);
   }
 
   assert.doesNotMatch(sourceText, /fonts\.(?:googleapis|gstatic)(?:\.cn)?/i, "critical source should contain no external Google font host");

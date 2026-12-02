@@ -7,7 +7,6 @@ const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DEFAULT_CONFIG_PATH = path.join(rootDir, "site.config.json");
 const MAX_SITE_NAME_LENGTH = 80;
 const MAX_FEATURED_NAME_LENGTH = 32;
-const RECOMMENDED_MOBILE_TITLE_UNITS = 18;
 const RESERVED_CATEGORY_NAMES = new Set(["全部", "收藏"]);
 
 function isMainModule(importMetaUrl) {
@@ -23,14 +22,6 @@ function isSamePath(left, right) {
   const a = path.resolve(left);
   const b = path.resolve(right);
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
-function estimateTitleDisplayUnits(label) {
-  let units = 0;
-  for (const ch of String(label || "")) {
-    units += /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1.8 : 1;
-  }
-  return units;
 }
 
 export function normalizeSiteOrigin(rawUrl) {
@@ -85,11 +76,6 @@ export function buildRebrandedConfig(currentConfig, {
       fieldName: "siteName",
       maxLength: MAX_SITE_NAME_LENGTH,
     });
-    if (estimateTitleDisplayUnits(nextConfig.siteName) > RECOMMENDED_MOBILE_TITLE_UNITS) {
-      warnings.push(
-        `siteName "${nextConfig.siteName}" may overflow the single-line 390px mobile hero title; prefer <=18 Latin or <=10 CJK characters (or adjust .hero-title CSS).`,
-      );
-    }
   }
   if (String(siteUrl).trim()) {
     nextConfig.siteUrl = normalizeSiteOrigin(siteUrl);
