@@ -1657,6 +1657,13 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
           image: document.querySelector('meta[property="og:image"]').content,
           article: JSON.parse(document.querySelector('script[data-structured-data="post-article"]').textContent) };
       })()`);
+      const feedValid = await evaluate(client, `(async () => {
+        const url = document.querySelector('link[rel="alternate"][type="application/rss+xml"]').href;
+        const response = await fetch(url);
+        const xml = new DOMParser().parseFromString(await response.text(), "application/xml");
+        return response.ok && xml.documentElement.localName === "rss" && !xml.querySelector("parsererror") && xml.querySelectorAll("channel > item").length === 1;
+      })()`);
+      assert.equal(feedValid, true, "the discovered feed must parse as XML");
       assert.equal(result.status, 200);
       assert.match(result.src, /^\/api\/image\?/);
       assert.equal(result.canonical, canonical);

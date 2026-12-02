@@ -7,10 +7,12 @@
     "api/cover.js": { "supportsCancellation": true },
     "api/post-data.js": { "supportsCancellation": true },
     "api/posts-data.js": { "supportsCancellation": true },
+    "api/rss.js": { "supportsCancellation": true },
     "api/sitemap.js": { "supportsCancellation": true }
   },
   "rewrites": [
     { "source": "/robots.txt", "destination": "/api/robots" },
+    { "source": "/rss.xml", "destination": "/api/rss" },
     { "source": "/sitemap.xml", "destination": "/api/sitemap" },
     { "source": "/posts/:id", "destination": "/api/post?id=:id" },
     { "source": "/post.html", "destination": "/api/post" }

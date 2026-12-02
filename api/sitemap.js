@@ -13,16 +13,7 @@ const {
 } = require("../server/public-content");
 const { createRequestLifecycle } = require("../server/request-lifecycle");
 
-const SITEMAP_CACHE_CONTROL = "public, max-age=0, s-maxage=300, stale-while-revalidate=600";
-
-function escapeXml(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
+const { escapeXml, PUBLIC_XML_CACHE_CONTROL } = require("../server/public-xml");
 
 function formatUrlEntry(loc, { lastmod, changefreq, priority } = {}) {
   const lastmodTag = lastmod ? `\n    <lastmod>${escapeXml(lastmod)}</lastmod>` : "";
@@ -60,7 +51,7 @@ module.exports = async function handler(req, res) {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries.join("\n")}\n</urlset>\n`;
 
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
-    res.setHeader("Cache-Control", SITEMAP_CACHE_CONTROL);
+    res.setHeader("Cache-Control", PUBLIC_XML_CACHE_CONTROL);
     return res.status(200).send(xml);
   } catch (error) {
     if (lifecycle.abortKind === "client") return undefined;

@@ -148,6 +148,7 @@ async function checkConcurrentQueries() {
 
   const warmHarness = queryHarness(async () => createJsonResponse({
     results: [{
+      parent: { database_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
       id: "11111111111111111111111111111111",
       properties: {
         Name: { id: "title", name: "Name", type: "title", title: [{ plain_text: "Warm Cache Post" }] },

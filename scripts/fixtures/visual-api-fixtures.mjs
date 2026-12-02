@@ -24,7 +24,13 @@ export function installVisualNotionFixture() {
     if (url.origin !== "https://api.notion.com") throw new Error("Unexpected visual fixture origin");
     const path = url.pathname;
     if (path === `/v1/databases/${database}`) return Response.json({ properties: { Name: { id: "title", name: "Name", type: "title" } } });
-    if (path === `/v1/databases/${database}/query`) return results([page(VISUAL_POST_ID)]);
+    if (path === `/v1/databases/${database}/query`) return results([
+      page(VISUAL_POST_ID),
+      { ...page("7".repeat(32)), archived: true },
+      { ...page("8".repeat(32)), in_trash: true },
+      { ...page("9".repeat(32)), parent: { database_id: "e".repeat(32) } },
+      { ...page("6".repeat(32)), parent: { page_id: VISUAL_POST_ID } },
+    ]);
     if ([VISUAL_POST_ID, VISUAL_BLOCK_FAILURE_ID].some(id => path === `/v1/pages/${id}`)) return Response.json(page(path.split("/").pop()));
     if (path === `/v1/blocks/${VISUAL_POST_ID}/children`) return results([
       { id: "heading", type: "heading_1", heading_1: { rich_text: richText("SSR fixture section") } },

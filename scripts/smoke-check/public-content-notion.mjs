@@ -815,6 +815,7 @@ const queryCacheServerNotion = loadCommonJsModule("server/notion-server.js", [],
         results: [
           {
             id: "search-post-alpha",
+            parent: { database_id: "774e5730f4c604cfc59a026143279a65" },
             properties: {
               Name: {
                 id: "title",
@@ -844,6 +845,7 @@ const queryCacheServerNotion = loadCommonJsModule("server/notion-server.js", [],
           },
           {
             id: "search-post-beta",
+            parent: { database_id: "774e5730f4c604cfc59a026143279a65" },
             properties: {
               Name: {
                 id: "title",

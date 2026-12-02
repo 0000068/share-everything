@@ -32,7 +32,6 @@ expectIncludes(apiSitemapJs, "queryPublicPages", "dynamic sitemap should only in
 expectIncludes(apiSitemapJs, "getPublicContentErrorStatus", "dynamic sitemap should reuse public content error status mapping");
 expectIncludes(apiSitemapJs, "applyPublicErrorHeaders", "dynamic sitemap should preserve upstream retry guidance");
 expectIncludes(apiSitemapJs, "serializePublicError", "dynamic sitemap should serialize upstream errors consistently");
-expectIncludes(apiSitemapJs, "s-maxage=300", "dynamic sitemap should allow bounded CDN caching");
 expectIncludes(apiSitemapJs, "createRequestLifecycle", "dynamic sitemap should own a cancellable request lifecycle");
 expectIncludes(apiSitemapJs, "queryPublicPages({}, { signal: lifecycle.signal })", "dynamic sitemap should pass its lifecycle signal to the public page query");
 expectIncludes(apiSitemapJs, 'lifecycle.abortKind === "client"', "dynamic sitemap should stop silently after a client disconnect");

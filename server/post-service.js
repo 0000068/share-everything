@@ -31,6 +31,7 @@ const {
 } = require("./block-service");
 const {
   assertPublicPage,
+  isPublicPage,
   buildPublicAccessPolicyFromDatabase,
 } = require("./public-policy");
 const {
@@ -192,7 +193,7 @@ async function getDatabaseMetadata({ operation } = {}) {
   }, { signal }), { signal: operation?.signal });
 }
 
-async function queryDatabasePages({ filter, schema = null, operation } = {}) {
+async function queryDatabasePages({ filter, schema = null, publicAccessPolicy = buildPublicAccessPolicyFromDatabase(), operation } = {}) {
   const databaseId = encodeNotionPathId(getDatabaseId());
   const summaries = [];
   let startCursor = null;
@@ -231,6 +232,7 @@ async function queryDatabasePages({ filter, schema = null, operation } = {}) {
       nextCursor,
     } = parseNotionPaginationResponse(data, { resourceType: "database" });
     for (const page of pageResults) {
+      if (!isPublicPage(page, publicAccessPolicy)) continue;
       summaries.push(withCoverImageSignature(mapNotionPage(page, { includeSearchText: true, schema })));
     }
     if (nextCursor && seenCursors.has(nextCursor)) {
@@ -334,6 +336,7 @@ async function getPublicPageSummaries({ operation } = {}) {
     const metadata = await getDatabaseMetadata({ operation: sharedOperation });
     const pages = await queryDatabasePages({
       filter: metadata.publicAccessPolicy.filter,
+      publicAccessPolicy: metadata.publicAccessPolicy,
       operation: sharedOperation,
       schema: metadata.contentSchema,
     });
@@ -395,6 +398,7 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
   }
 
   const pages = await queryDatabasePages({
+    publicAccessPolicy: metadata.publicAccessPolicy,
     filter: combineDatabaseFilters([
       metadata.publicAccessPolicy.filter,
       categoryFilter,

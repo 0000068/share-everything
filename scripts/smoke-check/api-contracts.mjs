@@ -354,6 +354,7 @@ export async function runApiContractChecks(context) {
       if (specifier === "../server/public-content") return busyPublicContent;
       if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
       if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/public-xml") return loadCommonJsModule("server/public-xml.js");
       throw new Error(`Unexpected api/sitemap.js dependency in busy test: ${specifier}`);
     },
   });

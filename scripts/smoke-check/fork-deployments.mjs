@@ -35,7 +35,7 @@ async function checkRuntime(origin) {
   const service = require("./server/post-service.js");
   assert.equal(service.DEFAULT_POST_PAGE_SIZE, config.pageSize);
   const postPath = "/posts/" + VISUAL_POST_ID;
-  for (const [handler, url] of [["post", postPath], ["robots", "/robots.txt"], ["sitemap", "/sitemap.xml"]]) {
+  for (const [handler, url] of [["post", postPath], ["robots", "/robots.txt"], ["sitemap", "/sitemap.xml"], ["rss", "/rss.xml"]]) {
     const res = createApiResponseRecorder();
     await require("./api/" + handler + ".js")({ method: "GET", url, query: handler === "post" ? { id: VISUAL_POST_ID } : {}, headers: {} }, res);
     assert.equal(res.statusCode, 200, handler);
@@ -45,6 +45,9 @@ async function checkRuntime(origin) {
       assert.ok(res.textBody.includes("SSR fixture section"));
     } else if (handler === "robots") {
       assert.ok(res.textBody.includes("Sitemap: " + origin + "/sitemap.xml"));
+    } else if (handler === "rss") {
+      assert.ok(res.textBody.includes("<link>" + origin + postPath + "</link>"));
+      assert.ok(res.textBody.includes(origin + '/rss.xml"'));
     } else {
       for (const pathname of ["/", "/blog.html", postPath]) assert.ok(res.textBody.includes("<loc>" + origin + pathname + "</loc>"));
     }

@@ -53,8 +53,12 @@ function isPagePublicByPolicy(page, publicAccessPolicy) {
   return false;
 }
 
+function isPublicPage(page, publicAccessPolicy) {
+  return isPageInPublicDatabase(page) && isPagePublicByPolicy(page, publicAccessPolicy);
+}
+
 function assertPublicPage(page, publicAccessPolicy) {
-  if (isPageInPublicDatabase(page) && isPagePublicByPolicy(page, publicAccessPolicy)) {
+  if (isPublicPage(page, publicAccessPolicy)) {
     return page;
   }
 
@@ -66,6 +70,7 @@ function assertPublicPage(page, publicAccessPolicy) {
 
 module.exports = {
   assertPublicPage,
+  isPublicPage,
   buildDatabaseWidePublicAccessPolicy,
   buildPublicAccessPolicyFromDatabase,
   isPageInPublicDatabase,

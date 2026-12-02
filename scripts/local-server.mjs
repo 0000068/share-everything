@@ -55,6 +55,7 @@ const apiHandlerSpecifiers = new Map([
   ["/api/post-data", "../api/post-data.js"],
   ["/api/posts-data", "../api/posts-data.js"],
   ["/api/robots", "../api/robots.js"],
+  ["/api/rss", "../api/rss.js"],
   ["/api/sitemap", "../api/sitemap.js"],
 ]);
 const apiHandlers = new Map();
@@ -374,8 +375,9 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (url.pathname === "/sitemap.xml") {
-      await invokeApiHandler(getApiHandler("/api/sitemap"), req, res, readQuery(url));
+    if (url.pathname === "/sitemap.xml" || url.pathname === "/rss.xml") {
+      const handler = url.pathname === "/rss.xml" ? "/api/rss" : "/api/sitemap";
+      await invokeApiHandler(getApiHandler(handler), req, res, readQuery(url));
       return;
     }
 

@@ -120,6 +120,8 @@
 
 `site.config.json` 的 `subtitle` 用于首页分享描述，`shortName` 用于 PWA 短名称。`titles.home`、`titles.blog`、`titles.post`、`titles.article` 支持 `{siteName}` 与 `{title}`。`theme_color` 和 `background_color` 接受六位十六进制颜色。`pageSize`（1–100，默认 9）同时作用于列表和本地收藏。通过改名命令更换站名时会重新生成短名称，也可在配置中指定 `shortName` 后运行 `npm run assets:sync`。
 
+订阅地址为 `/rss.xml`。阅读器可以从首页、列表和文章页面自动发现订阅。订阅提供最近 30 篇公开文章的标题、摘要与永久链接。
+
 顶部筛选栏会自动读取 Notion 数据库的 `Category`（Select）选项，无需改代码：`全部` 与 `精选` 固定存在，其余分类自动同步。真实分类可以命名为「全部」或「收藏」，筛选器会为同名分类生成 `view=category` 链接。既有分类地址和 `#bookmarks` 收藏地址继续可用。如果想微调分类排序、显示名、Emoji 或卡片渐变配色，编辑 [site.config.json](site.config.json) 中的 `categoryNavigation` 即可：
 
 <details>

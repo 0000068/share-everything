@@ -199,6 +199,19 @@ export async function runLocalServerIntegrationChecks({ assert }) {
       assert.ok(asset.body.length > 0);
     }
 
+    const publicFeed = await request(origin, "/rss.xml");
+    assert.equal(publicFeed.statusCode, 200);
+    assert.match(publicFeed.headers["content-type"], /application\/rss\+xml/);
+    assert.equal((await request(origin, "/api/rss")).body.toString(), publicFeed.body.toString());
+    assert.equal((await request(origin, "/rss.xml", { method: "HEAD" })).body.length, 0);
+    const listing = JSON.parse((await request(origin, "/api/posts-data")).body.toString());
+    const sitemap = (await request(origin, "/sitemap.xml")).body.toString();
+    for (const id of ["6", "7", "8", "9"].map(digit => digit.repeat(32))) {
+      assert.ok(!publicFeed.body.toString().includes(id));
+      assert.ok(!listing.results.some(post => post.id === id));
+      assert.ok(!sitemap.includes(id));
+    }
+    assert.equal(publicFeed.body.toString().split("<item>").length - 1, 1);
     const malformedResponse = await request(origin, "//[");
     assert.equal(malformedResponse.statusCode, 400, "malformed request targets must return 400");
     assert.equal((await request(origin, "/")).statusCode, 200, "malformed URLs must not kill the server");
