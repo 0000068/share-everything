@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v819-98989e2a01a6"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v820-e0f7b3f201d6"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =

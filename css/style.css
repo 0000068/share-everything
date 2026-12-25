@@ -403,6 +403,10 @@ body.has-cursor-glow .cursor-glow {
   height: 16px;
 }
 
+/* Compact navigation and search hints are separate from the desktop artwork. */
+.hero-emblem, .compact-icon { display: none; }
+.hero-search input::placeholder, .blog-search input::placeholder { opacity: 0; }
+
 /* ===== Hero Section ===== */
 .hero-section {
   display: flex;
@@ -723,7 +727,8 @@ body.has-cursor-glow .cursor-glow {
 
   .ambient-background {
     background: radial-gradient(ellipse 85% 34% at 50% 55%, #48a8d223, transparent),
-      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v819-98989e2a01a6") center top / cover no-repeat;
+      radial-gradient(ellipse 62% 36% at 38% 37%, #334e973d, transparent),
+      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v820-e0f7b3f201d6") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -735,6 +740,16 @@ body.has-cursor-glow .cursor-glow {
     top: max(16px, env(safe-area-inset-top));
     left: auto;
     right: var(--mobile-gutter);
+  }
+
+  body[data-page="index"] .theme-toggle, body[data-page="blog"] .theme-toggle {
+    background: none;
+    border: none;
+  }
+
+  body[data-page="index"] .theme-toggle svg, body[data-page="blog"] .theme-toggle svg {
+    width: 23px;
+    height: 23px;
   }
 
   /* Static specks for compact screens where the animation loop stays off. */
@@ -758,19 +773,39 @@ body.has-cursor-glow .cursor-glow {
 
   .content-layer { padding: 0 var(--mobile-gutter); }
 
+  .wide-icon { display: none; }
+  .compact-icon { display: inline; }
+
   .hero-section {
     width: 100%;
     min-height: 100svh;
-    padding: max(21svh, env(safe-area-inset-top)) 0 max(6svh, env(safe-area-inset-bottom));
-    gap: 16px;
+    padding: max(68px, env(safe-area-inset-top)) 0 max(12svh, env(safe-area-inset-bottom));
+    gap: clamp(20px, 3.8svh, 32px);
+  }
+
+  .hero-emblem {
+    --page-start: #72fff0;
+    --page-mid: #ace0ff;
+    --page-end: #e0a4ff;
+    display: block;
+    width: auto;
+    height: clamp(64px, 10svh, 86px);
+    margin-bottom: -6px;
+    filter: drop-shadow(0 0 12px #6ba5ff55);
+  }
+
+  [data-theme="light"] .hero-emblem {
+    --page-start: #00a69c;
+    --page-mid: #486bdf;
+    --page-end: #c041b5;
   }
 
   .hero-title {
     max-width: 100%;
     overflow-wrap: anywhere;
     text-wrap: balance;
-    font-size: clamp(1.85rem, 9.2vw, 2.44rem);
-    letter-spacing: 0;
+    font-size: clamp(1.9rem, 10.15vw, 2.85rem);
+    letter-spacing: -.032em;
     background-image: var(--title-spectrum);
     background-size: 100% auto;
     filter: none;
@@ -778,7 +813,7 @@ body.has-cursor-glow .cursor-glow {
   }
 
   .hero-search {
-    width: min(70vw, 310px);
+    width: min(84vw, 365px);
     animation: none;
   }
 
@@ -792,57 +827,98 @@ body.has-cursor-glow .cursor-glow {
     transition: background-color .18s, border-color .18s, box-shadow .18s;
   }
 
-  .hero-search input {
-    background: rgba(255, 255, 255, .06);
-    box-shadow: inset 0 1px 0 #ffffff0f, 0 10px 28px #0002;
-    min-height: 46px;
-    padding: 10px 48px 10px 18px;
+  .hero-search input::placeholder, .blog-search input::placeholder {
+    opacity: 1;
+    color: var(--text-tertiary);
+    font-size: .91rem;
   }
 
-  .hero-search .search-icon { right: 3px; }
+  .hero-search input {
+    background: #d3eaff12;
+    border-color: #d3eaff33;
+    box-shadow: inset 0 1px 0 #ffffff12, 0 10px 28px #02071e24;
+    min-height: 50px;
+    padding: 10px 52px 10px 22px;
+  }
+
+  .hero-search .search-icon { right: 5px; color: var(--text-secondary); }
   .hero-search .search-icon:active { transform: translateY(-50%) scale(.9); }
 
   .hero-cta-group {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: min(100%, 184px);
-    gap: 14px;
-    margin-top: 4px;
+    width: min(76vw, 308px);
     animation: none;
   }
 
-  /* The visible pill stays compact; its hit box includes the space above and below. */
-  .hero-cta-group .btn, .hero-cta-group .btn:hover {
-    min-height: 34px;
-    justify-content: center;
+  /* Captions use the actual destination name, including custom featured labels. */
+  body .hero-section .hero-cta-group .btn {
+    flex-direction: column;
+    justify-content: flex-start;
+    min-width: 0;
+    gap: 9px;
     padding: 0;
-    border-radius: 999px;
+    border: none;
+    border-radius: 14px;
     transform: none;
-    background: linear-gradient(135deg, rgba(var(--btn-tint-1), .25), rgba(var(--btn-tint-2), .2));
+    background: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    box-shadow: 0 8px 18px #0002, inset 0 1px 0 #ffffff2e;
+    box-shadow: none;
     transition: transform .16s var(--mobile-ease);
   }
 
-  .hero-cta-group .btn::before {
-    content: "";
-    position: absolute;
-    inset: -6px -1px;
+  .hero-cta-group .btn svg {
+    width: 52px;
+    height: 52px;
+    stroke-width: 1.7;
+    padding: 13px;
+    border-radius: 50%;
+    background: linear-gradient(155deg, rgba(var(--btn-tint-1), .19), rgba(var(--btn-tint-2), .06));
+    border: 1px solid rgba(var(--btn-tint-1), .24);
+    box-shadow: inset 0 1px 0 #ffffff1c, 0 5px 12px #10183318;
   }
 
-  .hero-cta-group .btn svg { width: 16px; height: 16px; }
-  .hero-cta-group .btn:active { transform: scale(.94); }
+  [data-theme="light"] .hero-cta-group .btn svg {
+    background: linear-gradient(155deg, #fffffff2, #ffffff65);
+    border-color: #ffffffdb;
+  }
+
+  .hero-cta-group .btn::after {
+    content: attr(aria-label);
+    max-width: 100%;
+    font-weight: 500;
+    color: var(--text-primary);
+    font-size: .84rem;
+    letter-spacing: .04em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hero-cta-group .btn-tooltip { display: none; }
+  body .hero-section .hero-cta-group .btn:active { transform: scale(.94); }
+  @media (max-height: 500px) {
+    .hero-section { padding-block: max(40px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom)); gap: 16px; }
+    .hero-emblem { display: none; }
+  }
 
   body[data-page="blog"], body[data-page="post"] { background-color: #111528; }
 
-  body[data-page="blog"] .ambient-background,
   body[data-page="post"] .ambient-background {
     background-color: #111528;
     background-image:
       linear-gradient(115deg, rgba(0, 136, 168, 0.34) 0%, rgba(17, 21, 40, 0) 38%),
       linear-gradient(185deg, rgba(255, 64, 129, 0.1) 0%, rgba(19, 21, 43, 0) 48%),
       linear-gradient(180deg, #101527 0%, #15172d 52%, #111528 100%);
+  }
+
+  body[data-page="blog"] .ambient-background {
+    background-color: #111528;
+    background-image:
+      radial-gradient(ellipse 90% 48% at 0 0, #163b52a6, transparent),
+      radial-gradient(ellipse 85% 44% at 100% 0, #44245259, transparent),
+      linear-gradient(#12172a, #0e1222);
   }
 
   body[data-page="blog"] .navigation-feedback { bottom: calc(84px + env(safe-area-inset-bottom)); }
@@ -857,7 +933,7 @@ body.has-cursor-glow .cursor-glow {
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .hero-title, .hero-search, .hero-cta-group {
+    .hero-emblem, .hero-title, .hero-search, .hero-cta-group {
       animation: mobile-arrival .3s var(--mobile-ease) backwards;
     }
     .hero-search { animation-delay: .035s; }

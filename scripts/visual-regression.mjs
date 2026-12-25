@@ -1219,6 +1219,7 @@ async function checkMobileHome(client, viewport) {
   const controls = await evaluate(client, `(() => {
     const links = [...document.querySelectorAll(".hero-cta-group a")];
     return {
+      captions: links.every(link => JSON.parse(getComputedStyle(link, "::after").content) === link.getAttribute("aria-label")),
       touch: links.length === 3 && links.every(link => {
         const box = link.getBoundingClientRect();
         const x = box.left + box.width / 2, y = box.top + box.height / 2;
@@ -1228,6 +1229,7 @@ async function checkMobileHome(client, viewport) {
       inputSize: parseFloat(getComputedStyle(document.querySelector("#heroSearch")).fontSize),
     };
   })()`);
+  assert.ok(controls.captions, "show mobile destinations without relying on hover");
   assert.ok(controls.touch && controls.inputSize >= 16, "keep touch targets and avoid iOS focus zoom");
 }
 
@@ -1304,6 +1306,7 @@ async function checkMobileBlog(client, viewport) {
     const categoryRect = category.getBoundingClientRect();
     const buttonRect = button.getBoundingClientRect();
     const cardRect = card.getBoundingClientRect();
+    const coverRect = card.querySelector(".blog-card-cover-placeholder").getBoundingClientRect();
     const filter = document.querySelector(".filter-btn");
     const rect = filter.getBoundingClientRect();
     const hit = x => [rect.top + 1, rect.bottom - 1].every(y => filter.contains(document.elementFromPoint(x, y)));
@@ -1311,6 +1314,9 @@ async function checkMobileBlog(client, viewport) {
     const gap = parseFloat(getComputedStyle(grid).columnGap);
     const columnWidth = (grid.clientWidth - gap) / 2;
     return {
+      bookmarkOnCover: buttonRect.bottom <= coverRect.bottom && buttonRect.top >= coverRect.top
+        && buttonRect.right <= coverRect.right && buttonRect.left >= coverRect.left,
+      titleFirst: titleRect.bottom <= categoryRect.top,
       alignedCards: [...grid.querySelectorAll(".blog-card")].every((item, index) => {
         const box = item.getBoundingClientRect();
         const expectedLeft = grid.getBoundingClientRect().left + (index % 2) * (columnWidth + gap);
@@ -1349,7 +1355,8 @@ async function checkMobileBlog(client, viewport) {
 
   assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile blog should use the mobile compatibility class");
   assert.equal(metrics.pagePadding, "16px");
-  assert.ok(Math.abs(metrics.pageFont - viewport.width * 0.064) < 0.1, "the mobile list title must scale with the viewport");
+  assert.ok(Math.abs(metrics.pageFont - viewport.width * 0.077) < 0.1, "the mobile list title must scale with the viewport");
+  assert.ok(metrics.bookmarkOnCover && metrics.titleFirst, "keep the bookmark clear of the headline and metadata");
   assert.ok(metrics.alignedCards, "each mobile card and cover must fill its half of the grid");
   assert.ok(metrics.buttonRect.width >= 44 && metrics.buttonRect.height >= 44, "card bookmark touch area");
   assert.ok(metrics.inputSize >= 16, "avoid iOS search focus zoom");
@@ -1498,6 +1505,9 @@ async function checkMobilePostEmpty(client, viewport) {
 
 async function checkDesktopHome(client, viewport) {
   assert.equal(await checkHomeLayout(client, viewport), siteName);
+  assert.ok(await evaluate(client, `getComputedStyle(document.querySelector(".hero-emblem")).display === "none"
+    && getComputedStyle(document.querySelector("#heroSearch"), "::placeholder").opacity === "0"`),
+    "compact branding and search hints should stay off the desktop");
 }
 
 async function checkNarrowDesktopHomeReflow(client) {
@@ -1695,6 +1705,9 @@ async function checkListingInteractions(client, origin) {
       const response = await fetchPage(...args);
       if (!new URL(args[0], location.href).pathname.endsWith("/posts-data")) return response;
       const data = await response.json();
+      if (document.querySelector("#blogSearch").value === "changed") {
+        data.categories.push(...Array.from({ length: 10 }, (_, i) => ({ name: "extra-" + i, emoji: "📚" })));
+      }
       return Response.json({ ...data, totalPages: 2, total: 18 });
     };
     const input = document.querySelector("#blogSearch");
@@ -1716,6 +1729,16 @@ async function checkListingInteractions(client, origin) {
     document.querySelector('.page-btn[data-page="2"]').click();
   })()`);
   await waitForBrowserState(client, 'new URL(location.href).searchParams.get("search") === "changed" && !new URL(location.href).searchParams.has("page")');
+  // Simulate selecting an off-screen category without the browser focusing or revealing it first.
+  await waitForBrowserState(client, 'document.querySelector(".filter-btn[data-category=extra-9]")');
+  await evaluate(client, 'document.querySelector(".filter-btn[data-category=extra-9]").click()');
+  await waitForBrowserState(client, `(() => {
+    const tab = document.querySelector(".filter-btn.active[data-category=extra-9]");
+    if (!tab) return false;
+    const strip = tab.parentElement;
+    return strip.scrollLeft > 0 && tab.getBoundingClientRect().right <= strip.getBoundingClientRect().right + 1
+      && getComputedStyle(tab.querySelector(".filter-emoji")).display === "none";
+  })()`);
   return targetCount;
 }
 

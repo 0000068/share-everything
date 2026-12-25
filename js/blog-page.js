@@ -625,6 +625,7 @@
         button.dataset.category === categories[i].name && button.dataset.view === (categories[i].view || ""));
       const focusedCategory = document.activeElement?.dataset?.category && filtersEl.contains(document.activeElement)
         ? categoryKey(document.activeElement?.dataset?.category, document.activeElement?.dataset?.view) : null;
+      let selectedButton;
       if (!reusable) filtersEl.replaceChildren();
       categories.forEach((category, index) => {
         const key = categoryKey(category.name, category.view);
@@ -635,12 +636,28 @@
         button.dataset.category = category.name;
         button.dataset.view = category.view || "";
         button.setAttribute("aria-pressed", String(active));
-        button.textContent = `${category.emoji ? category.emoji + " " : ""}${category.label || category.name}`;
+        if (active) selectedButton = button;
+        const label = category.label || category.name;
+        if (category.emoji) {
+          const icon = document.createElement("span");
+          icon.className = "filter-emoji";
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = category.emoji + " ";
+          button.replaceChildren(icon, label);
+        } else {
+          button.textContent = label;
+        }
         if (!reusable) {
           filtersEl.appendChild(button);
           if (key === focusedCategory) button.focus();
         }
       });
+
+      // Reveal a deep-linked or newly selected tab without scrolling the page.
+      if (selectedButton && siteUtils.isCompactLayout?.() && filtersEl.scrollWidth > filtersEl.clientWidth) {
+        const center = selectedButton.offsetLeft + selectedButton.offsetWidth / 2;
+        filtersEl.scrollTo({ left: center - filtersEl.clientWidth / 2, behavior: "auto" });
+      }
     }
 
     function buildListingUrl() {
@@ -715,7 +732,7 @@
       }
 
       if (post.readTime) {
-        metaItems.push(`<span>${LISTING_CONTENT.CLOCK_ICON_SVG}${esc(post.readTime)}</span>`);
+        metaItems.push(`<span class="card-time">${LISTING_CONTENT.CLOCK_ICON_SVG}${esc(post.readTime)}</span>`);
       }
       const coverHtml = safeCoverImage
         ? `<div class="blog-card-cover-placeholder blog-card-cover-img is-loading" data-cover-gradient="${esc(safeCoverGradient)}" data-cover-emoji="${safeCoverEmoji}">

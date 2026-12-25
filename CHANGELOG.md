@@ -2,6 +2,13 @@
 
 All notable changes to this project are tracked here.
 
+## 8.20.0 - 2026-12-25
+
+- Add a compact homepage emblem, search hints and labeled shortcuts in both themes without changing the desktop layout.
+- Replace mobile category pills with text tabs and a gradient underline. Bring the active category into view without scrolling the page.
+- Keep the two-column grid, move bookmarks to the cover, put titles first and show reading time when available. Reduce the dock width while retaining touch targets and safe-area spacing.
+- Extend mobile interaction and desktop layout checks. Refresh only the reviewed mobile home and listing baselines.
+
 ## 8.19.0 - 2026-12-25
 
 - Remove the light desktop Back link and tag backgrounds, retain compact pill styling and switch the Back text color immediately with the theme.

@@ -1,4 +1,4 @@
-> Version: v8.19
+> Version: v8.20
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,13 @@ The list JSON, article JSON and article HTML handlers have separate per-client, 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.20 Highlights
+
+- Compact layouts add an inline book-and-stars emblem, search hints and visible navigation captions from the existing accessible names. Short landscape screens omit the emblem.
+- Mobile category buttons keep their pressed state and reveal the selected item by scrolling the filter strip, not the page. The desktop layout retains configured emoji.
+- Two-column cards place the 44px bookmark target over the cover and show the title above category and optional reading time. The smaller dock retains safe-area padding and a sliding selection.
+- Browser checks cover captions, bookmark placement, off-screen category selection and desktop isolation. Only the mobile home and listing screenshots changed.
 
 ### Version v8.19 Highlights
 

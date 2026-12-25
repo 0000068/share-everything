@@ -199,7 +199,7 @@ const blogPageCleanup = registeredPages.get("blog")?.init?.();
 await Promise.resolve();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(
-  blogFiltersEl.children.some((child) => child.textContent === "🤖 AI Lab"),
+  blogFiltersEl.children.some((child) => child.children[0]?.textContent === "🤖 " && child.children[1] === "AI Lab"),
   true,
   "blog page should refresh category filters from API-provided Notion categories",
 );
