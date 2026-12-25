@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v821-605f6923eaf1"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v822-98bf5a56c610"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -73,12 +73,105 @@
   let activeHistoryIndex = currentHistoryIndex() ?? 0;
   let pendingRestore = null;
   let historyRevision = 0;
+
+  // Unlike the compact layout, this excludes narrow desktop windows. Include
+  // touch phones that use the compact layout in landscape, too.
+  function isMobileNavigation() {
+    return siteUtils.isMobileDeviceViewport?.()
+      || (siteUtils.isCompactLayout?.() && window.matchMedia?.("(pointer: coarse)")?.matches);
+  }
+
+  const MAX_MOBILE_POSITIONS = 16;
+  const mobilePositions = new Map();
+  let listingBackRequested = false;
+  let ownsScrollRestoration = false;
+
+  function useNativeScrollRestoration() {
+    if (ownsScrollRestoration && history.scrollRestoration === "manual") history.scrollRestoration = "auto";
+  }
+
+  // Keep only coordinates for this document, not page contents or persistent
+  // reading history. On popstate the URL has changed but the old DOM is live.
+  function saveMobilePosition() {
+    if (!Number.isSafeInteger(activeHistoryIndex) || !isMobileNavigation()) return;
+    mobilePositions.delete(activeHistoryIndex);
+    mobilePositions.set(activeHistoryIndex, {
+      href: activePageUrl,
+      top: Math.max(0, window.scrollY || 0),
+      filterLeft: document.getElementById("blogFilters")?.scrollLeft || 0,
+    });
+    if (mobilePositions.size > MAX_MOBILE_POSITIONS) {
+      mobilePositions.delete(mobilePositions.keys().next().value);
+    }
+  }
+
+  function getMobileRestoration() {
+    const index = currentHistoryIndex();
+    const position = mobilePositions.get(index);
+    if (!position || !isMobileNavigation()) return null;
+    const url = resolveUrl(window.location.href);
+    if (position.href !== url.href) return null;
+    // Only the listing's bookmark hash is application state, not an anchor.
+    if (url.hash && !(url.pathname === "/blog.html" && siteUtils.isBookmarkListingHash?.(url.hash))) return null;
+    const token = navigationToken;
+    return {
+      applied: false,
+      waitingFrom: null,
+      apply() {
+        if (this.applied || token !== navigationToken || index !== currentHistoryIndex()
+          || position.href !== resolveUrl(window.location.href).href || !isMobileNavigation()
+          || (this.waitingFrom != null && window.scrollY !== this.waitingFrom)) return;
+        this.applied = true;
+        document.getElementById("blogFilters")?.scrollTo?.({ left: position.filterLeft, behavior: "instant" });
+        window.scrollTo({ top: position.top, behavior: "instant" });
+      },
+    };
+  }
+
+  function returnToListing() {
+    if (!isMobileNavigation() || PageRuntime.getPageIdFromUrl(activePageUrl) !== "post"
+      || typeof history.go !== "function") return false;
+    // Only traverse a known in-document path. Direct visits, reloads and unknown
+    // predecessors still use the original, same-origin listing URL fallback.
+    let index = activeHistoryIndex - 1;
+    const article = getRouteKey(activePageUrl);
+    while (mobilePositions.has(index) && getRouteKey(mobilePositions.get(index).href) === article) index--;
+    const listing = mobilePositions.get(index);
+    if (!listing || PageRuntime.getPageIdFromUrl(listing.href) !== "blog") return false;
+    if (listingBackRequested || (activeNavigationController && currentHistoryIndex() === index)) return true;
+    if (pendingRestore || currentHistoryIndex() !== activeHistoryIndex) return false;
+    const entries = window.navigation?.entries?.();
+    if (entries && (!entries[index]?.sameDocument || entries[index].url !== listing.href)) return false;
+    cancelPendingNavigation();
+    listingBackRequested = true;
+    try {
+      history.go(index - activeHistoryIndex);
+      return true;
+    } catch {
+      listingBackRequested = false;
+      return false;
+    }
+  }
+
   function writeHistory(url, push = false) {
+    const currentIndex = currentHistoryIndex() ?? activeHistoryIndex;
     if (push) {
       pendingRestore = null;
       historyRevision++;
+      if (currentIndex === activeHistoryIndex) saveMobilePosition();
+      for (const key of mobilePositions.keys()) {
+        if (key > currentIndex) mobilePositions.delete(key);
+      }
+      // Native auto restoration can scroll the outgoing article to the list's
+      // offset while the list request is still pending. Own only mobile SPA entries.
+      if (!isMobileNavigation() || (PageRuntime.getPageIdFromUrl(activePageUrl) === "post"
+        && isHashOnlyHistoryChange(activePageUrl, url))) {
+        useNativeScrollRestoration();
+      } else if (history.scrollRestoration === "auto") {
+        history.scrollRestoration = "manual";
+        ownsScrollRestoration = true;
+      }
     }
-    const currentIndex = currentHistoryIndex() ?? activeHistoryIndex;
     const index = push ? currentIndex + 1 : currentIndex;
     history[push ? "pushState" : "replaceState"]({ ...history.state, spaIndex: index }, "", url);
     activeHistoryIndex = index;
@@ -630,6 +723,7 @@
 
   function restoreCurrentPage(content, currentToken) {
     if (currentToken !== navigationToken) return;
+    if (isMobileNavigation()) return clearRouteTransition(content);
     content.style.transition = ROUTE_ENTER_TRANSITION;
     content.style.opacity = "1";
     if (content.style.transform) {
@@ -734,6 +828,8 @@
     // Keep the old page painted while mobile networks load the next route.
     // Only the desktop exit needs a delay and a whole-page transform.
     const compact = siteUtils.isCompactLayout?.() ?? window.matchMedia?.("(max-width: 768px)")?.matches;
+    const mobile = isMobileNavigation();
+    const resumeListing = mobile && targetPageId === "blog" && (!pushState || currentPageId === "post");
     const animateRoute = !compact
       && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     if (animateRoute) {
@@ -795,22 +891,33 @@
           if (currentToken !== navigationToken) return null;
 
           const pageLoader = window.PageLoaders?.[targetPageId];
-          if (typeof pageLoader === "function") {
-            await pageLoader({
+          const page = typeof pageLoader === "function"
+            ? await pageLoader({
               url: targetUrl.href,
               signal: navigationController.signal,
-            });
-          }
+            })
+            : null;
 
-          return { doc, newContent };
+          return { doc, newContent, listing: page?.listing };
         })(),
         ROUTE_PREPARE_TIMEOUT_MS,
         () => navigationController.abort(),
         "SPA navigation page preparation timed out",
       );
       if (!preparedPage || currentToken !== navigationToken) return;
-      const { doc, newContent } = preparedPage;
-      if (currentToken !== navigationToken) return;
+      const { doc, newContent, listing } = preparedPage;
+      // A cold return should not paint an empty grid. The bootstrap already has
+      // its own network deadline; do not charge it to module/style preparation.
+      let listingError;
+      if (resumeListing && listing) {
+        try {
+          await waitForTaskWithSignal(listing, navigationController.signal);
+        } catch (error) {
+          // Let the listing handle out-of-range pages and retries without refetching.
+          listingError = error;
+        }
+        if (currentToken !== navigationToken) return;
+      }
 
       const nextTitle = doc.title || DEFAULT_OG_IMAGE_ALT;
       const nextDescription = doc.querySelector('meta[name="description"]')?.content || "";
@@ -856,20 +963,36 @@
         robots: nextRobots,
       });
       window.StructuredData?.syncFromDocument?.(doc);
-      PageRuntime.initializePage(targetPageId);
+      if (mobile && targetPageId === "index") {
+        content.querySelector?.(".hero-section")?.setAttribute("data-mobile-resume", "");
+      } else if (mobile && pushState && targetPageId === "post" && !targetUrl.hash) {
+        content.querySelector?.("#postContent")?.setAttribute("data-mobile-entry", "");
+      }
+      const restoration = !pushState ? getMobileRestoration() : null;
+      PageRuntime.initializePage(targetPageId, { restoration, resumeListing, listingError });
       // Page initialization can replace a noncanonical listing URL.
       syncCurrentUrl();
       if (!pushState && Number.isSafeInteger(targetIndex)) activeHistoryIndex = targetIndex;
       pageSwapPendingCommit = false;
       window.NavigationFeedback?.clear?.();
 
+      function positionPage() {
+        if (restoration?.applied || window.scrollToPageFragment?.()) return;
+        window.scrollTo({ top: 0, behavior: "auto" });
+        // A late client-rendered article must not override an intervening scroll.
+        if (restoration) restoration.waitingFrom = window.scrollY;
+      }
+
+      // A long SSR article can otherwise spend its first frame at the list offset.
+      const positionNow = mobile && targetPageId === "post";
+      if (positionNow) positionPage();
       window.requestAnimationFrame(() => {
         if (currentToken !== navigationToken) return;
         focusSpaContent({
           root: content,
           clearPendingFocus: targetPageId !== "post",
         });
-        if (!window.scrollToPageFragment?.()) window.scrollTo({ top: 0, behavior: "auto" });
+        if (!positionNow) positionPage();
       });
 
       if (animateRoute) {
@@ -965,16 +1088,21 @@
     const currentUrl = resolveUrl(window.location.href);
     if ((nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") || nextUrl.origin !== currentUrl.origin) return;
     if (!PageRuntime.getPageIdFromUrl(nextUrl.href)) return;
-    if (nextUrl.pathname === currentUrl.pathname && nextUrl.search === currentUrl.search) {
-      if (nextUrl.hash !== currentUrl.hash) return;
-      if (nextUrl.hash) return;
+    if (nextUrl.pathname === currentUrl.pathname && nextUrl.search === currentUrl.search
+      && (nextUrl.hash || currentUrl.hash)) {
+      // WebKit may scroll to a native anchor before popstate, so leave both
+      // the jump and its Back position to the browser.
+      useNativeScrollRestoration();
+      return;
     }
 
     event.preventDefault();
     navigate(nextUrl.href);
   });
 
+  window.addEventListener("pagehide", useNativeScrollRestoration);
   window.addEventListener("popstate", () => {
+    listingBackRequested = false;
     const targetHref = resolveUrl(window.location.href).href;
     const restore = pendingRestore;
     pendingRestore = null;
@@ -982,7 +1110,10 @@
       restore.retry?.();
       return;
     }
+    if (!activeNavigationController) saveMobilePosition();
     if (targetHref === activePageUrl || isHashOnlyHistoryChange(activePageUrl, targetHref)) {
+      const oldURL = activePageUrl;
+      const oldIndex = activeHistoryIndex;
       historyRevision++;
       cancelPendingNavigation();
       const index = currentHistoryIndex();
@@ -994,6 +1125,13 @@
         writeHistory(targetHref);
       }
       syncCurrentUrl(targetHref);
+      if (oldURL === targetHref && oldIndex !== activeHistoryIndex) {
+        getMobileRestoration()?.apply();
+      } else if (isMobileNavigation() && resolveUrl(oldURL).search !== resolveUrl(targetHref).search) {
+        // Going between filtered results and #bookmarks changes the query too.
+        // WebKit and Chromium don't emit a native hashchange for this traversal.
+        window.dispatchEvent?.(new window.HashChangeEvent("hashchange", { oldURL, newURL: targetHref }));
+      }
       return;
     }
 
@@ -1081,5 +1219,8 @@
     window.addEventListener("load", scheduleIdleNavWarm, { once: true });
   }
 
-  window.SPARouter = { navigate, cancelPendingNavigation, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory };
+  window.SPARouter = {
+    navigate, cancelPendingNavigation, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory,
+    returnToListing, getMobileRestoration,
+  };
 })();

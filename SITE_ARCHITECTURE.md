@@ -1,4 +1,4 @@
-> Version: v8.21
+> Version: v8.22
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,12 @@ The list JSON, article JSON and article HTML handlers have separate per-client, 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.22 Highlights
+
+- Mobile Back reuses a known listing entry instead of adding a duplicate. Restore the vertical reading position and horizontal filter offset by history index and URL. Direct visits retain the existing listing fallback.
+- On a cold return, the router waits for the existing listing bootstrap request before replacing the article. Page modules restore scroll offsets when the grid or article has layout, not after a fixed delay.
+- New mobile articles enter with a 4px, 180ms movement unless motion is reduced. Returning to the home or listing skips the initial entrance. Desktop transitions and all static visual baselines are unchanged.
 
 ### Version v8.21 Highlights
 
@@ -825,7 +831,9 @@ escaping, and search-text helpers in both browser and CommonJS runtimes.
 `spa-router.js` is imported after runtime helpers because it initializes link interception
 immediately on load and depends on preceding globals.
 
-`spa-router.js` keeps canonical URLs in the address bar, but can load `/api/post?id=...` as a compatibility fallback when a server returns `404` for `/posts/:id`. Route changes retain the short 150ms visual cue, while network transport and page preparation have independent deadlines. A network failure keeps the current document interactive and offers a retry. For indexed back/forward navigations the router returns to the previous entry. Retry traverses back to the target while the history branch is intact. If a local navigation replaced that branch, retry opens the original URL and fragment in a new entry. A missing/mismatched `data-spa-runtime` version, malformed document, or loader/init preparation failure uses one deduplicated `location.assign` to obtain an atomic deployment instead of mixing asset generations. Page loaders receive the complete target URL and signal. Same-path hash-only changes remain native; `blog-page.js` owns the `hashchange` flow for `/blog.html#bookmarks`. Same-version target modulepreloads are adopted before page loader execution; warmup requires parsed same-origin URLs and skips the active page.
+`spa-router.js` keeps canonical URLs in the address bar, but can load `/api/post?id=...` as a compatibility fallback when a server returns `404` for `/posts/:id`. Wide layouts retain the 150ms exit cue unless motion is reduced. Network transport and page preparation have independent deadlines. A network failure keeps the current document interactive and offers a retry. For indexed back/forward navigations the router returns to the previous entry. Retry traverses back to the target while the history branch is intact. If a local navigation replaced that branch, retry opens the original URL and fragment in a new entry. A missing/mismatched `data-spa-runtime` version, malformed document, or loader/init preparation failure uses one deduplicated `location.assign` to obtain an atomic deployment instead of mixing asset generations. Page loaders receive the complete target URL and signal. Same-path hash-only changes remain native; `blog-page.js` owns the `hashchange` flow for `/blog.html#bookmarks`. Same-version target modulepreloads are adopted before page loader execution; warmup requires parsed same-origin URLs and skips the active page.
+
+On mobile touch layouts, `spa-router.js` keeps at most 16 in-memory history positions for the current document. It takes over scroll restoration for SPA entries before pushing history so that a pending return does not scroll the outgoing page. Native article anchors keep browser handling. When a traversal changes both the listing query and the bookmark fragment, the router notifies the listing even if the browser sends only `popstate`. A new history branch drops the discarded forward positions. A narrow desktop window alone does not opt into mobile history handling.
 
 `notion-content-shared.js` owns shared category constants, default category colors, cover gradients, listing/article metadata icons, and category fallback helpers.
 
@@ -1010,7 +1018,7 @@ The smoke suite currently covers:
 - SEO runtime behavior.
 - SPA navigation and page HTML request coalescing.
 - SPA post-template fallback for local `/posts/:id` 404s.
-- SPA route transition animation parameters.
+- SPA route transition parameters, mobile return cancellation, repeated Back taps and desktop isolation.
 - Blog cover preloading, responsive cover `srcset` / `sizes`, and mobile reveal behavior.
 - Notion block and inline equation rendering through MathML instead of visible TeX code.
 - Width/capability particle gating, 350 / 220 / 120 adaptive tiers, bookmark control placement, and the listing dock safe-area layout.

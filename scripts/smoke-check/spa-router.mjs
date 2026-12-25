@@ -76,6 +76,7 @@ function getPageId(url) {
   const pathname = new URL(url, "https://example.com/").pathname;
   if (pathname === "/" || pathname === "/index.html") return "index";
   if (pathname === "/blog.html") return "blog";
+  if (pathname.startsWith("/posts/")) return "post";
   return null;
 }
 
@@ -115,6 +116,7 @@ function createHarness(loadBrowserScript, {
     location.href = href;
   };
   const history = {
+    scrollRestoration: "auto",
     get state() { return states[historyIndex]; },
     go(delta) { pendingTraversals.push(delta); },
     pushState(state, _title, url) {
@@ -326,8 +328,75 @@ async function checkInterruptedHistory(assert, loadBrowserScript) {
   }
 }
 
+async function checkMobileHistory(assert, loadBrowserScript) {
+  const listing = "https://example.com/blog.html?category=tech&page=2";
+  const post = "https://example.com/posts/" + "a".repeat(32);
+  const fetch = async () => ({ ok: true, text: async () => "<html></html>" });
+  const siteUtils = { isMobileDeviceViewport: () => true, isCompactLayout: () => true };
+  const direct = createHarness(loadBrowserScript, { initialHref: post, siteUtils, fetch });
+  assert.equal(direct.harness.window.SPARouter.returnToListing(), false, "a direct visit has no trusted Back target");
+
+  for (const mobile of [false, true]) {
+    const visits = [];
+    let release;
+    const h = createHarness(loadBrowserScript, {
+      initialHref: listing, fetch,
+      siteUtils: { ...siteUtils, isMobileDeviceViewport: () => mobile },
+      pageLoader: async () => ({ listing: new Promise(resolve => { release = resolve; }) }),
+      initializePage(id, options) { visits.push({ id, ...options }); },
+    });
+    const browser = h.harness.window;
+    const router = browser.SPARouter;
+    browser.scrollTo = ({ top }) => { browser.scrollY = top; };
+    browser.scrollY = 405;
+    await router.navigate(post);
+    assert.equal(browser.scrollY, 0);
+    if (!mobile) {
+      assert.equal(router.returnToListing(), false, "a compact desktop viewport keeps the original Back link");
+      assert.equal(browser.history.scrollRestoration, "auto");
+      await router.navigate(listing);
+      assert.equal(visits.at(-1).id, "blog", "desktop must not wait for the list API to swap pages");
+      release();
+      continue;
+    }
+
+    browser.scrollY = 720;
+    assert.equal(router.returnToListing(), true);
+    assert.equal(router.returnToListing(), true);
+    assert.deepEqual(h.pendingTraversals, [-1], "repeated taps should traverse only once");
+    h.traverse(h.pendingTraversals.shift());
+    await waitForValue(() => release, "a cold Back should start the listing request");
+    assert.equal(visits.length, 1, "keep the article until the grid can be populated");
+    assert.equal(browser.scrollY, 720);
+    h.traverse(1);
+    release();
+    await new Promise(resolve => nativeSetTimeout(resolve, 0));
+    assert.equal(visits.length, 1, "Forward cancels a slow Back before it replaces the article");
+    assert.equal(browser.scrollY, 720);
+
+    release = null;
+    h.traverse(-1);
+    await waitForValue(() => release, "a canceled listing can be loaded again");
+    release();
+    await waitForValue(() => visits.length === 2, "the listing should commit after data is ready");
+    const listRestore = visits.at(-1).restoration;
+    listRestore.apply();
+    assert.equal(browser.scrollY, 405, "restore after the async grid render");
+    browser.scrollY = 80;
+    listRestore.apply();
+    assert.equal(browser.scrollY, 80, "later renders must not pull the reader back");
+    h.traverse(1);
+    await waitForValue(() => visits.length === 3, "Forward should reopen the article");
+    browser.scrollY = 30;
+    visits.at(-1).restoration.apply();
+    assert.equal(browser.scrollY, 30, "a delayed article render must respect an intervening scroll");
+    assert.deepEqual(h.historyEntries, [listing, post]);
+  }
+}
+
 export async function runSpaRouterChecks({ assert, loadBrowserScript }) {
   await checkInterruptedHistory(assert, loadBrowserScript);
+  await checkMobileHistory(assert, loadBrowserScript);
   for (const media of ["(max-width: 768px)", "(prefers-reduced-motion: reduce)"]) {
     const delays = [];
     let complete;
@@ -814,11 +883,6 @@ export async function runSpaRouterChecks({ assert, loadBrowserScript }) {
       return nativeSetTimeout(callback, 0);
     },
   });
-  ssr404Harness.harness.window.PageRuntime.getPageIdFromUrl = (url) => {
-    const pathname = new URL(url, "https://example.com/").pathname;
-    if (pathname.startsWith("/posts/")) return "post";
-    return getPageId(url);
-  };
   ssr404Harness.harness.window.PageLoaders.post = async () => {};
   await ssr404Harness.harness.window.SPARouter.navigate("https://example.com/posts/0123456789abcdef0123456789abcdef");
   assert.equal(ssr404Fetches, 1, "rendered SSR 404 post HTML should be accepted without double-fetching");

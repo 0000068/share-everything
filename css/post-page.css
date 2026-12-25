@@ -882,6 +882,14 @@
   .skeleton { animation: none; }
   .empty-state-link { display: inline-flex; align-items: center; min-height: 44px; }
 
+  @keyframes mobile-read {
+    from { opacity: .8; transform: translateY(4px); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #postContent[data-mobile-entry] { animation: mobile-read .18s var(--mobile-ease) backwards; }
+  }
+
   @media (max-height: 500px) {
     body[data-page="post"] { --reader-top: max(12px, env(safe-area-inset-top)); }
     .post-back { margin-bottom: 14px; }

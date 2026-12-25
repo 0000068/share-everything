@@ -1,11 +1,11 @@
-import "./notion-content-shared.js?v=20261225-v821-605f6923eaf1";
-import "./runtime-core.js?v=20261225-v821-605f6923eaf1";
-import "./site-utils.js?v=20261225-v821-605f6923eaf1";
-import "./ui-effects.js?v=20261225-v821-605f6923eaf1";
-import "./seo-meta.js?v=20261225-v821-605f6923eaf1";
-import "./spa-router.js?v=20261225-v821-605f6923eaf1";
+import "./notion-content-shared.js?v=20261225-v822-98bf5a56c610";
+import "./runtime-core.js?v=20261225-v822-98bf5a56c610";
+import "./site-utils.js?v=20261225-v822-98bf5a56c610";
+import "./ui-effects.js?v=20261225-v822-98bf5a56c610";
+import "./seo-meta.js?v=20261225-v822-98bf5a56c610";
+import "./spa-router.js?v=20261225-v822-98bf5a56c610";
 
-const ASSET_VERSION = "20261225-v821-605f6923eaf1";
+const ASSET_VERSION = "20261225-v822-98bf5a56c610";
 const versioned = (path) => `${path}?v=${ASSET_VERSION}`;
 window.AppAssetVersion = ASSET_VERSION;
 
@@ -58,9 +58,10 @@ const pageLoaders = {
     // Wait only for the tiny bootstrap module and ensure() call, not for the
     // network response. This guarantees the list request has started before
     // the listing client can issue its normal fallback request.
-    await primeBlogInitialData(context).catch(() => null);
+    const initial = await primeBlogInitialData(context).catch(() => null);
     await loadBlogDataChain();
     await import(versioned("./blog-page.js"));
+    return { listing: initial?.promise };
   },
   post: async () => {
     loadPageParticles();

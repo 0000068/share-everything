@@ -74,7 +74,7 @@
     return { results: bookmarks.slice(start, start + pageSize), total, totalPages, currentPage };
   }
 
-  function initBlogPage() {
+  function initBlogPage({ restoration, resumeListing, listingError } = {}) {
     const notionApi = window.NotionAPI;
     const sharedContent = LISTING_CONTENT;
     const siteUtils = window.SiteUtils || {};
@@ -306,7 +306,7 @@
       };
     }
 
-    function applyListingState({ category, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH) {
+    function applyListingState({ category, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH, restore = null) {
       clearTimeout(searchDebounce);
       searchDebounce = null;
       clearBookmarkRemovalTimer();
@@ -322,10 +322,10 @@
       searchInput.value = currentSearch;
       if (historyMode) syncListingUrl(historyMode);
       updatePageUI();
-      renderFilters();
+      renderFilters(restore);
       if (!didChange) return false;
-      renderPosts();
-      window.scrollTo({ top: 0, behavior: "auto" });
+      renderPosts({ restore });
+      if (!restore) window.scrollTo({ top: 0, behavior: "auto" });
       return true;
     }
 
@@ -619,7 +619,7 @@
       return true;
     }
 
-    function renderFilters() {
+    function renderFilters(restore = null) {
       const buttons = Array.from(filtersEl.children);
       const reusable = buttons.length === categories.length && buttons.every((button, i) =>
         button.dataset.category === categories[i].name && button.dataset.view === (categories[i].view || ""));
@@ -653,8 +653,9 @@
         }
       });
 
-      // Reveal a deep-linked or newly selected tab without scrolling the page.
-      if (selectedButton && siteUtils.isCompactLayout?.() && filtersEl.scrollWidth > filtersEl.clientWidth) {
+      // A smooth recenter can keep moving even after restoring scrollLeft.
+      // Only reveal a deep-linked or newly selected tab, not a resumed one.
+      if (!restore && selectedButton && siteUtils.isCompactLayout?.() && filtersEl.scrollWidth > filtersEl.clientWidth) {
         const center = selectedButton.offsetLeft + selectedButton.offsetWidth / 2;
         filtersEl.scrollTo({ left: center - filtersEl.clientWidth / 2, behavior: "auto" });
       }
@@ -867,7 +868,7 @@
       return buildBookmarkPageData({ bookmarkManager, search: currentSearch, page: currentPage, pageSize, onBeforeRead: scheduleBookmarkMetadataHydration });
     }
 
-    async function renderPosts({ didRetryOutOfRange = false } = {}) {
+    async function renderPosts({ didRetryOutOfRange = false, restore = null, resume = false, initialError } = {}) {
       if (isDisposed) return;
       if (!isBookmarkView()) cancelBookmarkMetadataHydration();
       activeRenderController?.abort();
@@ -879,11 +880,12 @@
       announceStatus(currentSearch ? "正在更新搜索结果。" : "正在加载文章列表。");
 
       try {
+        if (initialError) throw initialError;
         const data = await loadCurrentPageData(renderController.signal);
 
         if (isDisposed || renderController.signal.aborted || currentToken !== renderToken) return;
         if (updateRemoteCategories(data.categories)) {
-          renderFilters();
+          renderFilters(restore);
         }
         if (currentPage !== data.currentPage) {
           currentPage = data.currentPage;
@@ -917,7 +919,10 @@
         renderPagination(data);
         setGridBusy(false);
         announceStatus(buildResultsAnnouncement(data));
+        gridEl.toggleAttribute?.("data-mobile-resume", resume || Boolean(restore));
         revealRenderedCards();
+        // Restore before the new grid's first paint, once the rows have height.
+        restore?.apply();
       } catch (error) {
         if (
           isDisposed ||
@@ -1121,7 +1126,8 @@
         }
         return;
       }
-      renderPosts();
+      // Retrying a failed return should still resume the saved listing entry.
+      renderPosts({ restore: window.SPARouter?.getMobileRestoration?.() });
     }
 
     function handleHashChange(event) {
@@ -1133,14 +1139,14 @@
       }
       // Normalize mixed query/bookmark URLs, but preserve unrelated page anchors.
       const preserveAnchor = next.category !== BOOKMARK_CATEGORY && window.location.hash;
-      applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE);
+      applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE, window.SPARouter?.getMobileRestoration?.());
     }
 
     if (didNormalizeRoute) {
       syncListingUrl();
     }
     updatePageUI();
-    renderFilters();
+    renderFilters(restoration);
     searchInput.value = currentSearch;
     if (typeof siteUtils.rememberBlogReturnUrl === "function") {
       siteUtils.rememberBlogReturnUrl(window.location.href);
@@ -1158,7 +1164,7 @@
     window.addEventListener?.("online", handleOnline);
     window.addEventListener("hashchange", handleHashChange);
 
-    renderPosts();
+    renderPosts({ restore: restoration, resume: resumeListing, initialError: listingError });
 
     return () => {
       isDisposed = true;

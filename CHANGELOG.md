@@ -2,6 +2,13 @@
 
 All notable changes to this project are tracked here.
 
+## 8.22.0 - 2026-12-25
+
+- On phones, return to the original listing entry and restore the page and category strip offsets. Forward resumes the article at its previous reading position.
+- Keep the article visible while a cold listing loads. Handle interrupted returns, retries and history changes between bookmarks and filtered results.
+- Give new articles a 180ms, 4px entrance. Skip repeated home and card animations on return and respect reduced motion. Desktop transitions and the v8.21 layouts are unchanged.
+- Add router and browser checks for the first restored frame, history traversal, rapid taps and narrow desktop windows. Retain all seven visual baselines.
+
 ## 8.21.0 - 2026-12-25
 
 - Simplify the mobile homepage with a smaller wordmark and three matching text buttons. Remove the decorative emblem and search placeholders while keeping accessible search labels.

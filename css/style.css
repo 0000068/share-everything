@@ -720,7 +720,7 @@ body.has-cursor-glow .cursor-glow {
   .ambient-background {
     background: radial-gradient(ellipse 85% 34% at 50% 55%, #48a8d223, transparent),
       radial-gradient(ellipse 62% 36% at 38% 37%, #334e973d, transparent),
-      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v821-605f6923eaf1") center top / cover no-repeat;
+      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v822-98bf5a56c610") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -890,6 +890,7 @@ body.has-cursor-glow .cursor-glow {
     }
     .hero-search { animation-delay: .035s; }
     .hero-cta-group { animation-delay: .07s; }
+    [data-mobile-resume] :is(.hero-title, .hero-search, .hero-cta-group) { animation: none; }
   }
 }
 

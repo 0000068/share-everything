@@ -38,11 +38,11 @@ const listingContentGlobals = Object.freeze({
 });
 
 // Exercise the router and listing listeners together: history writes alone do not fire hashchange.
-{
+for (const mobile of [false, true]) {
   let htmlFetches = 0;
   const route = createSpaRouterHarness(loadBrowserScript, {
     initialHref: "https://example.com/blog.html#bookmarks",
-    siteUtils: siteUtilsHarness.window.SiteUtils,
+    siteUtils: { ...siteUtilsHarness.window.SiteUtils, isMobileDeviceViewport: () => mobile },
     fetch: async () => { htmlFetches++; throw new Error("unexpected document fetch"); },
   });
   const { window: browser } = route.harness;
@@ -79,10 +79,16 @@ const listingContentGlobals = Object.freeze({
   assert.equal(route.location.search, "", "native bookmark fragments must replace public queries");
   assert.equal(elements.blogSearch.value, "next");
   route.traverse(-1);
-  route.dispatchWindowEvent("hashchange");
+  // Changing both the query and the hash can deliver only popstate on phones.
+  if (!mobile) route.dispatchWindowEvent("hashchange");
   assert.equal(title.textContent, "Tech");
   assert.equal(elements.blogSearch.value, "");
   assert.equal(route.location.search, "?category=Tech");
+  if (mobile) {
+    route.traverse(1);
+    assert.equal(title.textContent, "收藏");
+    assert.equal(elements.blogSearch.value, "next");
+  }
   assert.equal(htmlFetches, 0, "bookmark traversal and hashchange must not race a full page swap");
   cleanup();
 }

@@ -744,7 +744,9 @@
 
   @media (prefers-reduced-motion: no-preference) {
     .blog-filters { scroll-behavior: smooth; }
-    .blog-card.visible:nth-child(-n+6) { animation: mobile-arrival .22s var(--mobile-ease) backwards; }
-    .blog-card.visible:nth-child(n+3) { animation-delay: .035s; }
+    .blog-grid:not([data-mobile-resume]) .blog-card.visible:nth-child(-n+6) {
+      animation: mobile-arrival .22s var(--mobile-ease) backwards;
+    }
+    .blog-grid:not([data-mobile-resume]) .blog-card.visible:nth-child(n+3) { animation-delay: .035s; }
   }
 }

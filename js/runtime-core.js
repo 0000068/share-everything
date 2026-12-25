@@ -391,7 +391,7 @@
       }
     }
 
-    function initializePage(pageId = getPageIdFromUrl(window.location.href)) {
+    function initializePage(pageId = getPageIdFromUrl(window.location.href), options) {
       cleanupCurrentPage();
 
       if (document.body) {
@@ -401,7 +401,7 @@
       const pageModule = pageId ? registry.get(pageId) : null;
       if (!pageModule?.init) return null;
 
-      currentCleanup = pageModule.init() || null;
+      currentCleanup = pageModule.init(options) || null;
 
       return currentCleanup;
     }

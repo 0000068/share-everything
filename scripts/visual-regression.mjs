@@ -1810,6 +1810,78 @@ async function checkBookmarkAcrossTabs(client, debugPort, origin) {
   } finally { peer.close(); }
 }
 
+async function checkMobileReturn(client, origin) {
+  await client.command("Page.bringToFront");
+  await configureViewport(client, { width: 390, height: 600, mobile: true });
+  await navigate(client, origin + "/");
+  await waitForBrowserState(client, "window.SPARouter && document.getElementById('ctaHome')");
+  await evaluate(client, `(() => {
+    const original = window.fetch.bind(window);
+    let reads = 0;
+    window.fetch = async (input, options) => {
+      if (new URL(input, location.href).pathname !== '/api/posts-data') return original(input, options);
+      if (++reads === 2) await new Promise(resolve => { window.releaseListing = resolve; });
+      return Response.json({
+        currentPage: 1, totalPages: 1, total: 9,
+        categories: Array.from({ length: 12 }, (_, i) => ({ name: 'category-' + i })),
+        results: Array.from({ length: 9 }, (_, i) => ({
+          id: i === 8 ? '${VISUAL_POST_ID}' : String(i + 1).repeat(32), title: 'Article ' + (i + 1)
+        }))
+      });
+    };
+    document.getElementById('ctaHome').click();
+  })()`);
+  const listReady = `document.querySelector('.blog-card.visible:nth-child(9)') && document.activeElement.matches('.page-title')`;
+  const postReady = `document.activeElement.matches('.post-title') && document.getElementById('fabBookmark').style.display === 'flex'`;
+  const listState = `({ y: scrollY, left: document.getElementById('blogFilters').scrollLeft, index: history.state.spaIndex })`;
+  const motion = selector => evaluate(client, `getComputedStyle(document.querySelector('${selector}')).animationName`);
+  await waitForBrowserState(client, listReady);
+  const reduced = await evaluate(client, 'matchMedia("(prefers-reduced-motion: reduce)").matches');
+  assert.equal(await motion(".blog-card"), reduced ? "none" : "mobile-arrival");
+  await evaluate(client, `document.getElementById('blogFilters').scrollTo({ left: 67, behavior: 'instant' });
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })`);
+  const list = await evaluate(client, listState);
+  assert.ok(list.y > 100 && list.left > 0, "use a scrolled mobile listing and filter strip");
+  await evaluate(client, `document.querySelector('.blog-card:last-child .blog-card-link').click()`);
+  await waitForBrowserState(client, postReady);
+  assert.equal(await evaluate(client, "scrollY"), 0);
+  assert.equal(await motion("#postContent"), reduced ? "none" : "mobile-read");
+  const articleY = await evaluate(client, `(() => {
+    const now = Date.now;
+    Date.now = () => now() + 25000; // Expire list JSON, not the cached HTML shell.
+    window.scrollTo({ top: 90, behavior: 'instant' });
+    const y = scrollY;
+    document.getElementById('postBack').click();
+    return y;
+  })()`);
+  assert.ok(articleY > 0);
+  await waitForBrowserState(client, "typeof window.releaseListing === 'function'");
+  assert.deepEqual(await evaluate(client, `({ page: document.body.dataset.page, y: scrollY })`),
+    { page: "post", y: articleY }, "pending data must not expose a blank grid or scroll the outgoing post");
+  await evaluate(client, `(() => {
+    requestAnimationFrame(function sample() {
+      if (document.body.dataset.page !== 'blog') return requestAnimationFrame(sample);
+      window.firstGridFrame = { ...${listState}, cards: document.querySelectorAll('.blog-card.visible').length };
+    });
+    window.releaseListing();
+  })()`);
+  await waitForBrowserState(client, `window.firstGridFrame && ${listReady}`);
+  assert.deepEqual(await evaluate(client, "window.firstGridFrame"), { ...list, cards: 9 },
+    "the first listing frame must already have the cards and both restored offsets");
+  assert.deepEqual(await evaluate(client, listState), list, "Back should reuse the listing entry and both scroll offsets");
+  assert.equal(await motion(".blog-card"), "none");
+  await evaluate(client, "history.forward()");
+  await waitForBrowserState(client, postReady);
+  assert.equal(await evaluate(client, "scrollY"), articleY, "Forward should resume reading without replaying the entry");
+  assert.equal(await motion("#postContent"), "none");
+  await evaluate(client, "history.back()");
+  await waitForBrowserState(client, listReady);
+  assert.deepEqual(await evaluate(client, listState), list);
+  await evaluate(client, "history.back()");
+  await waitForBrowserState(client, `document.activeElement.matches('.hero-title')`);
+  for (const selector of [".hero-title", ".hero-search", ".hero-cta-group"]) assert.equal(await motion(selector), "none");
+}
+
 async function checkHistoryRecovery(client, origin) {
   const article = "/posts/" + VISUAL_POST_ID;
   await navigate(client, origin + article + "#section");
@@ -1920,6 +1992,7 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
     const listingTargets = await checkListingInteractions(client, firstOrigin);
     await checkBookmarkAcrossTabs(client, debugPort, firstOrigin);
     await checkHistoryRecovery(client, firstOrigin);
+    await checkMobileReturn(client, firstOrigin);
     assert.notEqual(sources[0], sources[1], "independent Fork credentials must produce different signatures");
     assert.equal((await fetch(secondOrigin + sources[0])).status, 403);
     for (const [id, status, kind] of [[VISUAL_MISSING_ID, 404, "not-found"], [VISUAL_BLOCK_FAILURE_ID, 502, "unavailable"]]) {
@@ -1955,7 +2028,7 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
     assert.deepEqual(emptySeo, { url: missingRoute, canonical: expected, og: expected, robots: "noindex, nofollow" });
     return { deployments: 2, aliasEmptyCanonical: true, recoveredArticle: true, articleStatuses: [200, 404, 502], contrast: Number(contrast.toFixed(2)),
       pointerTargets: { home: homeTargets, listing: listingTargets, article: articleTargets },
-      historyRetry: true, keyboardFilters: true, concurrentBookmarkTabs: 2 };
+      historyRetry: true, mobileReturn: true, keyboardFilters: true, concurrentBookmarkTabs: 2 };
   } finally {
     client?.close();
     await second.stop();

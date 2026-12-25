@@ -1,5 +1,5 @@
 (() => {
-  function initPostPage() {
+  function initPostPage({ restoration } = {}) {
     const notionApi = window.NotionAPI;
     const sharedContent = window.NotionContent || {};
     const siteUtils = window.SiteUtils || {};
@@ -12,6 +12,7 @@
     const skeletonEl = document.getElementById("postSkeleton");
     const contentEl = document.getElementById("postContent");
     const emptyEl = document.getElementById("postEmpty");
+    const emptyLink = emptyEl?.querySelector?.("[data-empty-link]");
     const articleEl = document.getElementById("postArticle");
     const fab = document.getElementById("fabBookmark");
     const postBack = document.getElementById("postBack");
@@ -35,7 +36,7 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v821-605f6923eaf1", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v822-98bf5a56c610", seoOrigin,
     ).href;
     let isDisposed = false;
     let bookmarkClickHandler = null;
@@ -164,6 +165,7 @@
     function cleanupBackHandler() {
       if (postBack && backClickHandler) {
         postBack.removeEventListener("click", backClickHandler);
+        emptyLink?.removeEventListener("click", backClickHandler);
         backClickHandler = null;
       }
     }
@@ -174,6 +176,12 @@
       cleanupBackHandler();
       backClickHandler = (event) => {
         if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (window.SPARouter?.returnToListing?.()) {
+          event.preventDefault();
+          return;
+        }
+        // Keep the empty state's normal link when no mobile return is known.
+        if (emptyLink && event.currentTarget === emptyLink) return;
         event.preventDefault();
         const blogIndexUrl =
           typeof siteUtils.getPreferredBlogReturnUrl === "function"
@@ -186,6 +194,7 @@
         }
       };
       postBack.addEventListener("click", backClickHandler);
+      emptyLink?.addEventListener("click", backClickHandler);
     }
 
     function getEmptySeoState(kind = "not-found") {
@@ -214,6 +223,7 @@
       emptyEl.style.display = "none";
       delete emptyEl.dataset.ssrEmpty;
       if (postBack) postBack.style.display = "";
+      restoration?.apply();
     }
 
     function showServerRenderedFallback({ hasBookmarkControls = false } = {}) {
@@ -228,7 +238,6 @@
     function showEmpty(kind = "not-found") {
       const emptyState = getEmptySeoState(kind);
       const emptyMessage = emptyEl.querySelector("p");
-      const emptyLink = emptyEl.querySelector("[data-empty-link]");
 
       skeletonEl.style.display = "none";
       contentEl.style.display = "none";
