@@ -52,6 +52,7 @@ const colors = [
 ];
 
 function isNarrowParticleViewport() {
+  if (siteUtils.isCompactLayout) return siteUtils.isCompactLayout();
   if (typeof siteUtils.isNarrowViewport === "function") {
     return siteUtils.isNarrowViewport();
   }

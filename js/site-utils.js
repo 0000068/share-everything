@@ -69,6 +69,11 @@
     return viewportWidth <= MOBILE_DEVICE_WIDTH;
   }
 
+  // Wide phones in landscape still need the touch layout and lightweight motion.
+  function isCompactLayout() {
+    return isNarrowViewport() || createMediaQueryList("(max-width: 960px) and (max-height: 500px) and (any-pointer: coarse)").matches;
+  }
+
   function isMobileDeviceViewport() {
     return createMobileDeviceQueryList().matches || (isNarrowViewport() && hasTouchInput());
   }
@@ -413,6 +418,7 @@
     isLikelyEphemeralAssetUrl,
     isMobileDeviceViewport,
     isNarrowViewport,
+    isCompactLayout,
     normalizeImageProxySignature,
     normalizeListingQuery,
     normalizePageNumber,

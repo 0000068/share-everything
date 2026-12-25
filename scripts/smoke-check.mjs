@@ -61,6 +61,7 @@ import {
 
 [
   "js/boot-guard.js",
+  "js/theme.js",
   "js/common.js",
   "js/blog-page.js",
   "js/blog-bootstrap.js",
@@ -452,11 +453,15 @@ pageHtmlByLabel.forEach(([label, htmlSource]) => {
     `<script type="module" src="/js/app.js?${assetVersion}" data-spa-runtime></script>`,
     `${label} should load the shared SPA runtime through its ES module entry`,
   );
-  const expectedScriptCount = label === "blog.html" ? 3 : 2;
+  const themeBootstrap = `<script src="/js/theme.js?${assetVersion}"></script>`;
+  expectIncludes(htmlSource, themeBootstrap, `${label} needs the versioned local theme bootstrap`);
+  assert.ok(htmlSource.indexOf(themeBootstrap) < htmlSource.indexOf('rel="stylesheet"'),
+    `${label} should restore theme before first paint`);
+  const expectedScriptCount = label === "blog.html" ? 4 : 3;
   assert.equal(
     Array.from(htmlSource.matchAll(/<script\b[^>]*\bsrc="\/js\//g)).length,
     expectedScriptCount,
-    `${label} should expose its boot guard and intentional module entries`,
+    `${label} should expose its theme bootstrap, boot guard and intentional module entries`,
   );
   assert.ok(htmlSource.indexOf('/js/boot-guard.js?') < htmlSource.indexOf('data-spa-runtime'), `${label} needs an independent recovery guard before app.js`);
 });

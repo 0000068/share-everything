@@ -1,4 +1,4 @@
-> Version: v8.17
+> Version: v8.18
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,12 @@ The list JSON, article JSON and article HTML handlers have separate per-client, 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.18 Highlights
+
+- `js/theme.js` is a same-origin classic script before the stylesheets. It restores `site:theme` from local storage, defaults to dark, and keeps a single switch outside the SPA swap target. The switch still works for the current visit if storage is unavailable.
+- Compact layouts keep the two-column article grid, use a sliding dock selection and position the article bookmark alongside Back. Page swaps skip the desktop exit cue for compact screens and reduced motion.
+- Browser contracts exercise both themes, SSR contrast, dock selection, 44px hit regions and column alignment. Mobile screenshots reflect the revised layout.
 
 ### Version v8.17 Highlights
 
@@ -696,6 +702,7 @@ Client-side `notion-api.js` keeps a short bounded in-memory post-list response c
 |-- js/
 |   |-- app.js
 |   |-- boot-guard.js
+|   |-- theme.js
 |   |-- blog-bootstrap.js
 |   |-- notion-content-shared.js
 |   |-- notion-content-utils.js
@@ -808,7 +815,7 @@ immediately on load and depends on preceding globals.
 
 `notion-article-renderer.js` owns the article header and shell HTML and reuses metadata icons from `notion-content-shared.js`; it is not part of the blog listing chain.
 
-`common.js` owns the adaptive particle runtime. A viewport width of `<=768px`, `navigator.connection.saveData`, or `prefers-reduced-motion` disables the canvas. Wider full-capability displays start at 350 particles; low hardware capability starts at the 120-particle/30fps economy tier, and measured frame cost can step through 350 / 220 / 120 with bounded recovery.
+`common.js` owns the adaptive particle runtime. Compact layouts (`<=768px` or coarse-pointer screens up to `960×500`), `navigator.connection.saveData`, or `prefers-reduced-motion` disables the canvas. Wider full-capability displays start at 350 particles; low hardware capability starts at the 120-particle/30fps economy tier, and measured frame cost can step through 350 / 220 / 120 with bounded recovery.
 
 `notion-content.js` renders Notion blocks through a `block.type` -> renderer registry built by `createBlockRenderers()`. New block types should be added as focused renderer entries so SSR and browser rendering stay aligned without expanding a central switch.
 
@@ -986,7 +993,7 @@ The smoke suite currently covers:
 - SPA route transition animation parameters.
 - Blog cover preloading, responsive cover `srcset` / `sizes`, and mobile reveal behavior.
 - Notion block and inline equation rendering through MathML instead of visible TeX code.
-- Width/capability particle gating, 350 / 220 / 120 adaptive tiers, bookmark control placement, and the article dock safe-area layout.
+- Width/capability particle gating, 350 / 220 / 120 adaptive tiers, bookmark control placement, and the listing dock safe-area layout.
 - Blog cover click layering.
 - Signed remote display image proxying with unsigned legacy direct-HTTPS fallback.
 - `/api/image` HMAC/query authorization, raster signatures, private-host/DNS validation, pinned lookup behavior, redirect-hop validation, bounded origin work, cache headers, streaming behavior, and method guard.

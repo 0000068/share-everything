@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v817-4571ee9b3436"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v818-090f8dfdf885"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -496,9 +496,6 @@
   }
 
   function waitForRouteExitCue() {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
-      return Promise.resolve();
-    }
     return new Promise((resolve) => setTimeout(resolve, ROUTE_EXIT_CUE_MS));
   }
 
@@ -624,6 +621,13 @@
     });
   }
 
+  function clearRouteTransition(content) {
+    content.style.transition = "";
+    content.style.opacity = "";
+    content.style.transform = "";
+    content.style.pointerEvents = "";
+  }
+
   function restoreCurrentPage(content, currentToken) {
     if (currentToken !== navigationToken) return;
     content.style.transition = ROUTE_ENTER_TRANSITION;
@@ -635,9 +639,7 @@
 
     window.setTimeout(() => {
       if (currentToken !== navigationToken) return;
-      content.style.transition = "";
-      content.style.opacity = "";
-      content.style.transform = "";
+      clearRouteTransition(content);
     }, ROUTE_TRANSITION_RESET_MS);
   }
 
@@ -729,12 +731,20 @@
     const navigationController = new AbortController();
     activeNavigationController = navigationController;
 
-    const useContentTransform = !window.matchMedia?.("(max-width: 768px)")?.matches;
-    content.style.pointerEvents = "none";
-    content.style.transition = ROUTE_EXIT_TRANSITION;
-    content.style.opacity = "0";
-    if (useContentTransform) content.style.transform = ROUTE_EXIT_TRANSFORM;
-    const exitCuePromise = waitForRouteExitCue();
+    // Keep the old page painted while mobile networks load the next route.
+    // Only the desktop exit needs a delay and a whole-page transform.
+    const compact = siteUtils.isCompactLayout?.() ?? window.matchMedia?.("(max-width: 768px)")?.matches;
+    const animateRoute = !compact
+      && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (animateRoute) {
+      content.style.pointerEvents = "none";
+      content.style.transition = ROUTE_EXIT_TRANSITION;
+      content.style.opacity = "0";
+      content.style.transform = ROUTE_EXIT_TRANSFORM;
+    } else {
+      clearRouteTransition(content);
+    }
+    const exitCuePromise = animateRoute ? waitForRouteExitCue() : null;
     let navigationStage = "network";
     try {
       const html = await withDeadline(
@@ -862,19 +872,17 @@
         if (!window.scrollToPageFragment?.()) window.scrollTo({ top: 0, behavior: "auto" });
       });
 
-      content.style.opacity = "0";
-      if (useContentTransform) content.style.transform = ROUTE_ENTER_START_TRANSFORM;
-      void content.offsetHeight;
-      content.style.transition = ROUTE_ENTER_TRANSITION;
-      content.style.opacity = "1";
-      if (useContentTransform) content.style.transform = ROUTE_ENTER_END_TRANSFORM;
-      setTimeout(() => {
-        if (currentToken !== navigationToken) return;
-        content.style.transition = "";
-        content.style.opacity = "";
-        content.style.transform = "";
-        content.style.pointerEvents = "";
-      }, ROUTE_TRANSITION_RESET_MS);
+      if (animateRoute) {
+        content.style.opacity = "0";
+        content.style.transform = ROUTE_ENTER_START_TRANSFORM;
+        void content.offsetHeight;
+        content.style.transition = ROUTE_ENTER_TRANSITION;
+        content.style.opacity = "1";
+        content.style.transform = ROUTE_ENTER_END_TRANSFORM;
+        setTimeout(() => {
+          if (currentToken === navigationToken) clearRouteTransition(content);
+        }, ROUTE_TRANSITION_RESET_MS);
+      }
 
       scheduleIdleNavWarm();
     } catch (error) {

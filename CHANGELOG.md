@@ -2,6 +2,13 @@
 
 All notable changes to this project are tracked here.
 
+## 8.18.0 - 2026-12-25
+
+- Add an optional light palette with rainbow headings. Restore the preference before first paint, sync tabs and keep switching available when storage is blocked.
+- Keep the dark star field and two-column mobile layout. Fix WebKit card sizing, increase tap targets and slide the dock highlight between overview and bookmarks.
+- Place the mobile bookmark beside Back instead of over article text. Wrap long pasted URLs, adapt Notion annotation colors and preserve keyboard focus indicators on controls.
+- Keep the current route visible during mobile loading, respect reduced motion and test theme persistence, dock alignment and SSR contrast in both palettes.
+
 ## 8.17.0 - 2026-12-25
 
 - Add CSV onboarding, Notion diagnostics, a web rebrand workflow and shared site configuration for fork deployments.

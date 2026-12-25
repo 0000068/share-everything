@@ -323,6 +323,12 @@ export function runContentModuleChecks(context) {
     'width="800" height="600"',
     "notion-content.js should emit intrinsic dimensions only when both source dimensions are known",
   );
+  const pastedUrl = "https://example.com/" + "ab".repeat(40) + "?a=1&b=2";
+  const paragraph = notionContentHelpers.mapNotionBlock({
+    type: "paragraph", paragraph: { rich_text: [{ plain_text: `地址：${pastedUrl}，<示例>` }] },
+  });
+  assert.equal(paragraph.text, `地址：<span class="post-url">${pastedUrl.replace("&", "&amp;")}</span>，&lt;示例&gt;`,
+    "long pasted URLs should wrap separately without adding a link or losing escaping");
   const missingBlock = notionContentHelpers.mapNotionBlock(null);
   assert.equal(missingBlock.type, "unsupported", "notion-content.js should degrade missing blocks to unsupported placeholders");
   assert.equal(missingBlock.blockType, "unsupported", "notion-content.js should label missing blocks as unsupported");

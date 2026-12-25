@@ -1216,6 +1216,19 @@ async function checkHomeLayout(client, viewport) {
 
 async function checkMobileHome(client, viewport) {
   assert.equal(await checkHomeLayout(client, viewport), siteName);
+  const controls = await evaluate(client, `(() => {
+    const links = [...document.querySelectorAll(".hero-cta-group a")];
+    return {
+      touch: links.length === 3 && links.every(link => {
+        const box = link.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        return [-21, 0, 21].every(dx => [-21, 0, 21].every(dy =>
+          link.contains(document.elementFromPoint(x + dx, y + dy))));
+      }),
+      inputSize: parseFloat(getComputedStyle(document.querySelector("#heroSearch")).fontSize),
+    };
+  })()`);
+  assert.ok(controls.touch && controls.inputSize >= 16, "keep touch targets and avoid iOS focus zoom");
 }
 
 async function checkLongBrandNames(client) {
@@ -1294,7 +1307,18 @@ async function checkMobileBlog(client, viewport) {
     const filter = document.querySelector(".filter-btn");
     const rect = filter.getBoundingClientRect();
     const hit = x => [rect.top + 1, rect.bottom - 1].every(y => filter.contains(document.elementFromPoint(x, y)));
+    const grid = card.parentElement;
+    const gap = parseFloat(getComputedStyle(grid).columnGap);
+    const columnWidth = (grid.clientWidth - gap) / 2;
     return {
+      alignedCards: [...grid.querySelectorAll(".blog-card")].every((item, index) => {
+        const box = item.getBoundingClientRect();
+        const expectedLeft = grid.getBoundingClientRect().left + (index % 2) * (columnWidth + gap);
+        return Math.abs(box.width - columnWidth) <= 1 && Math.abs(box.left - expectedLeft) <= 1
+          && Math.abs(item.querySelector(".blog-card-cover-placeholder").offsetWidth - item.clientWidth) <= 1;
+      }),
+      inputSize: parseFloat(getComputedStyle(document.querySelector("#blogSearch")).fontSize),
+      activeNav: document.querySelector("[data-nav][aria-current=page]")?.dataset.nav,
       hitFilterEdges: rect.width >= 44 && rect.height >= 44
         && [rect.left + 1, rect.left + rect.width / 2, rect.right - 1].every(hit),
       pagePadding: getComputedStyle(document.querySelector(".page-container")).paddingLeft,
@@ -1326,6 +1350,10 @@ async function checkMobileBlog(client, viewport) {
   assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile blog should use the mobile compatibility class");
   assert.equal(metrics.pagePadding, "16px");
   assert.ok(Math.abs(metrics.pageFont - viewport.width * 0.064) < 0.1, "the mobile list title must scale with the viewport");
+  assert.ok(metrics.alignedCards, "each mobile card and cover must fill its half of the grid");
+  assert.ok(metrics.buttonRect.width >= 44 && metrics.buttonRect.height >= 44, "card bookmark touch area");
+  assert.ok(metrics.inputSize >= 16, "avoid iOS search focus zoom");
+  assert.equal(metrics.activeNav, "overview");
   assert.ok(metrics.hitFilterEdges, "the scroll container must not clip filter hit targets");
   assert.ok(metrics.cardCount >= 3, "mobile blog should render the deterministic fixture through blog-page.js");
   assert.ok(metrics.scrollWidth <= viewport.width + 1, "mobile blog should not create horizontal overflow");
@@ -1346,7 +1374,13 @@ async function checkMobilePostContent(client, viewport) {
     if (!title || !content) throw new Error("visual post fixture did not render the real article renderer");
     const articleRect = article.getBoundingClientRect();
     const titleRect = title.getBoundingClientRect();
+    const bookmark = document.querySelector("#fabBookmark");
+    const button = bookmark.getBoundingClientRect();
+    const back = document.querySelector("#postBack").getBoundingClientRect();
     return {
+      headerActions: Math.abs(button.top - back.top) < 1 && button.left > back.right
+        && button.height >= 44 && back.height >= 44 && button.bottom < titleRect.top
+        && getComputedStyle(bookmark).position !== "fixed",
       htmlClass: document.documentElement.className,
       scrollWidth: document.documentElement.scrollWidth,
       articleRect: { left: articleRect.left, right: articleRect.right, width: articleRect.width, height: articleRect.height },
@@ -1361,6 +1395,7 @@ async function checkMobilePostContent(client, viewport) {
   })()`);
 
   assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile full post should use the mobile compatibility class");
+  assert.ok(metrics.headerActions, "mobile bookmark belongs next to Back, not floating over the article");
   assert.ok(metrics.scrollWidth <= viewport.width + 1, "mobile full post should not create horizontal overflow");
   assertRectInsideViewport(metrics.articleRect, viewport, "mobile full post article");
   assertRectInsideViewport(metrics.titleRect, viewport, "mobile full post title");
@@ -1390,7 +1425,7 @@ async function checkMobileBookmarkFocus(client) {
     button.previousElementSibling.remove();
     return getComputedStyle(button).width;
   })()`);
-  assert.equal(width, "40px", "keyboard focus must not expand a mobile icon with a hidden label");
+  assert.equal(width, "44px", "keyboard focus must not expand a mobile icon with a hidden label");
 }
 
 async function checkLongInlineMath(client) {
@@ -1595,6 +1630,7 @@ async function checkArticleContrast(client) {
     return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), rgb };
   })()`);
   const { data } = await client.command("Page.captureScreenshot", { format: "png", fromSurface: true });
+  await evaluate(client, `document.querySelector(".post-content p span[style]").style.visibility = ""`);
   const pixel = await sharp(Buffer.from(data, "base64")).extract({
     left: sample.x, top: sample.y, width: 1, height: 1,
   }).removeAlpha().raw().toBuffer();
@@ -1608,6 +1644,38 @@ async function checkArticleContrast(client) {
   const ratio = contrast(luminance(sample.rgb), luminance(pixel));
   assert.ok(ratio >= 4.5, `Brown article text contrast was ${ratio.toFixed(2)}:1`);
   return ratio;
+}
+
+async function checkThemeAndDock(client, origin) {
+  await navigate(client, origin + "/__visual/blog.html");
+  await waitForBrowserState(client, 'document.querySelector(".theme-toggle[aria-checked=false]") && document.querySelector(".blog-card.visible")');
+  await evaluate(client, `document.querySelector(".theme-toggle").click()`);
+  const saved = await evaluate(client, `({
+    theme: document.documentElement.dataset.theme,
+    pressed: document.querySelector(".theme-toggle").getAttribute("aria-checked"),
+    color: document.querySelector('meta[name="theme-color"]').content,
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+  })`);
+  assert.deepEqual(saved, { theme: "light", pressed: "true", color: "#f8faff", scheme: "light" });
+  for (const view of ["bookmarks", "overview"]) {
+    await evaluate(client, `document.querySelector('[data-nav="${view}"]').click()`);
+    await waitForBrowserState(client, `document.querySelector('[data-active-nav="${view}"] [data-nav="${view}"][aria-current="page"]')`);
+    await waitForFiniteCssMotion(client);
+    const aligned = await evaluate(client, `(() => {
+      const dock = document.querySelector(".top-actions");
+      const indicator = getComputedStyle(dock, "::before");
+      const offset = new DOMMatrixReadOnly(indicator.transform).m41 + parseFloat(indicator.left);
+      const active = dock.querySelector(".active");
+      return Math.abs(offset - active.offsetLeft) < 1 && Math.abs(parseFloat(indicator.width) - active.offsetWidth) < 1;
+    })()`);
+    assert.ok(aligned, `Dock indicator must align with ${view}`);
+  }
+  await navigate(client, `${origin}/posts/${VISUAL_POST_ID}`);
+  await waitForBrowserState(client, 'document.querySelector(".theme-toggle[aria-checked=true]") && document.querySelector(".post-title")');
+  const contrast = await checkArticleContrast(client);
+  console.log(`Light SSR article text contrast: ${contrast.toFixed(2)}:1 at 320px`);
+  await evaluate(client, `document.querySelector(".theme-toggle").click()`);
+  assert.equal(await evaluate(client, `document.documentElement.dataset.theme`), "dark");
 }
 
 async function checkListingInteractions(client, origin) {
@@ -1787,7 +1855,8 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
     await configureViewport(client, { width: 320, height: 640, mobile: true });
     const contrast = await checkArticleContrast(client);
     console.log(`SSR article text contrast: ${contrast.toFixed(2)}:1 at 320px`);
-    const articleTargets = await checkPrimaryTargets(client, "[data-nav], [data-post-slot=postBack], [data-post-slot=fabBookmark]");
+    const articleTargets = await checkPrimaryTargets(client, ".theme-toggle, [data-nav], [data-post-slot=postBack], [data-post-slot=fabBookmark]");
+    await checkThemeAndDock(client, secondOrigin);
     await navigate(client, firstOrigin + "/");
     await waitForBrowserState(client, 'document.querySelector("h1") && document.querySelector("form input")');
     await waitForFiniteCssMotion(client);

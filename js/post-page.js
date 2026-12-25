@@ -35,7 +35,7 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v817-4571ee9b3436", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v818-090f8dfdf885", seoOrigin,
     ).href;
     let isDisposed = false;
     let bookmarkClickHandler = null;
@@ -173,6 +173,7 @@
 
       cleanupBackHandler();
       backClickHandler = (event) => {
+        if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         const blogIndexUrl =
           typeof siteUtils.getPreferredBlogReturnUrl === "function"
@@ -389,7 +390,8 @@
         const recovered = emptyEl.dataset.ssrEmpty === "unavailable";
         showArticle();
         if (recovered) announceStatus("文章内容已恢复。");
-        contentEl.style.animation = shouldReuseServerMarkup ? "" : "fadeInUp 0.6s ease both";
+        contentEl.style.animation = shouldReuseServerMarkup || siteUtils.isCompactLayout?.()
+          ? "" : "fadeInUp 0.6s ease both";
         if (buildArticleStructuredData) {
           window.StructuredData?.set?.("post-article", buildArticleStructuredData(post, {
             canonicalUrl,

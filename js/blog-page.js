@@ -537,7 +537,7 @@
     }
 
     function revealRenderedCards() {
-      const shouldAnimateCards = !didCompleteInitialRender && !isMobileDeviceViewport();
+      const shouldAnimateCards = !didCompleteInitialRender && !(siteUtils.isCompactLayout?.() ?? isMobileDeviceViewport());
       didCompleteInitialRender = true;
 
       if (!shouldAnimateCards) {
@@ -578,8 +578,12 @@
       }
 
       const activeNav = isLocalBookmarkView ? "bookmarks" : "overview";
+      if (topActionsEl) topActionsEl.dataset.activeNav = activeNav;
       document.querySelectorAll(".top-actions .action-btn").forEach((button) => {
-        button.classList.toggle("active", button.dataset.nav === activeNav);
+        const active = button.dataset.nav === activeNav;
+        button.classList.toggle("active", active);
+        if (active) button.setAttribute?.("aria-current", "page");
+        else button.removeAttribute?.("aria-current");
       });
     }
 

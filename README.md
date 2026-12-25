@@ -38,6 +38,8 @@
 
 ## 效果预览
 
+默认深色星空。点击页面上方的太阳或月亮图标，可以切换到浅色或深色模式。偏好保存在当前浏览器，并在同一站点的标签页之间同步。
+
 | 首页与星空粒子 | 文章总览与分类筛选 | 文章阅读与富文本排版 |
 | :---: | :---: | :---: |
 | ![首页预览](scripts/visual-baselines/desktop-home.png) | ![总览预览](scripts/visual-baselines/desktop-blog-content.png) | ![文章页预览](scripts/visual-baselines/desktop-post-content.png) |
@@ -279,7 +281,7 @@ npm.cmd run assets:sync
 npm.cmd run check
 ```
 
-- `npm test` 与 `npm.cmd run check` 等价，依次执行 ESLint（0 warnings）、49 模块架构边界/循环依赖检查、生成 CSS 与静态元数据一致性检查、关键资源性能预算契约以及完整无浏览器 smoke suite。
+- `npm test` 与 `npm.cmd run check` 等价，依次执行 ESLint（0 warnings）、50 模块架构边界/循环依赖检查、生成 CSS 与静态元数据一致性检查、关键资源性能预算契约以及完整无浏览器 smoke suite。
 - 单独复核真实浏览器视觉回归：
 
 ```powershell

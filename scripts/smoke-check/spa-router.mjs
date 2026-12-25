@@ -328,6 +328,28 @@ async function checkInterruptedHistory(assert, loadBrowserScript) {
 
 export async function runSpaRouterChecks({ assert, loadBrowserScript }) {
   await checkInterruptedHistory(assert, loadBrowserScript);
+  for (const media of ["(max-width: 768px)", "(prefers-reduced-motion: reduce)"]) {
+    const delays = [];
+    let complete;
+    const mobile = createHarness(loadBrowserScript, {
+      fetch: () => new Promise(resolve => { complete = resolve; }),
+      setTimeout(callback, delay) {
+        delays.push(delay);
+        return nativeSetTimeout(callback, delay);
+      },
+    });
+    mobile.harness.window.matchMedia = query => ({ matches: query === media });
+    const navigation = mobile.harness.window.SPARouter.navigate("/blog.html");
+    await waitForValue(() => complete, "expected a pending mobile navigation");
+    assert.equal(mobile.content.style.opacity, "", "a slow route must leave its predecessor visible");
+    assert.equal(mobile.content.style.pointerEvents, "", "do not block interaction during a network wait");
+    assert.equal(delays.includes(150), false, "do not delay cached navigation for a desktop fade");
+    complete({ ok: true, status: 200, text: async () => "<html></html>" });
+    await navigation;
+    assert.equal(mobile.location.pathname, "/blog.html");
+    assert.equal(mobile.content.style.transform, "", "keep the fixed dock in viewport coordinates");
+    assert.equal(mobile.content.style.pointerEvents, "");
+  }
   const runtimeInitError = new Error("fixture page init failed");
   const runtimeHarness = loadBrowserScript("js/runtime-core.js", {
     window: {

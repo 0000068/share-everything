@@ -32,15 +32,15 @@
   const hasOwn = (object, key) => Boolean(object) && Object.prototype.hasOwnProperty.call(object, key);
 
   const NOTION_ANNOTATION_STYLES = {
-    gray: "color: #9b9a97;",
-    brown: "color: #c39785;",
-    orange: "color: #ffa344;",
-    yellow: "color: #ffd43b;",
-    green: "color: #4caf50;",
-    blue: "color: #4dabf7;",
-    purple: "color: #c77dff;",
-    pink: "color: #ff7aa2;",
-    red: "color: #ff6b6b;",
+    gray: "color: var(--notion-gray, #9b9a97);",
+    brown: "color: var(--notion-brown, #c39785);",
+    orange: "color: var(--notion-orange, #ffa344);",
+    yellow: "color: var(--notion-yellow, #ffd43b);",
+    green: "color: var(--notion-green, #4caf50);",
+    blue: "color: var(--notion-blue, #4dabf7);",
+    purple: "color: var(--notion-purple, #c77dff);",
+    pink: "color: var(--notion-pink, #ff7aa2);",
+    red: "color: var(--notion-red, #ff6b6b);",
     gray_background: "background: rgba(155, 154, 151, 0.16); color: var(--text-primary); border-radius: 0.2em; padding: 0 0.2em;",
     brown_background: "background: rgba(147, 114, 100, 0.18); color: var(--text-primary); border-radius: 0.2em; padding: 0 0.2em;",
     orange_background: "background: rgba(255, 163, 68, 0.18); color: var(--text-primary); border-radius: 0.2em; padding: 0 0.2em;",
@@ -1017,7 +1017,12 @@
       .join("");
   }
 
-  function richTextToHtml(richText, { baseOrigin, linkOrigin = baseOrigin } = {}) {
+  // Keep pasted URLs selectable verbatim; wrapping them must not turn plain text into a link.
+  function renderParagraphText(value) {
+    return escapeHtml(value).replace(/https?:\/\/[!-~]{32,}/gi, url => `<span class="post-url">${url}</span>`);
+  }
+
+  function richTextToHtml(richText, { baseOrigin, linkOrigin = baseOrigin, paragraph = false } = {}) {
     const items = Array.isArray(richText) ? richText : [];
     if (!items.length) return "";
 
@@ -1025,10 +1030,11 @@
       const equationExpression = item?.type === "equation" || item?.equation?.expression
         ? item?.equation?.expression || item?.plain_text || ""
         : "";
+      const annotations = item?.annotations || {};
+      const renderText = paragraph && !annotations.code ? renderParagraphText : escapeHtml;
       let text = equationExpression
         ? renderMathExpression(equationExpression)
-        : escapeHtml(item?.plain_text || "");
-      const annotations = item?.annotations || {};
+        : renderText(item?.plain_text || "");
 
       if (!equationExpression) {
         if (annotations.code) text = `<code>${text}</code>`;
@@ -1104,7 +1110,7 @@
     const withChildren = (payload) => (children.length > 0 ? { ...payload, children } : payload);
 
     const handlers = {
-      paragraph: () => withChildren({ type, text: richTextToHtml(blockData.rich_text, options) }),
+      paragraph: () => withChildren({ type, text: richTextToHtml(blockData.rich_text, { ...options, paragraph: true }) }),
       heading_1: () => withChildren(buildHeadingBlock(type, block?.id, blockData.rich_text, options)),
       heading_2: () => withChildren(buildHeadingBlock(type, block?.id, blockData.rich_text, options)),
       heading_3: () => withChildren(buildHeadingBlock(type, block?.id, blockData.rich_text, options)),
