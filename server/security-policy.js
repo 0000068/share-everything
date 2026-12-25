@@ -1,5 +1,3 @@
-const crypto = require("node:crypto");
-
 const DEFAULT_SCRIPT_SOURCE = "'self'";
 const FRAME_ANCESTORS_DIRECTIVE = "frame-ancestors 'none'";
 const STYLE_SOURCES = [
@@ -30,14 +28,8 @@ function buildScriptSource(scriptNonce = "") {
   return nonce ? `${DEFAULT_SCRIPT_SOURCE} 'nonce-${nonce}'` : DEFAULT_SCRIPT_SOURCE;
 }
 
-// SSR pages: applyHtmlSecurityHeaders attaches a per-request nonce to the
-// response CSP header so a future executable inline <script> can opt in.
-// Current templates only contain inert data blocks (application/json,
-// application/ld+json), which CSP script-src does not evaluate, so those
-// scripts intentionally omit the nonce attribute. Do not delete the header
-// nonce path just because no script currently consumes it.
-// CSP3: frame-ancestors is ignored when delivered via <meta>, so vercel.json
-// must set it via HTTP header.
+// Publicly cached SSR uses the HTTP policy without a per-request nonce.
+// Static templates omit frame-ancestors: only an HTTP header can enforce it.
 function buildContentSecurityPolicy({ scriptNonce = "", includeFrameAncestors = true } = {}) {
   const scriptSource = buildScriptSource(scriptNonce);
   const directives = [
@@ -53,6 +45,7 @@ function buildContentSecurityPolicy({ scriptNonce = "", includeFrameAncestors = 
     "media-src 'self' https:",
     "object-src 'none'",
     "base-uri 'self'",
+    "form-action 'self'",
   ];
 
   if (includeFrameAncestors) {
@@ -66,10 +59,6 @@ function buildStaticContentSecurityPolicy() {
   return buildContentSecurityPolicy({ includeFrameAncestors: false });
 }
 
-function createCspNonce() {
-  return crypto.randomBytes(16).toString("base64");
-}
-
 function applyHtmlSecurityHeaders(res, options = {}) {
   res.setHeader("Content-Security-Policy", buildContentSecurityPolicy(options));
   res.setHeader("X-Frame-Options", "DENY");
@@ -81,5 +70,4 @@ module.exports = {
   buildContentSecurityPolicy,
   buildScriptSource,
   buildStaticContentSecurityPolicy,
-  createCspNonce,
 };

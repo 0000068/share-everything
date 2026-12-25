@@ -3,7 +3,8 @@ import notionSchema from "../../server/notion-schema.js";
 import { createTextSegments, estimateReadTime } from "./markdown-to-notion.mjs";
 
 const MAX_BYTES = 500_000;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+const MAX_OPTION_NAME_LENGTH = 100; // Local publisher policy, distinct from the multi-select item count.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 export const compactId = (id) => String(id || "").replaceAll("-", "").toLowerCase();
 
 export function pageIdOf(id) {
@@ -47,9 +48,9 @@ export function createNotionClient(token, { fetchImpl = fetch, wait = sleep, wai
   };
 }
 
-export function propertySchema(properties) {
+export function propertySchema(properties, env = process.env) {
   const normalized = Object.fromEntries(Object.entries(properties).map(([name, prop]) => [name, { ...prop, name: prop.name || name }]));
-  const schema = notionSchema.buildContentSchema({ properties: normalized });
+  const schema = notionSchema.buildContentSchema({ properties: normalized }, env);
   const fields = Object.values(normalized);
   schema.title ||= fields.find(prop => prop.type === "title");
   const sourceFields = fields.filter(prop => /^source\s?id$/i.test(prop.name));
@@ -60,11 +61,27 @@ export function propertySchema(properties) {
   return schema;
 }
 
-export function buildNotionProperties(meta, body, databaseProperties, warnings = [], defaultDate = new Date().toISOString().slice(0, 10)) {
-  const schema = propertySchema(databaseProperties);
+function isValidDate(value) {
+  if (typeof value !== "string" || !ISO_DATE.test(value) || !Number.isFinite(Date.parse(value))) return false;
+  // Date.parse normalizes impossible days. Check the local calendar date before applying any offset.
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().slice(0, 10) === day;
+}
+
+function validateOptionName(name) {
+  if (typeof name !== "string" || !name.trim() || name.length > MAX_OPTION_NAME_LENGTH) {
+    throw new Error(`Category and tag option names must be nonempty and at most ${MAX_OPTION_NAME_LENGTH} characters`);
+  }
+  if (name.includes(",")) throw new Error("Notion options cannot contain commas");
+}
+
+export function buildNotionProperties(meta, body, databaseProperties, warnings = [], defaultDate = new Date().toISOString().slice(0, 10), env = process.env) {
+  const schema = propertySchema(databaseProperties, env);
   if (!schema.title) throw new Error("Target Notion database has no title property");
-  if (meta.category?.includes(",") || meta.tags?.some(t => t.includes(","))) throw new Error("Notion options cannot contain commas");
-  if (meta.date && !ISO_DATE.test(meta.date)) throw new Error("Invalid frontmatter 'date' (expected ISO-8601)");
+  if (meta.category) validateOptionName(meta.category);
+  meta.tags?.forEach(validateOptionName);
+  const date = meta.date || defaultDate;
+  if (!isValidDate(date)) throw new Error("Invalid frontmatter 'date' (expected ISO-8601)");
   const text = (content) => [{ type: "text", text: { content } }];
   const props = Object.create(null);
   const put = (field, value, payload, explicit = value) => {
@@ -81,7 +98,7 @@ export function buildNotionProperties(meta, body, databaseProperties, warnings =
   const excerpt = createTextSegments(meta.excerpt);
   if (excerpt.length > 100) throw new Error("Notion excerpt exceeds 100 rich-text entries");
   put("excerpt", meta.excerpt, { rich_text: excerpt });
-  put("date", true, { date: { start: meta.date || defaultDate } }, meta.date || false);
+  put("date", true, { date: { start: date } }, meta.date || false);
   put("readTime", true, { rich_text: text(meta.read_time || estimateReadTime(body)) }, meta.read_time || false);
   put("source_id", meta.source_id, { rich_text: text(meta.source_id) });
   return props;

@@ -256,7 +256,7 @@
 
   function normalizePageNumber(value, fallback = 1) {
     const normalizedFallback = Number.isSafeInteger(Number(fallback)) && Number(fallback) > 0
-      ? Number(fallback)
+      ? Math.min(Number(fallback), 10_000)
       : 1;
     const rawValue = String(value ?? "").trim();
     if (!/^\d+$/.test(rawValue)) {
@@ -267,8 +267,13 @@
     return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 10_000 ? parsed : normalizedFallback;
   }
 
+  function normalizeListingQuery(value, maxLength) {
+    // A UTF-16 cut can expose whitespace or split a surrogate pair.
+    return typeof value === "string" ? value.trim().slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, "").trimEnd() : "";
+  }
+
   function normalizeBookmarkSearch(value) {
-    return typeof value === "string" ? value.trim().slice(0, PUBLIC_SEARCH_QUERY_MAX_LENGTH) : "";
+    return normalizeListingQuery(value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
   }
 
   function buildBookmarkListingHash({ search = "", page = 1 } = {}) {
@@ -404,10 +409,12 @@
     getPreferredBlogReturnUrl,
     getPostIdFromUrl,
     isBlogPageUrl,
+    isBookmarkListingHash,
     isLikelyEphemeralAssetUrl,
     isMobileDeviceViewport,
     isNarrowViewport,
     normalizeImageProxySignature,
+    normalizeListingQuery,
     normalizePageNumber,
     normalizePostId,
     normalizePostIdComparisonKey,

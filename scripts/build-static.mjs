@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./lib/is-main.mjs";
 import { computeExpectedAssetVersion, readAssetVersion } from "./lib/asset-fingerprint.mjs";
 
 export const publicRootFiles = ["index.html", "blog.html", "manifest.webmanifest", "favicon.png", "og-image.jpg"];
@@ -66,7 +67,7 @@ export function buildStaticSite(rootDir) {
   return { destination, files };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   const result = buildStaticSite(fileURLToPath(new URL("../", import.meta.url)));
   console.log(`Built ${result.files.length} public files in ${result.destination}`);
 }

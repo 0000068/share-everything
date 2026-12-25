@@ -35,6 +35,40 @@ for (const category of ["全部", "收藏"]) {
 }
 await categoryClient.window.NotionAPI.queryPosts({ category: "全部" });
 assert.equal(categoryUrls.at(-1).search, "");
+const bootstrapLocation = new URL("https://fork.example/blog.html");
+let earlyRequests = 0;
+const early = loadBrowserScript("js/blog-bootstrap.js", {
+  window: { location: bootstrapLocation },
+  fetch: async () => createJsonResponse({ results: [], total: ++earlyRequests }),
+}).window;
+for (const tail of [" tail", "\u3000tail", "😀after"]) {
+  const category = "c".repeat(127) + tail;
+  const search = "s".repeat(255) + tail;
+  const raw = new URLSearchParams({ category, search, page: "10001" });
+  const expected = `/api/posts-data?category=${"c".repeat(127)}&search=${"s".repeat(255)}`;
+  assert.equal(early.BlogBootstrap.buildRequestUrl(`/blog.html?${raw}`), expected);
+  assert.equal(listingContentGlobals.SiteUtils.buildBookmarkListingHash({ search }), `#bookmarks?search=${"s".repeat(255)}`);
+  await categoryClient.window.NotionAPI.queryPosts({ category, search, page: 10001 });
+  assert.equal(categoryUrls.at(-1).href, `https://fork.example${expected}`);
+}
+assert.equal(categoryUrls.length, 4, "normalized requests must use the same listing cache key");
+assert.equal(early.BlogBootstrap.buildRequestUrl("/blog.html?view=bookmarks"), "");
+assert.equal(early.BlogBootstrap.buildRequestUrl("/blog.html?view=all&category=Tech"), "/api/posts-data");
+const abandoned = new AbortController();
+const empty = early.BlogBootstrap.ensure(undefined, { signal: abandoned.signal });
+await empty.promise;
+abandoned.abort();
+assert.equal(early.PageBootstrap.blogInitialData, null, "a cancelled, settled response without covers must be discarded");
+const fresh = early.BlogBootstrap.ensure();
+assert.notEqual(fresh, empty);
+await fresh.promise;
+const consumer = loadBrowserScript("js/notion-api.js", {
+  window: { ...listingContentGlobals, location: bootstrapLocation, PageBootstrap: early.PageBootstrap },
+  fetch: async () => { throw new Error("unexpected fallback fetch"); },
+});
+assert.equal((await consumer.window.NotionAPI.queryPosts()).total, 2, "only the replacement response may be consumed");
+assert.equal(empty.consumed, false);
+
 const buildTestPostId = (value) => Number(value).toString(16).padStart(32, "0");
 const sessionPostId = "550e8400e29b41d4a716446655440000";
 const hyphenatedSessionPostId = "550e8400-e29b-41d4-a716-446655440000";

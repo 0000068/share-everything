@@ -10,7 +10,8 @@ const EAGER_COVER_PRELOAD_COUNT = 3;
 const PUBLIC_CONTENT_REQUEST_TIMEOUT_MS = 35000;
 
 function normalizeBoundedString(value, maxLength) {
-  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+  // This early bootstrap runs before SiteUtils; mirror normalizeListingQuery.
+  return typeof value === "string" ? value.trim().slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, "").trimEnd() : "";
 }
 
 function normalizePage(value) {
@@ -32,9 +33,9 @@ function buildRequestUrl(rawUrl) {
   const page = normalizePage(pageUrl.searchParams.get("page"));
   const params = new URLSearchParams();
 
-  const realCategory = pageUrl.searchParams.get("view") === "category";
-  if (category === "收藏" && !realCategory) return "";
-  if (category && (realCategory || category !== ALL_CATEGORY)) params.set("category", category);
+  const view = pageUrl.searchParams.get("view");
+  if (view === "bookmarks" || (category === "收藏" && view !== "category")) return "";
+  if (category && view !== "all" && (view === "category" || category !== ALL_CATEGORY)) params.set("category", category);
   if (search) params.set("search", search);
   if (page > 1) params.set("page", String(page));
 
@@ -191,7 +192,7 @@ const bootstrapState = window.PageBootstrap || (window.PageBootstrap = {});
 
 function ensure(rawUrl = window.location.href, { signal } = {}) {
   const requestUrl = buildRequestUrl(rawUrl);
-  if (!requestUrl) return null;
+  if (!requestUrl || signal?.aborted) return null;
   if (window.NotionAPI?.hasCachedPosts?.(requestUrl)) return null;
 
   const existing = bootstrapState.blogInitialData;
@@ -229,18 +230,14 @@ function ensure(rawUrl = window.location.href, { signal } = {}) {
     let created = [];
     try {
       created = prewarmCoverImages(payload);
-    } catch {
-      return;
-    }
-    if (created.length > 0 && signal?.addEventListener) {
-      signal.addEventListener("abort", () => {
-        if (entry.consumed) return;
-        created.forEach((link) => link.remove?.());
-        if (bootstrapState.blogInitialData === entry) {
-          bootstrapState.blogInitialData = null;
-        }
-      }, { once: true });
-    }
+    } catch { /* prewarming is optional */ }
+    // The navigation owns unconsumed data even when there are no covers.
+    signal?.addEventListener("abort", () => {
+      if (entry.consumed) return;
+      entry.controller.abort();
+      if (bootstrapState.blogInitialData === entry) bootstrapState.blogInitialData = null;
+      created.forEach((link) => link.remove?.());
+    }, { once: true });
   }, () => {
     entry.settled = true;
     entry.failed = true;

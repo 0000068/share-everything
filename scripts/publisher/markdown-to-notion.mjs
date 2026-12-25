@@ -44,23 +44,24 @@ const SUPPORTED_NOTION_CODE_LANGUAGES = new Set([
   "visual basic", "webassembly", "xml", "yaml",
 ]);
 
-const STANDALONE_IMAGE_RE = /^!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/;
-const INLINE_IMAGE_RE = /!\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))\)/g;
+const INLINE_IMAGE_RE = /!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)/g;
+const STANDALONE_IMAGE_RE = new RegExp(`^${INLINE_IMAGE_RE.source}$`);
+const INLINE_CODE_RE = /(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g;
+// Consume unmatched backticks as a single literal run rather than retrying a shorter opener.
+const LEADING_CODE_RE = new RegExp("^" + INLINE_CODE_RE.source + "|^`+");
+const LIST_MARKER_RE = /^(?:[-*+]|\d+\.)\s+/;
 
 function matchOpeningFence(trimmedLine) {
-  const match = /^(`{3,})([^\s`]*)(.*)$/.exec(trimmedLine);
+  const match = /^(`{3,}|~{3,})(.*)$/.exec(trimmedLine);
   if (!match) return null;
+  const [, marker, info] = match;
   // CommonMark info strings on backtick fences cannot contain backticks.
-  if (match[3].includes("`")) return null;
-  return {
-    ticks: match[1].length,
-    lang: match[2],
-  };
+  if (marker[0] === "`" && info.includes("`")) return null;
+  return { marker, lang: info.trim().split(/\s+/, 1)[0] };
 }
 
-function isClosingFence(trimmedLine, openingTicks) {
-  const match = /^(`{3,})\s*$/.exec(trimmedLine);
-  return Boolean(match && match[1].length >= openingTicks);
+function isClosingFence(trimmedLine, fence) {
+  return trimmedLine.startsWith(fence.marker) && /^(?:`+|~+)$/.test(trimmedLine);
 }
 
 function normalizeCodeLanguage(raw) {
@@ -82,11 +83,17 @@ function unquoteScalar(value) {
   return trimmed;
 }
 
+function trimBody(text) {
+  // Removing only the first item's indentation would turn its siblings into nested items.
+  const trimmed = text.trim();
+  return LIST_MARKER_RE.test(trimmed) ? text.trimEnd().replace(/^\s*\n/, "") : trimmed;
+}
+
 export function parseFrontmatter(source) {
   const text = String(source || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
   if (!match) {
-    return { meta: {}, body: text.trim() };
+    return { meta: {}, body: trimBody(text) };
   }
 
   const meta = {};
@@ -129,7 +136,7 @@ export function parseFrontmatter(source) {
 
   return {
     meta,
-    body: text.slice(match[0].length).trim(),
+    body: trimBody(text.slice(match[0].length)),
   };
 }
 
@@ -214,19 +221,27 @@ export function parseInlineRichText(source, { siteOrigin = "" } = {}) {
       continue;
     }
 
-    // Inline code: `...`
+    // Inline code: opening and closing runs must have the same length.
     if (input[index] === "`") {
-      const end = input.indexOf("`", index + 1);
-      if (end > index + 1) {
+      const span = LEADING_CODE_RE.exec(input.slice(index));
+      if (span[2] === undefined) plain += span[0]; // unmatched backtick run
+      else {
         flushPlain();
-        tokens.push(...createTextSegments(input.slice(index + 1, end), { code: true }));
-        index = end + 1;
-        continue;
+        tokens.push(...createTextSegments(span[2], { code: true }));
       }
+      index += span[0].length;
+      continue;
+    }
+
+    // Display delimiters in the middle of prose aren't single-dollar inline math.
+    if (input.startsWith("$$", index)) {
+      plain += "$$";
+      index += 2;
+      continue;
     }
 
     // Inline math: $...$ (Pandoc/KaTeX rule: no leading/trailing space, no trailing digit like "$5 and $10")
-    if (input[index] === "$" && input[index + 1] !== "$" && input[index + 1] !== " " && input[index + 1] !== "\t") {
+    if (input[index] === "$" && input[index + 1] !== " " && input[index + 1] !== "\t") {
       let end = index + 1;
       while (end < input.length) {
         if (input[end] === "\\" && end + 1 < input.length) {
@@ -324,9 +339,39 @@ export function parseInlineRichText(source, { siteOrigin = "" } = {}) {
   return assertRichTextLimit(tokens);
 }
 
+function displayEquationEnd(line) {
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === "\\") i += 1;
+    else if (line.startsWith("$$", i)) return i;
+  }
+  return -1;
+}
+
 function splitTableRow(line) {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
+  const row = line.trim().replace(/^\|/, "");
+  const cells = [];
+  let cell = "";
+  for (let i = 0; i < row.length;) {
+    // Consume escapes in pairs so an even number of backslashes leaves the delimiter intact.
+    if (row[i] === "\\" && i + 1 < row.length) {
+      cell += row[i + 1] === "|" ? "|" : row.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    const span = row[i] === "`" && LEADING_CODE_RE.exec(row.slice(i));
+    if (span) {
+      cell += span[0].replaceAll("\\|", "|");
+      i += span[0].length;
+      continue;
+    }
+    if (row[i] === "|") {
+      cells.push(cell.trim());
+      cell = "";
+    } else cell += row[i];
+    i += 1;
+  }
+  if (cell || !cells.length) cells.push(cell.trim());
+  return cells;
 }
 
 function isTableSeparatorLine(line) {
@@ -345,9 +390,7 @@ function isBlockBoundary(line) {
   if (STANDALONE_IMAGE_RE.test(trimmed)) return true;
   if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) return true;
   if (/^>\s?/.test(trimmed)) return true;
-  if (/^[-*+]\s+/.test(trimmed)) return true;
-  if (/^\d+\.\s+/.test(trimmed)) return true;
-  return false;
+  return LIST_MARKER_RE.test(trimmed);
 }
 
 export function collectImageRefs(cover, blocks) {
@@ -360,30 +403,27 @@ export function extractLocalImageRefs(meta, body) {
   return collectImageRefs(meta?.cover, blocks).filter(ref => !/^https?:\/\//i.test(ref));
 }
 
+function* linesOutsideFences(body) {
+  const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
+  let fence = null;
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (fence) {
+      if (isClosingFence(trimmed, fence)) fence = null;
+    } else {
+      fence = matchOpeningFence(trimmed);
+      if (!fence) yield { line: index + 1, trimmed };
+    }
+  }
+}
+
 export function findInlineImages(body) {
   const findings = [];
-  const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
-  let activeFenceTicks = 0;
-  for (let idx = 0; idx < lines.length; idx += 1) {
-    const trimmed = lines[idx].trim();
-    if (activeFenceTicks > 0) {
-      if (isClosingFence(trimmed, activeFenceTicks)) {
-        activeFenceTicks = 0;
-      }
-      continue;
-    }
-    const fence = matchOpeningFence(trimmed);
-    if (fence) {
-      activeFenceTicks = fence.ticks;
-      continue;
-    }
+  for (const { line, trimmed } of linesOutsideFences(body)) {
     if (STANDALONE_IMAGE_RE.test(trimmed)) continue;
-    const prose = trimmed.replace(/(\x60+)(?!\x60)(.*?)\1(?!\x60)/g, "");
+    const prose = trimmed.replace(INLINE_CODE_RE, "");
     for (const match of prose.matchAll(INLINE_IMAGE_RE)) {
-      findings.push({
-        line: idx + 1,
-        target: (match[1] || match[2] || "").trim(),
-      });
+      findings.push({ line, target: (match[2] || match[3]).trim() });
     }
   }
   return findings;
@@ -397,6 +437,7 @@ export function markdownToNotionBlocks(markdownBody, {
   const lines = String(markdownBody || "").replace(/\r\n/g, "\n").split("\n");
   const blocks = [];
   const inlineOptions = { siteOrigin };
+  let listIndent = null;
   let i = 0;
 
   while (i < lines.length) {
@@ -408,13 +449,22 @@ export function markdownToNotionBlocks(markdownBody, {
       continue;
     }
 
-    // Fenced code block (supports >=3 backticks & info-string metadata like ```js title="a.js")
+    // A flat Notion list cannot preserve the parent of a nested item.
+    const indent = rawLine.match(/^\s*/)[0].replaceAll("\t", "    ").length;
+    if (LIST_MARKER_RE.test(trimmed)) {
+      if (listIndent !== null && indent > listIndent) {
+        throw new Error(`Nested lists are not supported (line ${i + 1}); flatten the list explicitly.`);
+      }
+      listIndent = indent;
+    } else if (listIndent !== null && indent <= listIndent) listIndent = null;
+
+    // Fenced code block (backticks or tildes, with optional info string)
     const fence = matchOpeningFence(trimmed);
     if (fence) {
       const language = normalizeCodeLanguage(fence.lang);
       const codeLines = [];
       i += 1;
-      while (i < lines.length && !isClosingFence(lines[i].trim(), fence.ticks)) {
+      while (i < lines.length && !isClosingFence(lines[i].trim(), fence)) {
         codeLines.push(lines[i]);
         i += 1;
       }
@@ -436,37 +486,33 @@ export function markdownToNotionBlocks(markdownBody, {
 
     // Display equation block: $$ ... $$
     if (trimmed.startsWith("$$")) {
-      const singleLineMatch = /^\$\$(.+?)\$\$\s*$/.exec(trimmed);
-      let expression;
-      if (singleLineMatch) {
-        expression = singleLineMatch[1].trim();
-        i += 1;
-      } else {
-        const eqLines = [];
-        const rest = trimmed.slice(2).trim();
-        if (rest) eqLines.push(rest);
-        i += 1;
-        while (i < lines.length && !lines[i].trim().endsWith("$$")) {
-          eqLines.push(lines[i]);
-          i += 1;
+      const start = i;
+      const eqLines = [];
+      for (; i < lines.length; i += 1) {
+        const line = i === start ? trimmed.slice(2) : lines[i];
+        const end = displayEquationEnd(line);
+        if (end < 0) {
+          eqLines.push(line);
+          continue;
         }
-        if (i < lines.length) {
-          const closing = lines[i].trim().slice(0, -2).trim();
-          if (closing) eqLines.push(closing);
-          i += 1;
+        if (line.slice(end + 2).trim()) {
+          throw new Error(`Unexpected text after display equation delimiter on line ${i + 1}; put prose on a separate line.`);
         }
-        expression = eqLines.join("\n").trim();
+        eqLines.push(line.slice(0, end));
+        break;
       }
-      if (expression) {
-        if (expression.length > NOTION_MAX_EQUATION_LENGTH) {
-          throw new Error(`Display equation exceeds Notion's ${NOTION_MAX_EQUATION_LENGTH}-character limit (${expression.length} chars).`);
-        }
-        blocks.push({
-          object: "block",
-          type: "equation",
-          equation: { expression },
-        });
+      if (i === lines.length) throw new Error(`Unclosed display equation starting on line ${start + 1}; expected $$.`);
+      i += 1;
+      const expression = eqLines.join("\n").trim();
+      if (!expression) throw new Error(`Empty display equation on line ${start + 1}.`);
+      if (expression.length > NOTION_MAX_EQUATION_LENGTH) {
+        throw new Error(`Display equation exceeds Notion's ${NOTION_MAX_EQUATION_LENGTH}-character limit (${expression.length} chars).`);
       }
+      blocks.push({
+        object: "block",
+        type: "equation",
+        equation: { expression },
+      });
       continue;
     }
 
@@ -496,7 +542,9 @@ export function markdownToNotionBlocks(markdownBody, {
     // Standalone image: ![caption](url) or ![caption](<path with spaces>)
     const imageMatch = STANDALONE_IMAGE_RE.exec(trimmed);
     if (imageMatch) {
-      const caption = imageMatch[1].trim();
+      // Notion has one caption field; prefer alt text and fall back to the optional title.
+      const title = (imageMatch[4] || "").slice(1, -1);
+      const caption = imageMatch[1].trim() || title.trim().replace(/\\(["'])/g, "$1");
       const rawTarget = (imageMatch[2] || imageMatch[3] || "").trim();
       const resolvedUrl = resolveImageUrl(rawTarget);
       if (!resolvedUrl || (requireHttpsImages && !/^https:\/\//i.test(resolvedUrl))) {
@@ -559,8 +607,11 @@ export function markdownToNotionBlocks(markdownBody, {
       i += 2;
       while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim()) {
         const cells = splitTableRow(lines[i]);
+        if (cells.length > tableWidth) {
+          throw new Error(`Markdown table row on line ${i + 1} has more cells than the header; escape literal pipes as \\|.`);
+        }
         while (cells.length < tableWidth) cells.push("");
-        rows.push(cells.slice(0, tableWidth));
+        rows.push(cells);
         i += 1;
       }
       if (rows.length > NOTION_MAX_TABLE_ROWS) {
@@ -653,9 +704,8 @@ export function markdownToNotionBlocks(markdownBody, {
 }
 
 export function estimateReadTime(markdownBody) {
-  const plain = String(markdownBody || "")
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
+  const plain = Array.from(linesOutsideFences(markdownBody), ({ trimmed }) => trimmed).join("\n")
+    .replace(INLINE_IMAGE_RE, " ")
     .replace(/[#>*`~\-$]/g, " ");
   const cjkChars = (plain.match(/[\u4e00-\u9fff]/g) || []).length;
   const latinWords = (plain.replace(/[\u4e00-\u9fff]/g, " ").match(/[A-Za-z0-9]+/g) || []).length;

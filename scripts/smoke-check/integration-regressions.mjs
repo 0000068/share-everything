@@ -191,6 +191,27 @@ function checkTablesAndPublicPolicy() {
   });
 }
 
+function checkProgressRestart() {
+  const timers = new Set();
+  let frame;
+  const { window: { PageProgress } } = loadBrowserScript("js/runtime-core.js", {
+    window: {
+      requestAnimationFrame(callback) { frame = callback; return 1; },
+      setTimeout(callback) { timers.add(callback); return callback; },
+      setInterval: () => 1,
+    },
+    globals: { HTMLElement: FakeElement, clearTimeout: id => timers.delete(id), clearInterval() {} },
+  });
+  PageProgress.start();
+  PageProgress.finish();
+  frame();
+  PageProgress.finish();
+  frame();
+  assert.equal(timers.size, 1, "repeated finish must leave just one hide timer");
+  PageProgress.start();
+  assert.equal(timers.size, 0, "old timers must never hide a new navigation");
+}
+
 function checkArticleHydration(html) {
   const scripts = Array.from(html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g));
   const initialJson = scripts.find(([, attrs]) => attrs.includes('id="initialPostData"'))?.[2];
@@ -267,9 +288,12 @@ function checkConfiguredHomeLink() {
   const cta = new FakeElement();
   cta.setAttribute("href", "/blog.html?category=Custom%20Featured");
   const elements = { heroSearchForm: new FakeElement(), heroSearch: new FakeElement(), ctaHome: new FakeElement(), ctaStart: cta, ctaWiki: new FakeElement() };
+  const location = new URL("https://example.com/");
   loadBrowserScript("js/index-page.js", {
     window: {
-      location: new URL("https://example.com/"),
+      location,
+      SPARouter: { navigate(url) { location.href = new URL(url, location).href; } },
+      SiteUtils: createContentBrowser().SiteUtils,
       NotionContentShared: loadCommonJsModule("js/notion-content-shared.js"),
       PageRuntime: { register(_id, value) { pageModule = value; } },
     },
@@ -278,6 +302,12 @@ function checkConfiguredHomeLink() {
   const cleanup = pageModule.init();
   assert.equal(new URL(cta.href, "https://example.com").searchParams.get("category"), "Custom Featured");
   assert.equal(cta.getAttribute("aria-label"), "Custom Featured");
+  for (const suffix of [" 😊", "😊"]) {
+    elements.heroSearch.value = "a".repeat(255) + suffix;
+    location.href = "https://example.com/";
+    elements.heroSearchForm.dispatch("submit", { preventDefault() {} });
+    assert.equal(location.searchParams.get("search"), "a".repeat(255));
+  }
   cleanup?.();
 }
 
@@ -686,6 +716,7 @@ async function checkBootstrapDiagnostics() {
 }
 
 export async function runIntegrationRegressionChecks() {
+  checkProgressRestart();
   for (const [mode, expectedReads] of [["production", 1], ["development", 2]]) {
     withEnvOverrides({ NODE_ENV: mode }, () => {
       let reads = 0;

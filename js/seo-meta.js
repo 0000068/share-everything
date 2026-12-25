@@ -3,7 +3,7 @@
   const canonical = document.querySelector?.('link[rel="canonical"]')?.href;
   const configuredOrigin = new URL(canonical || window.location.href, window.location.origin).origin;
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261202-v816-46b08e723011"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v817-4571ee9b3436"),
     configuredOrigin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -61,7 +61,8 @@
       if (target.origin === window.location.origin) {
         const publicOrigin = new URL(configuredOrigin);
         target.protocol = publicOrigin.protocol;
-        target.host = publicOrigin.host;
+        target.hostname = publicOrigin.hostname;
+        target.port = publicOrigin.port;
       }
     }
     const resolvedOgImage = sanitizeMetaImageUrl(ogImage);

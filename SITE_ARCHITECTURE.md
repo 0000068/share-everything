@@ -1,5 +1,5 @@
-> Version: v8.16
-> Updated: 2026-12-02
+> Version: v8.17
+> Updated: 2026-12-25
 
 # Share Everything Site Architecture
 
@@ -9,20 +9,20 @@ Share Everything is a small static-first site with Notion as the content source,
 
 `/` and `/blog.html` are static HTML shells; the browser loads listing data through `/api/posts-data`. Only canonical `/posts/:id` article routes are server-rendered HTML. SPA navigation reuses those same route contracts rather than turning the home or listing shell into SSR pages.
 
-It is not a React, Next.js, Vue, Cloudflare Workers, or Cloudflare Pages app. Cloudflare only handles DNS.
+It is not a React, Next.js, Vue, Cloudflare Workers, or Cloudflare Pages app. Cloudflare handles DNS. The optional local publisher can store WebP objects on Cloudflare R2; the deployed site does not need write credentials.
 
-The v8.8 static build publishes an explicit allowlist into `dist`; repository source is not the static web root. Vercel still builds `api/` as functions, including traced `server/` dependencies, and `api/post.js` explicitly includes the private root `post.html` template. Build configuration follows [Vercel outputDirectory](https://vercel.com/docs/project-configuration/vercel-json#outputdirectory).
+The static build publishes an explicit allowlist into `dist`; repository source is not the static web root. Vercel still builds `api/` as functions, including traced `server/` dependencies, and `api/post.js` explicitly includes the private root `post.html` template. Build configuration follows [Vercel outputDirectory](https://vercel.com/docs/project-configuration/vercel-json#outputdirectory).
 
 Startup recovery is owned by the independent classic `js/boot-guard.js`, loaded before the module entry. It observes module-graph errors and slow startup and provides a document reload without relying on failed foundations. Runtime completion removes the guard's timer, error observer and notice. SPA navigation rejects abandoned HTML entries; fragment positioning is repeated after asynchronous article rendering and finite entry motion, with stale navigation/user scroll checks.
 
 Category base queries and article loads share the bounded keyed single-flight implementation, with subscriber-aware cancellation and per-key error cooldown. Category queries retain at most 24 keys and articles at most 20; active entries cannot be evicted to bypass those limits. Same-key readers share work even at capacity. Bookmark re-adds can restore a complete recently removed record; partial DOM/session summaries remain eligible for authoritative hydration. `updatedAt` preserves Notion `last_edited_time` independently of the publication date through summaries, SSR/client Article metadata and sitemap.
 
-Cover requests use three active slots and a bounded FIFO queue (16 waiting requests by default). Waiting shares the request deadline, and disconnected readers leave the queue immediately. Queue overflow returns 503 with `Retry-After`. Slots transfer directly to waiting readers so newcomers cannot overtake them. Cover cancellation stops the response wait without calling `Sharp.destroy(error)`: that stream operation cannot cancel native `toBuffer()` work. The handler retains its concurrency slot and invocation until native settlement; [Sharp processing timeout](https://sharp.pixelplumbing.com/api-output/#timeout) bounds processing, while the request lifecycle independently ends timed-out responses. Sharp's processing clock excludes time queued for a libuv thread. Real native WebP/AVIF cancellation and timeout checks run in an isolated process without an uncaught-exception suppressor.
+Cover requests use three active slots and a bounded FIFO queue (16 waiting requests by default; 0 disables waiting). Waiting shares the request deadline, and disconnected readers leave the queue immediately. Queue overflow returns 503 with `Retry-After`. Slots transfer directly to waiting readers so newcomers cannot overtake them. Cover cancellation stops the response wait without calling `Sharp.destroy(error)`: that stream operation cannot cancel native `toBuffer()` work. The handler retains its concurrency slot and invocation until native settlement; [Sharp processing timeout](https://sharp.pixelplumbing.com/api-output/#timeout) bounds processing, while the request lifecycle independently ends timed-out responses. Sharp's processing clock excludes time queued for a libuv thread. Real native WebP/AVIF cancellation and timeout checks run in an isolated process without an uncaught-exception suppressor.
 
 | Layer | Technology | Responsibility |
 |---|---|---|
 | Content source | Notion API | Article metadata and block content |
-| Server | Vercel Serverless Functions | Public list API, post data API, SSR post HTML, cover thumbnails, robots, sitemap, image proxy |
+| Server | Vercel Serverless Functions | Public list API, post data API, SSR post HTML, cover thumbnails, robots, sitemap, RSS, image proxy |
 | Frontend | Vanilla HTML/CSS/JS | Static entry pages plus lightweight SPA navigation |
 | DNS | Cloudflare | DNS only |
 | Bookmarks | `localStorage` | Fully local bookmark storage |
@@ -38,13 +38,25 @@ Notion Database
       -> /api/image
       -> /api/robots
       -> /api/sitemap
+      -> /api/rss
         -> Browser
           -> Static HTML shell
           -> Lightweight SPA navigation
           -> localStorage bookmarks
 ```
 
+The list JSON, article JSON and article HTML handlers have separate per-client, per-instance limits (120 requests/minute each by default). These are not global quotas. Invalid article IDs consume HTML capacity without reading Notion. An unavailable SSR shell can recover from a successful detail response; template failures have a minimal independent fallback.
+
+`scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
+
 ## 2. Release Highlights
+
+### Version v8.17 Highlights
+
+- Forks share site branding, category routes and content-derived asset versions. A CSV starter, Notion diagnostics and a rebrand workflow support setup.
+- `/rss.xml` serves public summaries. The optional local publisher separates upload and publication approvals and reconciles interrupted writes without blindly appending twice.
+- Article hydration recovers from temporary SSR errors. Listing navigation cancels stale work, and bookmark updates respect the state displayed in each tab.
+- Release checks cover compressed transfer budgets, keyboard and touch targets, concurrent tabs, recovery after a 502, and isolated deployments.
 
 ### Version v8.16 Highlights
 
@@ -584,6 +596,7 @@ v2.3 restores the v1.6-style whole-page SPA route motion while keeping the v2.0 
 | `/post.html?id=:id` | `/api/post` | Template-compatible article entry |
 | `/robots.txt` | `/api/robots` | Dynamic robots.txt |
 | `/sitemap.xml` | `/api/sitemap` | Dynamic sitemap |
+| `/rss.xml` | `/api/rss` | RSS 2.0 feed |
 
 ## 4. API Routes
 
@@ -596,6 +609,7 @@ v2.3 restores the v1.6-style whole-page SPA route motion while keeping the v2.0 
 | `/api/image` | `GET` | Same-origin remote image proxy |
 | `/api/robots` | `GET` | Dynamic robots.txt |
 | `/api/sitemap` | `GET` | Dynamic sitemap XML |
+| `/api/rss` | `GET` | Up to 30 latest public article summaries |
 | `/api/notion` | Any | Disabled legacy proxy, fixed `410` |
 
 Read-only public APIs reject non-`GET`/`HEAD` methods with `405` and `Cache-Control: no-store`. The local adapter does not buffer request bodies for these handlers; it drains unsupported bodies as streams so the method guard remains memory-bounded.
@@ -610,7 +624,7 @@ Read-only public APIs reject non-`GET`/`HEAD` methods with `405` and `Cache-Cont
 | Successful `/api/cover` responses | `public, max-age=86400, s-maxage=2592000, stale-while-revalidate=604800` |
 | Successful `/api/image` responses | `public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400` |
 | `/api/posts-data` list JSON | `public, max-age=0, s-maxage=60, stale-while-revalidate=300` |
-| `/api/sitemap` | `public, max-age=0, s-maxage=300, stale-while-revalidate=600` |
+| `/api/sitemap`, `/api/rss` | `public, max-age=0, s-maxage=300, stale-while-revalidate=600` |
 | `/api/robots` | `public, max-age=0, s-maxage=3600, stale-while-revalidate=86400` |
 | Successful `/api/post-data` and SSR post HTML | `public, max-age=0, s-maxage=300, stale-while-revalidate=600` |
 | Public API errors | `no-store` |
@@ -622,7 +636,7 @@ The global `/(.*)` headers block in `vercel.json` (CSP frame-ancestors, X-Frame-
 
 Every production CSS/JS/asset reference carries the shared content-derived `ASSET_VERSION`. `scripts/smoke-check.mjs` recomputes the fingerprint, so immutable URLs cannot retain changed bytes under the old key.
 
-Client-side `notion-api.js` keeps a short bounded in-memory post-list response cache for fast repeated listing transitions. It also keeps up to 200 post summaries in memory, keyed by canonical id, plus `sessionStorage` for bookmark hydration. `bookmark.js` treats signed cover URL/signature fields as volatile: current summaries override them at display time, persistence refreshes on mismatch or after 30 minutes, and an offline stale entry uses its local no-image gradient/Emoji fallback while retaining all bookmark data. Bookmark membership is stored per canonical article ID. Migration rolls back partial copies on quota failure. Deletion reclaims per-article storage, including when the quota is full. Metadata refreshes cannot revive a removed bookmark. Both memory and session summaries reject timestamps more than five minutes ahead of the clock. Refresh retries use bounded 5–60 second backoff and reset immediately when the browser returns online.
+Client-side `notion-api.js` keeps a short bounded in-memory post-list response cache for fast repeated listing transitions. It also keeps up to 200 post summaries in memory, keyed by canonical id, plus `sessionStorage` for bookmark hydration. `bookmark.js` treats signed cover URL/signature fields as volatile: current summaries override them at display time, persistence refreshes on mismatch or after 30 minutes, and an offline stale entry uses its local no-image gradient/Emoji fallback while retaining all bookmark data. Bookmark membership is stored per canonical article ID. Migration rolls back partial copies on quota failure. Deletion reclaims per-article storage, including when the quota is full. Metadata refreshes cannot revive a removed bookmark. Both memory and session summaries reject timestamps more than five minutes ahead of the clock. Hydration stops on leaving bookmarks. Up to five automatic retries use 5–60 second backoff; reconnecting resets that budget.
 
 ## 6. Security
 
@@ -655,6 +669,7 @@ Client-side `notion-api.js` keeps a short bounded in-memory post-list response c
 |   |-- post.js
 |   |-- robots.js
 |   |-- sitemap.js
+|   |-- rss.js
 |   `-- notion.js
 |-- server/
 |   |-- notion-server.js
@@ -672,9 +687,15 @@ Client-side `notion-api.js` keeps a short bounded in-memory post-list response c
 |   |-- image-format.js
 |   |-- request-guard.js
 |   |-- public-content.js
+|   |-- public-xml.js
+|   |-- canonical-query.js
+|   |-- html-escape.js
+|   |-- notion-id.js
+|   |-- request-lifecycle.js
 |   `-- security-policy.js
 |-- js/
 |   |-- app.js
+|   |-- boot-guard.js
 |   |-- blog-bootstrap.js
 |   |-- notion-content-shared.js
 |   |-- notion-content-utils.js
@@ -697,6 +718,7 @@ Client-side `notion-api.js` keeps a short bounded in-memory post-list response c
 |   |-- blog-page.css
 |   `-- post-page.css
 `-- scripts/
+    |-- publisher/
     |-- local-server.mjs
     |-- architecture-check.mjs
     |-- smoke-check.mjs
@@ -853,7 +875,7 @@ Use:
 npm.cmd run dev
 ```
 
-This starts `scripts/local-server.mjs` on `127.0.0.1:4173` by default and supports static assets plus semantic API routes including `/api/cover`, `/api/image`, `/api/post`, `/api/post-data`, `/api/posts-data`, `/api/robots`, and `/api/sitemap`. Its adapter forwards raw URLs and disconnect state; it never aggregates bodies for these read-only APIs.
+This starts `scripts/local-server.mjs` on `127.0.0.1:4173` by default and supports static assets plus semantic API routes including `/api/cover`, `/api/image`, `/api/post`, `/api/post-data`, `/api/posts-data`, `/api/robots`, `/api/rss`, and `/api/sitemap`. Its adapter forwards raw URLs and disconnect state; it never aggregates bodies for these read-only APIs.
 
 Use:
 
@@ -915,15 +937,18 @@ Optional:
 | `COVER_IMAGE_RATE_LIMIT_PER_MINUTE` | `90` | Per-client cover conversion origin requests per hot instance and minute |
 | `COVER_IMAGE_MAX_CONCURRENT_REQUESTS` | `3` | Maximum concurrent Sharp cover conversions per instance |
 | `COVER_IMAGE_MAX_QUEUED_REQUESTS` | `16` | Maximum waiting cover requests; waiting shares the request deadline and supports cancellation |
+| `POSTS_DATA_RATE_LIMIT_PER_MINUTE` | `120` | Per-client list JSON requests per instance and minute |
+| `POST_DATA_RATE_LIMIT_PER_MINUTE` | `120` | Per-client article JSON requests per instance and minute |
+| `POST_HTML_RATE_LIMIT_PER_MINUTE` | `120` | Per-client article HTML requests per instance and minute |
 | `EXPOSE_PUBLIC_ERROR_DETAILS` | `false` | Expose upstream error detail for local debugging only |
 
 The server exposes the entire configured Notion database. This is the deliberate long-term project policy and matches v2.5 behavior. Keep drafts in a separate Notion database; `Status`, `Public`, and similar public/published fields are ignored by the runtime.
 
 The content schema resolver only requires a Notion title property, with `Name`, `Title`, and `标题` detected by default. Category, tags, excerpt, date, and reading-time properties are optional enhancements and can be renamed through the `NOTION_*_PROPERTY_NAMES` environment variables.
 
-Category navigation is Notion-driven. The server reads the resolved `Category` / `分类` select property from database metadata and builds navigation from its select options, then merges any category values found in post summaries. `全部` and the configured featured category, defaulting to `精选`, are pinned. `site.config.json` only controls category presentation: featured category name, sort priority, display labels, emoji, card colors, and cover gradients. Browser code consumes the `categories` array returned by `/api/posts-data`; it no longer treats `js/notion-content.js` as the category source except for the initial `全部` / `精选` fallback before the first API response.
+Category navigation is Notion-driven. The server reads the resolved `Category` / `分类` select property from database metadata and builds navigation from its select options, then merges any category values found in post summaries. `全部` and the configured featured category, defaulting to `精选`, are pinned. `site.config.json` can override category presentation: featured category name, sort priority, display labels, emoji, card colors, and cover gradients. Browser code consumes the `categories` array returned by `/api/posts-data`; it no longer treats `js/notion-content.js` as the category source except for the initial `全部` / `精选` fallback before the first API response.
 
-`site.config.json` is the single checked-in production-origin fallback used for SEO in SSR, sitemap and robots output. The metadata generator and smoke checks keep the static canonical and Open Graph URLs aligned with that config. Browser image and cover proxy URLs are relative to the current deployment.
+`site.config.json` is the single checked-in production-origin fallback used for SEO in SSR, RSS, sitemap and robots output. The metadata generator and smoke checks keep the static canonical and Open Graph URLs aligned with that config. Browser image and cover proxy URLs are relative to the current deployment.
 
 ## 13. Git Naming Rules
 

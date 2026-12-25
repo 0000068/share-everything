@@ -12,10 +12,18 @@ const {
   serializePublicError,
 } = require("../server/public-content");
 const { createRequestLifecycle } = require("../server/request-lifecycle");
+const {
+  createFixedWindowRateLimiter,
+  readClientKey,
+  readPositiveIntegerEnv,
+} = require("../server/request-guard");
 
 const POSTS_DATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
 const POSTS_DATA_ALLOWED_QUERY_KEYS = new Set(["category", "page", "search"]);
 const POSTS_DATA_MAX_PAGE = 10_000;
+const postsDataRateLimiter = createFixedWindowRateLimiter({
+  limit: readPositiveIntegerEnv("POSTS_DATA_RATE_LIMIT_PER_MINUTE", 120),
+});
 
 function readCanonicalPostsQuery(query) {
   const entries = Object.entries(query || {});
@@ -67,6 +75,12 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: "Invalid post list query" });
   }
 
+  const rateLimit = postsDataRateLimiter.consume(readClientKey(req));
+  if (!rateLimit.allowed) {
+    applyPublicErrorHeaders(res, { retryAfter: String(rateLimit.retryAfterSeconds) });
+    return res.status(429).json({ error: "Too many post list requests" });
+  }
+
   const lifecycle = createRequestLifecycle(req, res);
 
   try {
@@ -76,7 +90,9 @@ module.exports = async function handler(req, res) {
   } catch (error) {
     if (lifecycle.abortKind === "client") return undefined;
     const status = getPublicContentErrorStatus(error);
-    logServerError("Failed to load public post list", error);
+    if (status !== 404) {
+      logServerError("Failed to load public post list", error);
+    }
 
     applyPublicErrorHeaders(res, error);
     return res.status(status).json(

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../lib/is-main.mjs";
 import { buildStaticSite, isPublicAsset } from "../build-static.mjs";
 import { computeExpectedAssetVersion, replaceAssetVersionTokens } from "../lib/asset-fingerprint.mjs";
 import { readShortSiteName } from "../lib/site-brand.mjs";
@@ -396,6 +397,6 @@ export async function runReliabilityRegressionChecks() {
   console.log("Reliability regressions passed (native cancellation, query sharing, navigation, math, metadata, branding, static output).");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   await runReliabilityRegressionChecks();
 }

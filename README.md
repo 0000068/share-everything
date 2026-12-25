@@ -65,7 +65,7 @@
 ### 第 1 步：准备 Notion 文章数据库（1 分钟）
 
 - **方式 A（推荐，10 秒导入模板）**：下载仓库内置模板 [docs/notion-blog-template.csv](docs/notion-blog-template.csv) → 在 Notion 左侧边栏点击 **Import → CSV** 导入即可直接生成完整数据库与 2 篇示例文章；导入后只需确认 `Category` 列类型为 **Select**、`Tags` 为 **Multi-select**、`Date` 为 **Date**。
-- **方式 B（手动新建）**：在 Notion 中新建一个**专门存放公开博客文章**的数据库（Table / Database）。最小可用结构只需要保留默认的 **`Name`（Title）** 列就能直接运行；推荐按需补充下面这些列（中英文列名均自动识别）：
+- **方式 B（手动新建）**：在 Notion 中新建一个**专门存放公开博客文章**的数据库（Table / Database）。最小可用结构只需要保留默认的 **`Name`（Title）** 列就能直接运行；推荐按需补充下面这些列（内容列支持中英文别名）：
 
 | 用途 | 自动识别的列名（任选其一） | 属性类型 | 是否必须 | 说明 |
 | --- | --- | --- | :---: | --- |
@@ -75,6 +75,7 @@
 | 摘要 | `Excerpt` / `Summary` / `Description` / `摘要` | Rich text | 可选 | 摘要、SEO 描述与搜索 |
 | 日期 | `Date` / `Published At` / `Publish Date` / `发布日期` / `发布时间` | Date | 可选 | 发布日期与列表排序 |
 | 阅读时间 | `ReadTime` / `Read Time` / `Reading Time` / `阅读时间` / `阅读时长` | Rich text | 可选 | 例如 `5min` / `10 分钟` |
+| 发布来源 | `SourceId` / `Source ID` | Rich text | 可选 | 本地发布器用它核对远端文章，普通手写文章可留空；它不是唯一性约束 |
 | 封面 | 页面顶部 **Add cover** | Page cover | 可选 | 直接用 Notion 页面自带封面，无需建列 |
 
 > **⚠️ 公开策略提醒**：该数据库中的**所有页面都会直接对外公开**，站点不会读取 `Status` / `Published` 字段做过滤。草稿请单独放在另一个 Notion 数据库中，定稿后再移入本数据库。
@@ -199,7 +200,8 @@
 | `IMAGE_PROXY_MAX_CONCURRENT_REQUESTS` | ❌ | `8` | 单实例原图代理最大并发 |
 | `COVER_IMAGE_RATE_LIMIT_PER_MINUTE` | ❌ | `90` | 单实例单客户端每分钟未缓存封面转码限流 |
 | `COVER_IMAGE_MAX_CONCURRENT_REQUESTS` | ❌ | `3` | 单实例 Sharp 封面转码最大并发 |
-| `COVER_IMAGE_MAX_QUEUED_REQUESTS` | ❌ | `16` | 单实例封面可取消等待队列上限 |
+| `COVER_IMAGE_MAX_QUEUED_REQUESTS` | ❌ | `16` | 单实例封面可取消等待队列上限，`0` 禁止排队 |
+| `POSTS_DATA_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟列表 JSON API 限流 |
 | `POST_HTML_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章 SSR HTML 请求限流 |
 | `POST_DATA_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章详情 JSON API 限流 |
 | `EXPOSE_PUBLIC_ERROR_DETAILS` | ❌ | `false` | 非生产且未部署至 Vercel 时可开启；公开响应会包含上游错误原文，调试结束后关闭 |
@@ -277,7 +279,7 @@ npm.cmd run assets:sync
 npm.cmd run check
 ```
 
-- `npm test` 与 `npm.cmd run check` 等价，依次执行 ESLint（0 warnings）、46 模块架构边界/循环依赖检查、生成 CSS 与静态元数据一致性检查、关键资源性能预算契约以及完整无浏览器 smoke suite。
+- `npm test` 与 `npm.cmd run check` 等价，依次执行 ESLint（0 warnings）、49 模块架构边界/循环依赖检查、生成 CSS 与静态元数据一致性检查、关键资源性能预算契约以及完整无浏览器 smoke suite。
 - 单独复核真实浏览器视觉回归：
 
 ```powershell
@@ -309,6 +311,7 @@ Notion Database
       → /api/image        HMAC 签名安全图片代理（SSRF 多层防护）
       → /api/robots       动态 robots.txt
       → /api/sitemap      动态 sitemap.xml
+      → /api/rss          公开文章订阅 /rss.xml
         → Browser
           → 静态 HTML 外壳 + 轻量 SPA 路由 + localStorage 本地书签
 ```
@@ -329,8 +332,8 @@ Notion Database
 ├── blog.html                    博客列表 / 书签列表
 ├── post.html                    文章模板（仅 SSR 注入，不作为静态文件发布）
 ├── site.config.json             站点名称、URL fallback 与分类展示配置
-├── api/                         Vercel Serverless 入口（posts-data / post-data / post / notion 兼容代理 / cover / image / robots / sitemap）
-├── server/                      服务端核心模块（Notion 客户端、Schema、缓存合并、SSR、CSP、SSRF 与 HMAC 签名代理）
+├── api/                         Vercel Serverless 入口（posts-data / post-data / post / notion 兼容代理 / cover / image / robots / sitemap / rss）
+├── server/                      服务端核心模块（Notion 客户端、Schema、缓存合并、SSR、共享 XML 转义与缓存策略、CSP、SSRF 与 HMAC 签名代理）
 ├── js/
 │   ├── boot-guard.js            独立启动守卫与故障恢复
 │   ├── app.js                   ES Module 入口与按需加载调度
@@ -354,6 +357,7 @@ Notion Database
 ├── css/                         全局样式（style.css）、列表样式（blog-page.css）、文章样式（post-page.css）
 ├── assets/                      静态视觉资源与移动端 fallback 背景
 ├── scripts/                     本地开发服务器、资源指纹同步、静态白名单构建、架构/Smoke/视觉回归门禁
+│   └── publisher/               本地 Markdown 预览、图片处理与经确认的发布；不参与站点运行
 └── vercel.json                  路由重写、Immutable 缓存与安全响应头
 ```
 

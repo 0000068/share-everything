@@ -2,20 +2,12 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./lib/is-main.mjs";
 
 const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DEFAULT_CONFIG_PATH = path.join(rootDir, "site.config.json");
 const MAX_SITE_NAME_LENGTH = 80;
 const MAX_FEATURED_NAME_LENGTH = 32;
-
-function isMainModule(importMetaUrl) {
-  if (!process.argv[1]) return false;
-  const invoked = path.resolve(process.argv[1]);
-  const current = path.resolve(fileURLToPath(importMetaUrl));
-  return process.platform === "win32"
-    ? invoked.toLowerCase() === current.toLowerCase()
-    : invoked === current;
-}
 
 function isSamePath(left, right) {
   const a = path.resolve(left);
@@ -31,8 +23,8 @@ export function normalizeSiteOrigin(rawUrl) {
   let parsed;
   try {
     parsed = new URL(trimmed);
-  } catch (error) {
-    throw new Error(`Invalid siteUrl: ${trimmed}`, { cause: error });
+  } catch {
+    throw new Error("Invalid siteUrl: expected an http:// or https:// URL");
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error(`siteUrl must use http:// or https:// (got ${parsed.protocol})`);
@@ -89,10 +81,12 @@ export function buildRebrandedConfig(currentConfig, {
     });
     nextConfig.categoryNavigation = nextConfig.categoryNavigation || {};
     const prevFeaturedName = nextConfig.categoryNavigation.featured?.name || "";
+    const prevLabel = nextConfig.categoryNavigation.featured?.label;
+    const customLabel = typeof prevLabel === "string" && prevLabel.trim() && prevLabel.trim() !== prevFeaturedName;
     nextConfig.categoryNavigation.featured = {
       ...(nextConfig.categoryNavigation.featured || {}),
       name: normalizedFeatured,
-      label: normalizedFeatured,
+      label: customLabel ? prevLabel : normalizedFeatured,
     };
 
     const existingOrder = Array.isArray(nextConfig.categoryNavigation.order)
@@ -126,27 +120,32 @@ export function parseArgs(argv, env = process.env) {
     sync: true,
     fromEnv: false,
   };
+  const seen = new Set();
   let hasExplicitBrandFlag = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
-    if (token === "--name" && argv[i + 1] !== undefined) {
-      args.name = argv[++i];
-      hasExplicitBrandFlag = true;
-    } else if (token === "--url" && argv[i + 1] !== undefined) {
-      args.url = argv[++i];
-      hasExplicitBrandFlag = true;
-    } else if (token === "--featured" && argv[i + 1] !== undefined) {
-      args.featured = argv[++i];
-      hasExplicitBrandFlag = true;
-    } else if (token === "--config" && argv[i + 1] !== undefined) {
-      args.configPath = path.resolve(argv[++i]);
+    if (seen.has(token)) throw new Error(`Duplicate argument: ${token}`);
+    seen.add(token);
+    if (["--name", "--url", "--featured", "--config"].includes(token)) {
+      const value = argv[++i];
+      if (!value?.trim() || value.trimStart().startsWith("-")) {
+        throw new Error(`${token} requires a value`);
+      }
+      if (token === "--config") {
+        args.configPath = path.resolve(value);
+      } else {
+        args[token.slice(2)] = value;
+        hasExplicitBrandFlag = true;
+      }
     } else if (token === "--from-env") {
       args.fromEnv = true;
     } else if (token === "--dry-run") {
       args.dryRun = true;
     } else if (token === "--no-sync") {
       args.sync = false;
+    } else {
+      throw new Error(`Unknown argument: ${token}`);
     }
   }
 
@@ -227,6 +226,6 @@ async function runCli() {
   }, null, 2));
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMain(import.meta)) {
   await runCli();
 }

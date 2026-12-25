@@ -762,7 +762,7 @@ const queryCacheFetchCounts = {
   pageQueries: 0,
 };
 const queryCacheRequestBodies = [];
-const queryCacheServerNotion = loadCommonJsModule("server/notion-server.js", [], {
+const queryCacheServerNotion = loadCommonJsModule("server/post-service.js", [], {
   process: {
     env: {
       ...process.env,
@@ -957,6 +957,16 @@ assert.equal(
   differentlyCasedQuery.total,
   0,
   "server notion layer should return an empty result for a category absent from the database select options",
+);
+
+const fullSearches = await Promise.all(["alpha", "beta"].map(search => queryCacheServerNotion.queryPublicPosts({ search })));
+assert.deepEqual(fullSearches.map(page => page.results[0].id), ["search-post-alpha", "search-post-beta"]);
+assert.equal(queryCacheFetchCounts.pageQueries, 2, "concurrent cold searches must share one summary query");
+assert.equal(queryCacheServerNotion.getCachedPublicPageSummaries().pages.length, 2);
+assert.equal(
+  queryCacheServerNotion.getCachedPublicPageQuery(queryCacheServerNotion.buildPublicPageQueryCacheKey({ search: "alpha" })),
+  null,
+  "search-only queries must not store a second copy of the summary array",
 );
 
 const staleMetadataFetches = [];

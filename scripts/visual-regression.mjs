@@ -54,7 +54,10 @@ const scenarios = [
     readiness: "post-content",
     viewport: { width: 390, height: 844, mobile: true },
     check: checkMobilePostContent,
-    afterCaptureCheck: checkLongInlineMath,
+    async afterCaptureCheck(client) {
+      await checkMobileBookmarkFocus(client);
+      await checkLongInlineMath(client);
+    },
   },
   {
     name: VISUAL_SCENARIOS.mobilePostEmpty,
@@ -540,9 +543,9 @@ async function stopWindowsBrowserProcesses(child, profileDir) {
 
   const escapedProfileDir = profileDir.replaceAll("'", "''");
   const cleanupScript = [
-    `$profile = '${escapedProfileDir}'`,
+    `$browserProfileDir = '${escapedProfileDir}'`,
     "$browserNames = @('chrome.exe', 'msedge.exe', 'chromium.exe', 'chromium-browser.exe')",
-    "Get-CimInstance Win32_Process | Where-Object { $browserNames -contains $_.Name -and $_.CommandLine -like ('*' + $profile + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+    "Get-CimInstance Win32_Process | Where-Object { $browserNames -contains $_.Name -and $_.CommandLine -and $_.CommandLine.IndexOf($browserProfileDir, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
   ].join("\n");
   const encodedCleanupScript = Buffer.from(cleanupScript, "utf16le").toString("base64");
   await runBoundedCleanupCommand(
@@ -774,7 +777,15 @@ class DevToolsWebSocket {
   }
 
   handleMessage(text) {
-    const message = JSON.parse(text);
+    let message;
+    try {
+      message = JSON.parse(text);
+      if (!message || typeof message !== "object") throw new Error("Expected a CDP message object");
+    } catch (error) {
+      // Reject pending operations via the close handler, not an uncaught socket exception.
+      this.socket.destroy(new Error("Invalid DevTools response", { cause: error }));
+      return;
+    }
     if (message.id && this.pending.has(message.id)) {
       const { resolve, reject, timer } = this.pending.get(message.id);
       clearTimeout(timer);
@@ -1280,8 +1291,14 @@ async function checkMobileBlog(client, viewport) {
     const categoryRect = category.getBoundingClientRect();
     const buttonRect = button.getBoundingClientRect();
     const cardRect = card.getBoundingClientRect();
-
+    const filter = document.querySelector(".filter-btn");
+    const rect = filter.getBoundingClientRect();
+    const hit = x => [rect.top + 1, rect.bottom - 1].every(y => filter.contains(document.elementFromPoint(x, y)));
     return {
+      hitFilterEdges: rect.width >= 44 && rect.height >= 44
+        && [rect.left + 1, rect.left + rect.width / 2, rect.right - 1].every(hit),
+      pagePadding: getComputedStyle(document.querySelector(".page-container")).paddingLeft,
+      pageFont: parseFloat(getComputedStyle(document.querySelector(".page-title")).fontSize),
       htmlClass: document.documentElement.className,
       cardCount: document.querySelectorAll(".blog-card").length,
       scrollWidth: document.documentElement.scrollWidth,
@@ -1307,6 +1324,9 @@ async function checkMobileBlog(client, viewport) {
   })()`);
 
   assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile blog should use the mobile compatibility class");
+  assert.equal(metrics.pagePadding, "16px");
+  assert.ok(Math.abs(metrics.pageFont - viewport.width * 0.064) < 0.1, "the mobile list title must scale with the viewport");
+  assert.ok(metrics.hitFilterEdges, "the scroll container must not clip filter hit targets");
   assert.ok(metrics.cardCount >= 3, "mobile blog should render the deterministic fixture through blog-page.js");
   assert.ok(metrics.scrollWidth <= viewport.width + 1, "mobile blog should not create horizontal overflow");
   assertRectInsideViewport(metrics.cardRect, viewport, "mobile blog card");
@@ -1350,6 +1370,27 @@ async function checkMobilePostContent(client, viewport) {
   assert.equal(metrics.hasCode, true, "mobile full post should render code content");
   assert.equal(metrics.emptyDisplay, "none", "mobile full post should hide the empty state");
   assert.equal(metrics.skeletonDisplay, "none", "mobile full post should hide the skeleton after loading");
+}
+
+async function checkMobileBookmarkFocus(client) {
+  // Tab from a temporary focus anchor to exercise real keyboard :focus-visible.
+  await client.command("Page.bringToFront");
+  await evaluate(client, `(() => {
+    const marker = document.createElement("button");
+    document.querySelector("#fabBookmark").before(marker);
+    marker.focus({ preventScroll: true });
+  })()`);
+  for (const type of ["keyDown", "keyUp"]) {
+    await client.command("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  }
+  await waitForBrowserState(client, 'document.querySelector("#fabBookmark:focus-visible")');
+  await waitForFiniteCssMotion(client);
+  const width = await evaluate(client, `(() => {
+    const button = document.querySelector("#fabBookmark");
+    button.previousElementSibling.remove();
+    return getComputedStyle(button).width;
+  })()`);
+  assert.equal(width, "40px", "keyboard focus must not expand a mobile icon with a hidden label");
 }
 
 async function checkLongInlineMath(client) {
@@ -1625,6 +1666,23 @@ async function checkBookmarkAcrossTabs(client, debugPort, origin) {
     assert.deepEqual(await evaluate(client,
       'Object.keys(localStorage).filter(key => key.startsWith("bookmarked_post:")).sort()'),
       ids.map(id => "bookmarked_post:" + id));
+
+    // Click while the storage event has invalidated the cache but the UI still says "add".
+    await navigate(client, origin + "/__visual/blog.html");
+    const selector = `button[data-bookmark-id="${VISUAL_POST_ID}"]`;
+    const button = `document.querySelector('${selector}')`;
+    await Promise.all(tabs.map(tab => waitForBrowserState(tab, `${button}?.getAttribute("aria-pressed") === "false"`)));
+    await evaluate(client, `window.addEventListener("storage", function clickStaleControl(event) {
+      if (event.key !== "bookmarked_post:${VISUAL_POST_ID}") return;
+      window.removeEventListener("storage", clickStaleControl);
+      const button = ${button};
+      const before = button.getAttribute("aria-pressed");
+      button.click();
+      window.bookmarkClickResult = [before, button.getAttribute("aria-pressed"), !!localStorage.getItem(event.key)];
+    })`);
+    await evaluate(peer, `${button}.click()`);
+    await waitForBrowserState(client, "window.bookmarkClickResult");
+    assert.deepEqual(await evaluate(client, "window.bookmarkClickResult"), ["false", "true", true]);
   } finally { peer.close(); }
 }
 
@@ -1651,6 +1709,35 @@ async function checkHistoryRecovery(client, origin) {
   await waitForBrowserState(client, `location.pathname === "${article}" && location.hash === "#section" && document.body.dataset.page === "post"`);
   await evaluate(client, "history.forward()");
   await waitForBrowserState(client, 'location.pathname === "/blog.html" && document.body.dataset.page === "blog"');
+}
+
+async function checkRecoveredPost(client, origin) {
+  // The SSR handler fails while reading a child block; only the next client read recovers.
+  const id = VISUAL_BLOCK_FAILURE_ID;
+  const response = await fetch(`${origin}/api/post-data?id=${VISUAL_POST_ID}`);
+  assert.equal(response.status, 200);
+  const payload = { ...await response.json(), id };
+  const { identifier } = await client.command("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, ...args) => String(url) === "/api/post-data?id=${id}"
+        ? Promise.resolve(Response.json(${JSON.stringify(payload)})) : original(url, ...args);
+    })()`,
+  });
+  try {
+    await navigate(client, `${origin}/posts/${id}`);
+    await waitForBrowserState(client, 'document.querySelector("#postContent .post-title")');
+    const state = await evaluate(client, `({
+      status: performance.getEntriesByType("navigation")[0].responseStatus,
+      empty: getComputedStyle(document.querySelector("#postEmpty")).display,
+      staleError: document.querySelector("#postEmpty").hasAttribute("data-ssr-empty"),
+      back: getComputedStyle(document.querySelector("#postBack")).display !== "none",
+      article: getComputedStyle(document.querySelector("#postContent")).display !== "none",
+    })`);
+    assert.deepEqual(state, { status: 502, empty: "none", staleError: false, back: true, article: true });
+  } finally {
+    await client.command("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
 }
 
 async function checkSsrBrowserContracts(debugPort, firstOrigin) {
@@ -1730,6 +1817,7 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
       assert.equal(json.headers.get("cache-control"), "no-store");
       if (status === 502) assert.equal(json.headers.get("retry-after"), "2");
     }
+    await checkRecoveredPost(client, firstOrigin);
     const missingRoute = firstOrigin + "/post.html";
     const response = await fetch(missingRoute);
     assert.equal(response.status, 404);
@@ -1740,7 +1828,7 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
     const emptySeo = await evaluate(client, `({ url: location.href, canonical: document.querySelector('link[rel="canonical"]').href,
       og: document.querySelector('meta[property="og:url"]').content, robots: document.querySelector('meta[name="robots"]').content })`);
     assert.deepEqual(emptySeo, { url: missingRoute, canonical: expected, og: expected, robots: "noindex, nofollow" });
-    return { deployments: 2, aliasEmptyCanonical: true, articleStatuses: [200, 404, 502], contrast: Number(contrast.toFixed(2)),
+    return { deployments: 2, aliasEmptyCanonical: true, recoveredArticle: true, articleStatuses: [200, 404, 502], contrast: Number(contrast.toFixed(2)),
       pointerTargets: { home: homeTargets, listing: listingTargets, article: articleTargets },
       historyRetry: true, keyboardFilters: true, concurrentBookmarkTabs: 2 };
   } finally {

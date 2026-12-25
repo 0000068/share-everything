@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../lib/is-main.mjs";
 import { createApiResponseRecorder, loadCommonJsModule } from "./harness.mjs";
 
 export async function checkRss() {
@@ -73,7 +72,7 @@ export async function checkRss() {
   assert.ok(!JSON.stringify(unavailable.jsonBody).includes("private upstream detail"));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   await checkRss();
   console.log("RSS smoke passed.");
 }

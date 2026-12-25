@@ -243,6 +243,22 @@ export async function runImageProxyChecks(context) {
   releaseGate();
   assert.equal(typeof gate.tryAcquire(), "function", "concurrency capacity should return after release");
 
+  const noQueue = withEnvOverrides({
+    COVER_IMAGE_MAX_QUEUED_REQUESTS: "0",
+    COVER_IMAGE_MAX_CONCURRENT_REQUESTS: "1",
+  }, () => loadCommonJsModule("api/cover.js", ["coverImageConcurrencyGate"]).__test.coverImageConcurrencyGate);
+  const freeCoverSlot = noQueue.tryAcquire();
+  const overflowCover = noQueue.acquire();
+  const waiters = noQueue.queuedCount;
+  freeCoverSlot();
+  assert.equal(waiters, 0, "zero queue capacity must reject immediately when saturated");
+  assert.equal(await overflowCover, null);
+  for (const invalid of ["", "-1", "1.5"]) {
+    const capacity = withEnvOverrides({ COVER_IMAGE_MAX_QUEUED_REQUESTS: invalid },
+      () => loadCommonJsModule("api/cover.js").__test.COVER_IMAGE_MAX_QUEUED_REQUESTS);
+    assert.equal(capacity, 16);
+  }
+
   const requestLifecycleHelpers = loadCommonJsModule("server/request-lifecycle.js");
   const lifecycleRequest = new EventEmitter();
   const lifecycleResponse = new EventEmitter();
@@ -643,6 +659,39 @@ export async function runImageProxyChecks(context) {
   assert.equal(coverProxyHeadRes.getHeader("content-type"), "image/webp");
   assert.ok(Number(coverProxyHeadRes.getHeader("content-length")) > 0);
   assert.equal(coverProxyHeadRes.textBody, "", "cover HEAD should run the real transform without returning a body");
+
+  assert.equal(coverProxyHeadRes.getHeader("content-length"), String(coverProxySuccessRes.textBody.length));
+  const coverQuery = { format: "webp", src: successfulImageUrl, sig: successfulCoverSignature, w: "320" };
+  const truncatedCover = loadSignedModule("api/cover.js", {
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__: createImageRequestMock({
+      body: coverSourcePng.subarray(0, 67), headers: { "content-type": "image/png" },
+    }),
+  });
+  for (const method of ["GET", "HEAD"]) {
+    const res = createApiResponseRecorder();
+    await truncatedCover.handler({ method, query: coverQuery }, res);
+    assert.equal(res.statusCode, 415, "a valid PNG header must not mask a truncated raster");
+    assert.equal(res.getHeader("cache-control"), "no-store");
+  }
+  const timeoutSharp = Object.assign(() => ({
+    rotate() { return this; },
+    resize() { return this; },
+    timeout() { return this; },
+    webp() { return this; },
+    async toBuffer() { throw new Error("timeout: 42% complete\nVipsImage: killed"); },
+  }), { strategy: { attention: 0 } });
+  const nativeTimeout = loadSignedModule("api/cover.js", {
+    __moduleMocks: { sharp: timeoutSharp },
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__: createImageRequestMock({
+      body: coverSourcePng, headers: { "content-type": "image/png" },
+    }),
+  });
+  const nativeTimeoutRes = createApiResponseRecorder();
+  await nativeTimeout.handler({ method: "GET", query: coverQuery }, nativeTimeoutRes);
+  assert.equal(nativeTimeoutRes.statusCode, 504, "Sharp processing timeouts are not malformed images");
+  assert.equal(nativeTimeoutRes.getHeader("cache-control"), "no-store");
 
   const duplicateCoverParameterRes = createApiResponseRecorder();
   await successfulCoverModule.handler({

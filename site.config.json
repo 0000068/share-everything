@@ -18,8 +18,8 @@
       "emoji": "🌟",
       "label": "精选",
       "color": {
-        "bg": "rgba(255, 64, 129, 0.1)",
-        "text": "#ff4081",
+        "bg": "#48223e",
+        "text": "#ffb7d2",
         "border": "rgba(255, 64, 129, 0.2)",
         "gradient": "linear-gradient(135deg, #3b0a45, #6d1a7e)"
       }

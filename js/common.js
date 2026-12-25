@@ -521,6 +521,8 @@ window.addEventListener("pointerup", resetParticleSpeed);
 window.addEventListener("pointercancel", resetParticleSpeed);
 window.addEventListener("pointerleave", resetParticleSpeed);
 window.addEventListener("blur", resetParticleSpeed);
+window.addEventListener("dragstart", resetParticleSpeed);
+window.addEventListener("dragend", resetParticleSpeed);
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", () => scheduleParticleBootstrap(), {

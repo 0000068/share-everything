@@ -86,6 +86,7 @@ function createHarness(loadBrowserScript, {
   initializePage = () => {},
   pageLoader,
   routeDocument = createRouteDocument(),
+  siteUtils,
   setTimeout,
 } = {}) {
   const content = createContentElement();
@@ -180,6 +181,13 @@ function createHarness(loadBrowserScript, {
   const harness = loadBrowserScript("js/spa-router.js", {
     window: {
       AppAssetVersion: appAssetVersion,
+      SiteUtils: siteUtils,
+      HashChangeEvent: class {
+        constructor(type, fields) { Object.assign(this, { type }, fields); }
+      },
+      dispatchEvent(event) {
+        windowListeners.get(event.type)?.forEach(handler => handler(event));
+      },
       location,
       history,
       NavigationFeedback: {
@@ -194,6 +202,9 @@ function createHarness(loadBrowserScript, {
         const handlers = windowListeners.get(type) || [];
         handlers.push(handler);
         windowListeners.set(type, handlers);
+      },
+      removeEventListener(type, handler) {
+        windowListeners.set(type, (windowListeners.get(type) || []).filter(item => item !== handler));
       },
       PageLoaders: { blog: pageLoader },
       PageProgress: { start() {}, finish() {} },
@@ -818,4 +829,12 @@ export async function runSpaRouterChecks({ assert, loadBrowserScript }) {
   await pendingNav;
   assert.equal(hashCancelSignals[0]?.aborted, true, "hash-only popstate must abort an in-flight SPA navigation");
   assert.equal(hashCancelHarness.content.style.pointerEvents, "", "hash-only popstate must restore page interactivity");
+  const router = hashCancelHarness.harness.window.SPARouter;
+  const interrupted = router.navigate("/");
+  await waitForValue(() => hashCancelSignals.length === 2, "a second navigation should start");
+  await router.navigate(hashCancelHarness.location.href);
+  await interrupted;
+  assert.equal(hashCancelSignals[1].aborted, true, "requesting the active route should supersede a pending page swap");
+  assert.equal(hashCancelHarness.location.pathname, "/blog.html");
+  assert.equal(hashCancelHarness.content.style.pointerEvents, "");
 }

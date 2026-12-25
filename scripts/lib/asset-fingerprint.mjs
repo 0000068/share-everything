@@ -11,11 +11,19 @@ const PUBLIC_FINGERPRINT_DIRECTORIES = new Map([
   ["assets", new Set([".png", ".jpg", ".jpeg", ".webp", ".avif", ".svg", ".woff2"])],
 ]);
 
-export function replaceAssetVersionTokens(source, replacement) {
-  return String(source).replace(
-    /\b\d{8}-v\d+(?:-[a-f0-9]{8,12})?\b/g,
-    () => replacement,
-  );
+// Only the runtime declaration and cache keys on asset URLs are generator-owned.
+// In particular, release notes, brand labels and manifest names are fingerprint inputs.
+const ASSET_DECLARATION = /^([ \t]*const\s+ASSET_VERSION\s*=\s*")([^"]+)(?=";)/gm;
+const ASSET_QUERY = /((?:^|["'`(])(?:https?:\/\/[^/\s"'`]+\/og-image\.jpg|(?!\/\/)[\w./-]+\.(?:css|js|png|jpe?g|webp|avif|svg|woff2))\?v=)([\w.-]+)(?=$|["'`)&#])/g;
+
+export function replaceAssetVersionTokens(source, replacement, file = "") {
+  const replace = (match, prefix, version) => VERSION_PATTERN.test(version) ? prefix + replacement : match;
+  const text = String(source);
+  if (file.endsWith(".webmanifest")) {
+    return text.replace(/"src"\s*:\s*"[^"]*"/g, field => field.replace(ASSET_QUERY, replace));
+  }
+  const result = !file || path.basename(file) === "app.js" ? text.replace(ASSET_DECLARATION, replace) : text;
+  return result.replace(ASSET_QUERY, replace);
 }
 
 function listFiles(directory, extensions) {
@@ -60,7 +68,7 @@ export function listFingerprintInputs(rootDir) {
 
 function normalizeAssetBytes(file, bytes) {
   if (!TEXT_ASSET_EXTENSIONS.has(path.extname(file).toLowerCase())) return bytes;
-  return Buffer.from(replaceAssetVersionTokens(bytes.toString("utf8"), "<ASSET_VERSION>"), "utf8");
+  return Buffer.from(replaceAssetVersionTokens(bytes.toString("utf8"), "<ASSET_VERSION>", file), "utf8");
 }
 
 export function computeExpectedAssetVersion(rootDir, assetVersion = readAssetVersion(rootDir)) {

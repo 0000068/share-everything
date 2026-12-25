@@ -2,6 +2,16 @@
 
 All notable changes to this project are tracked here.
 
+## 8.17.0 - 2026-12-25
+
+- Add CSV onboarding, Notion diagnostics, a web rebrand workflow and shared site configuration for fork deployments.
+- Add an RSS feed with automatic discovery and a local Markdown publisher with separate upload/publication approvals, private receipts and optional `SourceId` reconciliation.
+- Protect drafts and receipts across filesystem aliases, recover abandoned locks, preserve rollback errors and reject lossy Markdown and invalid metadata before writing.
+- Restore article UI after temporary SSR failure. Normalize listing URLs, cancel superseded navigation and preloads, and bound bookmark refresh retries across view changes.
+- Correct mobile listing layout, filter hit targets, bookmark keyboard focus, featured-label contrast and read-only task semantics.
+- Limit list requests, unify public article 404 responses, avoid duplicate summary caches and handle SSR template failures and cover timeouts.
+- Fix aliased CLI entry points, asset stamping and rebrand validation. Update locked dependencies and isolate workflow push credentials.
+
 ## 8.16.0 - 2026-12-02
 
 - Preserve public articles during temporary Notion block failures. Keep signed media on the current deployment and canonical metadata on its configured origin.

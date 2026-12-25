@@ -157,17 +157,16 @@
       }
     }
 
+    function cancelPendingFinish() {
+      if (finishFrame != null) window.cancelAnimationFrame(finishFrame);
+      if (hideTimer != null) clearTimeout(hideTimer);
+      finishFrame = null;
+      hideTimer = null;
+    }
+
     function start() {
       const elements = ensureElements();
-      if (finishFrame != null) {
-        window.cancelAnimationFrame?.(finishFrame);
-        finishFrame = null;
-      }
-      if (hideTimer != null) {
-        clearTimeout(hideTimer);
-        hideTimer = null;
-      }
-
+      cancelPendingFinish();
       stopTrickle();
       elements.root.classList.remove("is-complete");
       elements.root.classList.add("is-visible");
@@ -186,10 +185,7 @@
     function finish() {
       const elements = ensureElements();
       stopTrickle();
-      if (finishFrame != null) {
-        window.cancelAnimationFrame?.(finishFrame);
-        finishFrame = null;
-      }
+      cancelPendingFinish();
       elements.root.classList.add("is-visible");
       setProgress(Math.max(currentValue, 0.96));
 

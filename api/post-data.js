@@ -19,6 +19,12 @@ const POST_DATA_CACHE_CONTROL = "public, max-age=0, s-maxage=300, stale-while-re
 const POST_DATA_RATE_LIMIT_PER_MINUTE = readPositiveIntegerEnv("POST_DATA_RATE_LIMIT_PER_MINUTE", 120);
 const postDataRateLimiter = createFixedWindowRateLimiter({ limit: POST_DATA_RATE_LIMIT_PER_MINUTE });
 
+function sendPostNotFound(res) {
+  // Do not reveal which visibility or upstream check failed, even in debug mode.
+  applyPublicErrorHeaders(res);
+  return res.status(404).json({ error: "Post not found" });
+}
+
 module.exports = async function handler(req, res) {
   if (rejectUnsupportedReadMethod(req, res)) {
     return undefined;
@@ -26,15 +32,10 @@ module.exports = async function handler(req, res) {
 
   const routeId = readPublicPostId(req.query?.id);
 
-  if (
-    !routeId
-    || req.query?.id !== routeId
-    || !hasCanonicalRequestSearch(req, [["id", routeId]])
-  ) {
-    res.setHeader("Cache-Control", "no-store");
-    return res.status(routeId ? 400 : 404).json({
-      error: routeId ? "Invalid post query" : "Post not found",
-    });
+  if (!routeId) return sendPostNotFound(res);
+  if (req.query?.id !== routeId || !hasCanonicalRequestSearch(req, [["id", routeId]])) {
+    applyPublicErrorHeaders(res);
+    return res.status(400).json({ error: "Invalid post query" });
   }
 
   const rateLimit = postDataRateLimiter.consume(readClientKey(req));
@@ -51,17 +52,10 @@ module.exports = async function handler(req, res) {
   } catch (error) {
     if (lifecycle.abortKind === "client") return undefined;
     const status = getPublicPostErrorStatus(error);
-    if (status !== 404) {
-      logServerError("Failed to load post data", error);
-    }
-
+    if (status === 404) return sendPostNotFound(res);
+    logServerError("Failed to load post data", error);
     applyPublicErrorHeaders(res, error);
-    return res.status(status).json(
-      serializePublicError(
-        error,
-        status === 404 ? "Post not found" : "Post unavailable",
-      ),
-    );
+    return res.status(status).json(serializePublicError(error, "Post unavailable"));
   } finally {
     lifecycle.dispose();
   }

@@ -1,6 +1,6 @@
 {
   "name": "share-everything",
-  "version": "8.16.0",
+  "version": "8.17.0",
   "packageManager": "npm@11.9.0",
   "type": "commonjs",
   "private": true,
@@ -41,10 +41,10 @@
     "espree": "11.2.0",
     "globals": "17.7.0",
     "postcss": "8.5.28",
-    "postcss-selector-parser": "7.1.6"
+    "postcss-selector-parser": "7.2.1"
   },
   "dependencies": {
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "sharp": "0.35.5"
   }
 }

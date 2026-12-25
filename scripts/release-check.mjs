@@ -28,6 +28,7 @@ function getNpmInvocation(scriptName) {
 const runningChildren = new Set();
 let didRequestChildStop = false;
 let firstFailureResult = null;
+let interruptedExitCode = 0;
 
 function isFailedResult(result) {
   return Boolean(result?.error || result?.signal || result?.status !== 0);
@@ -43,16 +44,19 @@ function safeKillChild(child, signal) {
 
 function stopRunningChildren(signal) {
   for (const child of runningChildren) {
-    if (child.killed || !child.pid) continue;
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
     if (process.platform === "win32") {
       const taskkillPath = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
       try {
         const killer = spawn(taskkillPath, ["/PID", String(child.pid), "/T", "/F"], {
           stdio: "ignore",
           windowsHide: true,
+          timeout: 5_000,
         });
         killer.once("error", () => safeKillChild(child, signal));
-        killer.unref();
+        killer.once("exit", (status) => {
+          if (status !== 0) safeKillChild(child, signal);
+        });
       } catch {
         safeKillChild(child, signal);
       }
@@ -63,6 +67,9 @@ function stopRunningChildren(signal) {
     } catch {
       safeKillChild(child, signal);
     }
+  }
+  if (process.platform !== "win32" && signal !== "SIGKILL") {
+    setTimeout(() => stopRunningChildren("SIGKILL"), 5_000).unref();
   }
 }
 
@@ -112,14 +119,15 @@ function runNpmScript(scriptName, env = {}, onResult = () => {}) {
   });
 }
 
-process.once("SIGINT", () => {
-  stopRunningChildren("SIGINT");
-  process.exit(130);
-});
-process.once("SIGTERM", () => {
-  stopRunningChildren("SIGTERM");
-  process.exit(143);
-});
+// Wait for the child exit handlers and Windows taskkill to settle before exiting.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.once(signal, () => {
+    interruptedExitCode = code;
+    if (didRequestChildStop) return;
+    didRequestChildStop = true;
+    stopRunningChildren(signal);
+  });
+}
 
 console.log("Running release checks in parallel: check, build, audit:dependencies, visual:check (VISUAL_STRICT=1)");
 const results = await Promise.all([
@@ -130,11 +138,15 @@ const results = await Promise.all([
 ]);
 
 const failedResult = firstFailureResult || results.find(isFailedResult);
-if (failedResult) {
+if (interruptedExitCode) {
+  process.exitCode = interruptedExitCode;
+} else if (failedResult) {
   if (failedResult.error) {
     console.error(`${failedResult.scriptName} failed to start:`, failedResult.error);
   } else if (failedResult.signal) {
     console.error(`${failedResult.scriptName} exited from signal ${failedResult.signal}`);
+  } else {
+    console.error(`${failedResult.scriptName} exited with status ${failedResult.status}`);
   }
-  process.exit(failedResult.status || 1);
+  process.exitCode = failedResult.status || 1;
 }

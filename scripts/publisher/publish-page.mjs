@@ -1,5 +1,5 @@
 import { lookupSource, pageIdOf, compactId } from "./notion-write.mjs";
-import { readPublisherState, saveReceipt, withPublicationLock } from "./publisher-state.mjs";
+import { readPublisherState, rethrowAfter, saveReceipt, withPublicationLock } from "./publisher-state.mjs";
 
 async function listChildren(request, id, limit) {
   const blocks = [];
@@ -51,19 +51,23 @@ export async function publishPage({ statePath, manifest, planHash, batches, summ
   return withPublicationLock(statePath, key, async () => {
     const state = await readPublisherState(statePath);
     let record = state.posts[key];
+    if (record && !record.databaseId) throw new Error("Publisher key conflicts with a legacy receipt; reconcile before publishing");
     const remote = await lookupSource(request, databaseId, property, sourceId);
     const remoteId = remote && pageIdOf(remote.id);
-    if (!record && Object.hasOwn(state.posts, sourceId)) {
-      const legacy = state.posts[sourceId];
-      const page = await request("/pages/" + pageIdOf(legacy.pageId));
-      if (!page.parent?.database_id) throw new Error("Cannot establish the database for the legacy receipt");
+    const legacy = Object.hasOwn(state.posts, sourceId) && !state.posts[sourceId].databaseId ? state.posts[sourceId] : null;
+    if (!record && legacy) {
+      const page = await request("/pages/" + legacy.pageId);
+      if (!page.parent?.database_id || (page.id && pageIdOf(page.id) !== legacy.pageId)) throw new Error("Cannot establish the database for the legacy receipt");
       if (compactId(page.parent.database_id) === databaseId) {
         if (legacy.status === "partial-failed" || page.archived || page.in_trash) throw new Error("Reconcile the legacy partial or archived page first");
-        record = { ...legacy, databaseId, status: "completed" };
-        await saveReceipt(statePath, key, record);
+        record = { ...legacy, databaseId, status: "completed", notionUrl: page.url || legacy.notionUrl || "" };
       }
     }
     if (remoteId && record?.pageId && remoteId !== record.pageId) throw new Error("SourceId lookup conflicts with local page ID");
+    // Also finish migrations from older versions that left both copies behind.
+    if (record?.status === "completed" && legacy && !legacy.status && legacy.pageId === record.pageId) {
+      await saveReceipt(statePath, key, record, legacy);
+    }
     if (record?.status === "completed") return { mode: "skipped-already-published", existingRecord: record };
     if (!record && remoteId) return { mode: "skipped-existing-remote", sourceId, pageId: remoteId };
     if (record && record.planHash !== planHash) throw new Error("Pending receipt belongs to a different approved publication");
@@ -76,13 +80,14 @@ export async function publishPage({ statePath, manifest, planHash, batches, summ
     };
     if (record?.status === "creating") {
       if (!remoteId) throw new Error("Uncertain page creation; reconcile SourceId in Notion before retrying. No second create was sent.");
-      await save({ status: "in-progress", pageId: remoteId, nextBatch: 1 });
+      await save({ status: "in-progress", pageId: remoteId, notionUrl: remote.url || "", nextBatch: 1 });
     }
     if (record) {
       const page = await request("/pages/" + record.pageId);
-      if (compactId(page.parent?.database_id) !== databaseId || page.archived || page.in_trash) {
+      if ((page.id && pageIdOf(page.id) !== record.pageId) || compactId(page.parent?.database_id) !== databaseId || page.archived || page.in_trash) {
         throw new Error("Pending page was moved or archived; reconcile the original page");
       }
+      record.notionUrl = page.url || remote?.url || record.notionUrl || "";
       if (batches.length > 1 && !record.pendingAppend) await confirmPagePrefix(request, record, batches, record.nextBatch);
     } else {
       await uploadAssets();
@@ -91,12 +96,13 @@ export async function publishPage({ statePath, manifest, planHash, batches, summ
       try {
         page = await request("/pages", "POST", batches[0]);
       } catch (error) {
-        if (error.committedId) {
-          await save({ status: "in-progress", pageId: pageIdOf(error.committedId), nextBatch: 1 });
-        } else if (definiteRejection(error)) {
-          await saveReceipt(statePath, key, null);
-        }
-        throw error;
+        return rethrowAfter(error, async () => {
+          if (error.committedId) {
+            await save({ status: "in-progress", pageId: pageIdOf(error.committedId), nextBatch: 1 });
+          } else if (definiteRejection(error)) {
+            await saveReceipt(statePath, key, null);
+          }
+        });
       }
       await save({ status: "in-progress", pageId: pageIdOf(page.id), notionUrl: page.url || "", nextBatch: 1 });
     }
@@ -109,16 +115,14 @@ export async function publishPage({ statePath, manifest, planHash, batches, summ
       try {
         await request("/blocks/" + record.pageId + "/children", "PATCH", batches[i]);
       } catch (error) {
-        if (definiteRejection(error)) {
-          await save({ pendingAppend: false });
-          if (error.status !== 429) {
-            // Preserve the existing rollback for a rejected append. Record intent before archiving.
-            await save({ status: "partial-failed" });
-            await request("/pages/" + record.pageId, "PATCH", { archived: true });
-            await save({ status: "archived" });
-          }
-        }
-        throw error;
+        if (!definiteRejection(error)) throw error;
+        return rethrowAfter(error, async () => {
+          if (error.status === 429) return save({ pendingAppend: false });
+          // Record intent in one write so an interruption cannot authorize a second append.
+          await save({ status: "partial-failed", pendingAppend: false });
+          await request("/pages/" + record.pageId, "PATCH", { archived: true });
+          await save({ status: "archived" });
+        });
       }
       await save({ pendingAppend: false, nextBatch: i + 1 });
     }

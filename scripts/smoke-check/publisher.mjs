@@ -16,6 +16,78 @@ import {
 import { buildNotionProperties, parseRetryAfterMs } from "../publisher/notion-write.mjs";
 import { runPublicationWorkflowChecks } from "./publication-workflow.mjs";
 
+function checkMarkdownBoundaries(assert) {
+  const titledImages = [
+    "Before",
+    '![Caption](./img.png "optional title")',
+    "![](<./photo one.png> 'Title as caption')",
+    "![Remote](https://example.test/img.png (Title))",
+  ].join("\n");
+  const blocks = markdownToNotionBlocks(titledImages, { requireHttpsImages: false });
+  assert.equal(blocks[0].type, "paragraph");
+  assert.deepEqual(collectImageRefs("", blocks), ["./img.png", "./photo one.png", "https://example.test/img.png"]);
+  assert.equal(blocks[1].image.caption[0].text.content, "Caption");
+  assert.equal(blocks[2].image.caption[0].text.content, "Title as caption");
+  assert.deepEqual(findInlineImages(titledImages), []);
+
+  const fenced = ["~~~~ js", "```", "~~~", 'text ![ignored](./x.png "example")', "![ignored](./y.png)", "~~~~~", "After"].join("\n");
+  const [code, paragraph] = markdownToNotionBlocks(fenced);
+  assert.equal(code.code.language, "javascript");
+  assert.match(code.code.rich_text[0].text.content, /ignored/);
+  assert.equal(paragraph.paragraph.rich_text[0].text.content, "After");
+  assert.deepEqual(findInlineImages(fenced + '\ntext ![inline](./real.png "title")'), [{ line: 8, target: "./real.png" }]);
+  assert.equal(estimateReadTime(`~~~\n${"word ".repeat(500)}\n~~~`), "1 分钟");
+
+  for (const nested of ["- outer\n  - inner", "1. outer\n\n   - [ ] inner", "- [x] outer\n\t1. inner"]) {
+    assert.throws(() => markdownToNotionBlocks(nested), /Nested lists/, "must never silently flatten nested items");
+  }
+  const siblings = parseFrontmatter("---\ntitle: Flat\n---\n\n  - one\n  - two");
+  assert.equal(markdownToNotionBlocks(siblings.body).length, 2);
+
+  const table = markdownToNotionBlocks([
+    "| A\\|B | C |", "| --- | --- |", "| ab\\|cd | last |", "| `x|y` | `x\\|y` |",
+    "``a`|b`` | final\\|", "a\\\\| b",
+  ].join("\n"))[0].table;
+  assert.deepEqual(table.children.map(row => row.table_row.cells.map(cell => cell[0].text.content)), [
+    ["A|B", "C"], ["ab|cd", "last"], ["x|y", "x|y"], ["a`|b", "final|"], ["a\\", "b"],
+  ]);
+  assert.equal(table.children[2].table_row.cells[0][0].annotations.code, true);
+  assert.throws(() => markdownToNotionBlocks("a|b\n---|---\n1|2|3"), /more cells than the header/);
+
+  for (const malformed of ["$$a=b\n\nnext paragraph", "$$\nx", "$$$$", "$$a$$ trailing\n\nnext", "$$\nx\n$$ trailing", "$$x$$ and $$y$$"]) {
+    assert.throws(() => markdownToNotionBlocks(malformed), /display equation/, "malformed equations must not capture prose");
+  }
+  const math = markdownToNotionBlocks("$$x$$\n$$a\n+b$$\nAfter");
+  assert.equal(math[0].equation.expression, "x");
+  assert.equal(math[1].equation.expression, "a\n+b");
+  assert.equal(math[2].paragraph.rich_text[0].text.content, "After");
+  assert.equal(markdownToNotionBlocks("$$x=\\$$$")[0].equation.expression, "x=\\$");
+  assert.equal(parseInlineRichText("Before $$x$$ after")[0].text.content, "Before $$x$$ after");
+}
+
+function checkMetadataBoundaries(assert, columns) {
+  const build = meta => buildNotionProperties({ title: "T", ...meta }, "", columns);
+  for (const date of ["2026-02-31", "2100-02-29", "2025-04-31T12:00Z", "2024-01-01T24:00Z", "2026-01-01T09:60Z", "2026-12-31T12:34+24:00"]) {
+    assert.throws(() => build({ date }), /Invalid frontmatter 'date'/, date);
+  }
+  for (const date of ["2000-02-29", "2024-02-29T23:59:59.123Z", "2024-03-01T00:10+08:00"]) {
+    assert.equal(build({ date }).Date.date.start, date, "validate the local calendar day, not its UTC equivalent");
+  }
+  const limit = "文".repeat(100);
+  assert.equal(build({ category: limit, tags: [limit] }).Tags.multi_select[0].name, limit);
+  assert.throws(() => build({ category: limit + "x" }), /option names/);
+  assert.throws(() => build({ tags: ["ok", limit + "x"] }), /option names/);
+  assert.throws(() => build({ tags: [" "] }), /option names/);
+
+  const overrides = { NOTION_CATEGORY_PROPERTY_NAMES: "Missing, Topic", NOTION_TAGS_PROPERTY_NAME: "Labels" };
+  const custom = buildNotionProperties({ title: "T", category: "C", tags: ["A"] }, "", {
+    ...columns, Topic: { type: "select" }, Labels: { type: "multi_select" },
+  }, [], undefined, overrides);
+  assert.equal(custom.Topic.select.name, "C");
+  assert.deepEqual(custom.Labels.multi_select, [{ name: "A" }]);
+  assert.equal(build({ category: "Default" }).Category.select.name, "Default", "per-run overrides must not leak");
+}
+
 export async function runPublisherChecks({ assert }) {
   const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-publisher-"));
   try {
@@ -149,6 +221,7 @@ export async function runPublisherChecks({ assert }) {
     assert.ok(longRich.every((t) => t.text.content.length <= 1900), "every Notion rich_text chunk must stay within limit");
 
     // 4. Local image extraction, inline-image detection, fenced info-strings & nested fences
+    checkMarkdownBoundaries(assert);
     const sampleBody = [
       "# Main Heading",
       "#### Clamped H4",
@@ -260,6 +333,7 @@ export async function runPublisherChecks({ assert }) {
       Date: { type: "date" },
       ReadTime: { type: "rich_text" },
     };
+    checkMetadataBoundaries(assert, mockDbProps);
     const notionProps = buildNotionProperties(
       {
         title: "测试文章",

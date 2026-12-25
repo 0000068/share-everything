@@ -14,7 +14,8 @@ function renderPostContent(postOrBlocks, { baseOrigin } = {}) {
       ? postOrBlocks.content
       : [];
 
-  return renderBlocks(content, { baseOrigin });
+  // Keep relative URLs on the current deployment, even when SEO uses a custom domain.
+  return renderBlocks(content, { baseOrigin, siteOrigin: baseOrigin || getSiteOrigin() });
 }
 
 function buildPostPath(pageId) {

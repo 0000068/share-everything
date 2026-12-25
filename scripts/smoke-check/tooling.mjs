@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import { runNamedCleanupTasks } from "../lib/cleanup-tasks.mjs";
 import { replaceVisualBaselines } from "../lib/visual-baseline-store.mjs";
 import {
   computeExpectedAssetVersion,
+  readAssetVersion,
   replaceAssetVersionTokens,
 } from "../lib/asset-fingerprint.mjs";
 import { buildMobileFallbacks } from "../build-mobile-fallbacks.mjs";
@@ -16,7 +18,54 @@ function toObject(entries) {
   return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
 }
 
+function checkLinkedBuild(assert) {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "share-linked-build-"));
+  const site = path.join(temp, "site");
+  const alias = path.join(temp, "linked site");
+  const file = name => path.join(site, name);
+  const read = name => fs.readFileSync(file(name), "utf8");
+  const run = (script, ...args) => execFileSync(process.execPath, [path.join(alias, "scripts", script), ...args], {
+    cwd: alias, env: { ...process.env, SITE_URL: "    " }, encoding: "utf8", stdio: "pipe", timeout: 20_000,
+  });
+  try {
+    for (const name of [
+      "index.html", "blog.html", "post.html", "manifest.webmanifest", "favicon.png", "og-image.jpg",
+      "assets", "css", "js", "server", "api/rss.js", "scripts/lib", "scripts/build-static.mjs",
+      "scripts/build-mobile-fallbacks.mjs", "scripts/rebrand-site.mjs", "scripts/inject-site-meta.mjs",
+      "scripts/stamp-asset-version.mjs", "scripts/smoke-check/rss.mjs", "scripts/smoke-check/harness.mjs",
+    ]) fs.cpSync(name, file(name), { recursive: true });
+    fs.symlinkSync(path.resolve("node_modules"), file("node_modules"), "junction");
+    fs.symlinkSync(site, alias, "junction");
+    const title = "/assets/icon-192.png?v=20260101-v1";
+    fs.writeFileSync(file("site.config.json"), JSON.stringify({
+      siteName: "Old", siteUrl: "https://linked.example.invalid",
+      categoryNavigation: { featured: { name: "Old", label: "A & B" }, order: ["Old"] },
+    }));
+    fs.writeFileSync(file("css/style.css"), "@media (hover: none) and (pointer: coarse) { a { color: red; } }\n");
+    assert.throws(() => run("build-mobile-fallbacks.mjs", "--check"), /fallbacks are out of sync/);
+    assert.match(run("smoke-check/rss.mjs"), /RSS smoke passed/);
+    assert.throws(() => run("rebrand-site.mjs", "--name", "--dry-run"), /requires a value/);
+    assert.equal(JSON.parse(read("site.config.json")).siteName, "Old");
+    run("rebrand-site.mjs", "--name", title, "--featured", "收藏");
+    assert.match(run("stamp-asset-version.mjs"), /already current/);
+    fs.mkdirSync(file("dist"));
+    fs.writeFileSync(file("dist/index.html"), "stale");
+    assert.match(run("build-static.mjs"), /Built \d+ public files/);
+    run("inject-site-meta.mjs", "--deploy", "--check");
+    const index = read("dist/index.html");
+    assert.ok(index.includes('href="https://linked.example.invalid/"'));
+    assert.ok(index.includes(`<title>${title}</title>`));
+    assert.ok(index.includes(`href="/assets/icon-192.png?v=${readAssetVersion(site)}"`));
+    assert.ok(index.includes('aria-label="A &amp; B"') && index.includes(">A &amp; B</span>"));
+    assert.ok(index.includes(`category=${encodeURIComponent("收藏")}&amp;view=category`));
+    assert.equal(JSON.parse(read("dist/manifest.webmanifest")).name, title);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
 export async function runToolingChecks({ assert }) {
+  checkLinkedBuild(assert);
   const cleanupCalls = [];
   await assert.rejects(
     runNamedCleanupTasks([
@@ -163,7 +212,6 @@ export async function runToolingChecks({ assert }) {
       .replace(/<meta name="mobile-web-app-capable"[^>]*>\s*/i, "")
       .replace(/<meta name="apple-mobile-web-app-capable"[^>]*>\s*/i, "");
     fs.writeFileSync(path.join(metaFixtureRoot, "blog.html"), strippedBlog);
-    const { execFileSync } = await import("node:child_process");
     execFileSync(process.execPath, [path.resolve("scripts/inject-site-meta.mjs")], {
       cwd: metaFixtureRoot,
       stdio: "pipe",
@@ -193,12 +241,16 @@ export async function runToolingChecks({ assert }) {
   const recoveredAssetVersion = "20260717-v86-33333333cccc";
   assert.equal(
     replaceAssetVersionTokens(
-      `old=${oldAssetVersion}; current=${currentAssetVersion}`,
+      `import "./old.js?v=${oldAssetVersion}";\nconst ASSET_VERSION = "${currentAssetVersion}";`,
       recoveredAssetVersion,
     ),
-    `old=${recoveredAssetVersion}; current=${recoveredAssetVersion}`,
+    `import "./old.js?v=${recoveredAssetVersion}";\nconst ASSET_VERSION = "${recoveredAssetVersion}";`,
     "asset stamping should converge mixed old/new keys after a partially failed prior write",
   );
+
+  const prose = `Release ${oldAssetVersion}: <p>${currentAssetVersion}</p> "/blog.html?v=${oldAssetVersion}"`
+    + ` "//cdn.example.invalid/foo.js?v=${oldAssetVersion}" "https://cdn.example.invalid/foo.js?v=${oldAssetVersion}"`;
+  assert.equal(replaceAssetVersionTokens(prose, recoveredAssetVersion), prose);
 
   const fingerprintFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-fingerprint-"));
   try {
@@ -233,6 +285,9 @@ export async function runToolingChecks({ assert }) {
       unifiedKeyFingerprint,
       "asset hashing should normalize every valid runtime key so partial writes do not perturb the next fingerprint",
     );
+    fs.writeFileSync(path.join(fingerprintFixtureRoot, "manifest.webmanifest"), `{"start_url":"/?v=${oldAssetVersion}"}\n`);
+    assert.notEqual(computeExpectedAssetVersion(fingerprintFixtureRoot), unifiedKeyFingerprint,
+      "non-asset version-like text must still affect the content hash");
   } finally {
     fs.rmSync(fingerprintFixtureRoot, { recursive: true, force: true });
   }

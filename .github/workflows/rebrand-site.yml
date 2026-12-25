@@ -35,6 +35,20 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      - name: Validate rebrand target and required inputs
+        env:
+          SITE_NAME: ${{ inputs.site_name }}
+          SITE_URL: ${{ inputs.site_url }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != branch ]] || ! git check-ref-format --branch "$GITHUB_REF_NAME" >/dev/null; then
+            echo "::error::Run Rebrand Site on a branch, not a tag. A pull request needs a valid base branch."
+            exit 1
+          fi
+          if [[ ! "$SITE_NAME" =~ [^[:space:]] || ! "$SITE_URL" =~ [^[:space:]] ]]; then
+            echo "::error::Both site_name and site_url must be non-blank."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -79,18 +93,19 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
 
           BRANCH_NAME="rebrand/site-config-$RUN_ID"
           git checkout -b "$BRANCH_NAME"
           git add site.config.json index.html blog.html post.html manifest.webmanifest js css assets
           git commit -m "chore(rebrand): update site branding and sync assets"
-          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push -u origin "$BRANCH_NAME"
+          # Use gh as a one-command credential helper. No derived token in argv or Git config.
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' push -u origin "$BRANCH_NAME"
           if ! gh pr create \
             --base "$TARGET_BRANCH" \
             --head "$BRANCH_NAME" \
             --title "chore(rebrand): update site branding and sync assets" \
             --body 'Automated rebrand generated via the **Rebrand Site** GitHub Action (`site.config.json` updated, static metadata & asset fingerprints synced, `npm run check` and `npm run build` passed).'; then
-            echo "::warning::Branch $BRANCH_NAME was pushed, but automatic PR creation is disabled in repository Settings → Actions → General."
-            echo "Open PR manually: https://github.com/$REPO_SLUG/compare/$TARGET_BRANCH...$BRANCH_NAME?expand=1"
+            echo "::warning::Branch $BRANCH_NAME was pushed, but gh pr create failed. Check the error above, base branch, and Actions PR permissions."
+            BASE_PATH=$(node -p 'encodeURIComponent(process.env.TARGET_BRANCH)')
+            echo "Open PR manually: https://github.com/$REPO_SLUG/compare/$BASE_PATH...$BRANCH_NAME?expand=1"
           fi

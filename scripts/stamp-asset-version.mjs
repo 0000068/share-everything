@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findElements, parseHtml } from "./lib/html-rewriter.mjs";
 import {
   computeExpectedAssetVersion,
   readAssetVersion,
@@ -34,6 +35,23 @@ function listTextFiles(directory, extension) {
   });
 }
 
+function stampHtml(source) {
+  // Visit only actual URL attributes; even a URL-shaped title or tooltip is user content.
+  const elements = findElements(parseHtml(source), (node, get) => (
+    ["script", "img", "link"].includes(node.tagName) || (node.tagName === "meta" && get(node, "property") === "og:image")
+  ));
+  const attributes = elements.map(node => {
+    const name = node.tagName === "meta" ? "content" : node.tagName === "link" ? "href" : "src";
+    return node.sourceCodeLocation?.attrs?.[name];
+  }).filter(Boolean).sort((a, b) => b.startOffset - a.startOffset);
+  for (const { startOffset, endOffset } of attributes) {
+    const attr = source.slice(startOffset, endOffset);
+    const stamped = replaceAssetVersionTokens(attr, expectedVersion);
+    if (stamped !== attr) source = source.slice(0, startOffset) + stamped + source.slice(endOffset);
+  }
+  return source;
+}
+
 const targetFiles = [
   path.join(rootDir, "index.html"),
   path.join(rootDir, "blog.html"),
@@ -47,7 +65,7 @@ const targetFiles = [
 const changedFiles = [];
 for (const file of targetFiles) {
   const source = fs.readFileSync(file, "utf8");
-  const nextSource = replaceAssetVersionTokens(source, expectedVersion);
+  const nextSource = file.endsWith(".html") ? stampHtml(source) : replaceAssetVersionTokens(source, expectedVersion, file);
   if (nextSource === source) continue;
   await writeTextWithRetry(file, nextSource);
   changedFiles.push(path.relative(rootDir, file).replace(/\\/g, "/"));

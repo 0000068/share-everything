@@ -403,21 +403,6 @@ body.has-cursor-glow .cursor-glow {
   height: 16px;
 }
 
-.action-btn-bookmark {
-  display: none;
-}
-
-.action-btn-bookmark.bookmarked {
-  color: var(--accent-bookmark);
-  border-color: rgba(255, 171, 0, 0.26);
-  background: var(--accent-bookmark-bg);
-}
-
-.action-btn-bookmark.bookmarked svg {
-  fill: var(--accent-bookmark);
-  stroke: var(--accent-bookmark);
-}
-
 /* ===== Hero Section ===== */
 .hero-section {
   display: flex;
@@ -698,7 +683,7 @@ body.has-cursor-glow .cursor-glow {
 
   .ambient-background {
     background-color: #0b1021;
-    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261202-v816-46b08e723011");
+    background-image: url("/assets/mobile-home-starry-bg.svg?v=20261225-v817-4571ee9b3436");
     background-position: center top;
     background-repeat: no-repeat;
     background-size: cover;
@@ -908,7 +893,6 @@ body.has-cursor-glow .cursor-glow {
     padding-bottom: 100px;
   }
 
-  .page-container,
   .post-container {
     padding: 96px 16px 92px;
   }
@@ -920,11 +904,6 @@ body.has-cursor-glow .cursor-glow {
   body[data-page="blog"] .page-header {
     margin-bottom: 14px;
   }
-
-  .page-title {
-    font-size: clamp(1.55rem, 6.4vw, 2.15rem);
-  }
-
 
   .empty-state {
     padding: 64px 20px;
@@ -1009,7 +988,6 @@ body.has-cursor-glow .cursor-glow {
     height: 14px;
   }
 
-  .page-container,
   .post-container {
     padding-left: 16px;
     padding-right: 16px;

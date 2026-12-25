@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./lib/is-main.mjs";
 import postcss from "postcss";
 import selectorParser from "postcss-selector-parser";
 
@@ -243,7 +244,6 @@ async function main() {
   }
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : "";
-if (import.meta.url === invokedPath) {
+if (isMain(import.meta)) {
   await main();
 }

@@ -47,7 +47,7 @@
     }
 
     function executeSearch() {
-      const query = searchInput.value.trim().slice(0, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
+      const query = siteUtils.normalizeListingQuery(searchInput.value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
       if (searchInput.value !== query) {
         searchInput.value = query;
       }

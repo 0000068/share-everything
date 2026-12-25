@@ -51,10 +51,9 @@ const COVER_IMAGE_MAX_CONCURRENT_REQUESTS = readPositiveIntegerEnv(
   "COVER_IMAGE_MAX_CONCURRENT_REQUESTS",
   3,
 );
-const COVER_IMAGE_MAX_QUEUED_REQUESTS = readPositiveIntegerEnv(
-  "COVER_IMAGE_MAX_QUEUED_REQUESTS",
-  16,
-);
+const COVER_IMAGE_MAX_QUEUED_REQUESTS = process.env.COVER_IMAGE_MAX_QUEUED_REQUESTS?.trim() === "0"
+  ? 0
+  : readPositiveIntegerEnv("COVER_IMAGE_MAX_QUEUED_REQUESTS", 16);
 const COVER_IMAGE_FORMATS = Object.freeze({
   avif: {
     contentType: "image/avif",
@@ -257,9 +256,16 @@ async function handler(req, res) {
     } catch (error) {
       if (lifecycle.signal.aborted) throw lifecycle.signal.reason;
       if (error?.name === "AbortError") throw error;
+      // Sharp's native progress callback can time out before the JS timer fires.
+      if (error?.name === "TimeoutError" || error?.code === "ETIMEDOUT"
+        || /^timeout: \d+% complete\s*$/m.test(error?.message)) {
+        throw createImageProxyError("Image optimization timed out", 504, error);
+      }
       throw createImageProxyError("Image could not be optimized", 415, error);
     }
 
+    // HEAD reports the actual GET length. Magic bytes or metadata alone would
+    // incorrectly accept truncated inputs that fail during decoding.
     applyCoverSuccessHeaders(res, outputFormat, {
       contentLength: optimizedBody.byteLength,
     });

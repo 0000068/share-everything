@@ -28,7 +28,7 @@
   const BOOKMARK_CATEGORY = Symbol("bookmarks");
 
   function categoryKey(name, view) {
-    if (view === "category") return name;
+    if (view === "category" && name) return name;
     if (view === "bookmarks" || name === LISTING_CONTENT.BOOKMARK_CATEGORY) return BOOKMARK_CATEGORY;
     if (view === "all" || !name || name === LISTING_CONTENT.ALL_CATEGORY) return ALL_CATEGORY;
     return name;
@@ -52,30 +52,10 @@
   const COVER_IMAGE_SIZES = "(max-width: 768px) 50vw, (max-width: 900px) 100vw, (max-width: 1200px) 50vw, 400px";
   const PUBLIC_CATEGORY_QUERY_MAX_LENGTH = 128;
   const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 256;
-  const PUBLIC_POSTS_MAX_PAGE = 10_000;
-  const BOOKMARK_METADATA_RETRY_BASE_MS = 5_000;
-  const BOOKMARK_METADATA_RETRY_MAX_MS = 60_000;
-  const BOOKMARK_METADATA_RETRY_MAX_EXPONENT = Math.ceil(
-    Math.log2(BOOKMARK_METADATA_RETRY_MAX_MS / BOOKMARK_METADATA_RETRY_BASE_MS),
-  );
-
-  function normalizeBoundedListingQuery(value, maxLength) {
-    const safeMax = Number.isSafeInteger(Number(maxLength)) && Number(maxLength) > 0 ? Number(maxLength) : 0;
-    return safeMax > 0 && typeof value === "string" ? value.trim().slice(0, safeMax) : "";
-  }
-
-  const normalizeListingCategory = (value) => normalizeBoundedListingQuery(value, PUBLIC_CATEGORY_QUERY_MAX_LENGTH);
-  const normalizeListingSearch = (value) => normalizeBoundedListingQuery(value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
-
-  function normalizeListingPage(value, fallback = 1) {
-    const safeFallback = Number.isSafeInteger(Number(fallback)) && Number(fallback) > 0
-      ? Math.min(Number(fallback), PUBLIC_POSTS_MAX_PAGE)
-      : 1;
-    const rawValue = String(value ?? "").trim();
-    if (!/^\d+$/.test(rawValue)) return safeFallback;
-    const parsed = Number(rawValue);
-    return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= PUBLIC_POSTS_MAX_PAGE ? parsed : safeFallback;
-  }
+  const BOOKMARK_METADATA_RETRY_DELAYS = [5_000, 10_000, 20_000, 40_000, 60_000];
+  const normalizeListingCategory = (value) => window.SiteUtils.normalizeListingQuery(value, PUBLIC_CATEGORY_QUERY_MAX_LENGTH);
+  const normalizeListingSearch = (value) => window.SiteUtils.normalizeListingQuery(value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
+  const normalizeListingPage = window.SiteUtils.normalizePageNumber;
 
   function buildBookmarkPageData({ bookmarkManager, search, page, pageSize, onBeforeRead } = {}) {
     onBeforeRead?.();
@@ -148,7 +128,7 @@
     let revealFrame = null;
     let cleanupCardReveal = null;
     let statusAnnouncementHandle = null;
-    let metadataHydrationTask = null;
+    let metadataHydrationController = null;
     let metadataHydrationRetryTimer = null;
     let metadataHydrationRetryAttempt = 0;
     let shouldRetryHydrationImmediately = false;
@@ -157,7 +137,6 @@
     let isHandlingBookmarkToggle = false;
     let activeRenderController = null;
     let didNormalizeRoute = false;
-    let hashChangeHandler = null;
     const preloadedCoverImages = new Set();
     const preloadedCoverLinks = new Set();
     let categories = hasRemoteSource ? notionApi.getCategories() : BOOKMARK_ONLY_CATEGORIES;
@@ -169,7 +148,7 @@
     const rawPage = params.get("page");
     const bookmarkHashState = parseBookmarkListingHash(window.location.hash);
 
-    if (rawCategory !== null) {
+    if (rawCategory !== null || params.has("view")) {
       currentCategory = readCategory(params) || defaultCategory;
       if (currentCategory !== rawCategory || currentCategory === defaultCategory) {
         didNormalizeRoute = true;
@@ -183,7 +162,7 @@
     }
     if (rawPage !== null) {
       currentPage = normalizeListingPage(rawPage, 1);
-      if (String(currentPage) !== rawPage.trim() || currentPage === 1) {
+      if (String(currentPage) !== rawPage || currentPage === 1) {
         didNormalizeRoute = true;
       }
     }
@@ -192,9 +171,7 @@
       currentSearch = normalizeListingSearch(bookmarkHashState.search);
       currentPage = normalizeListingPage(bookmarkHashState.page, 1);
       if (
-        rawCategory !== null ||
-        rawSearch !== null ||
-        rawPage !== null ||
+        window.location.search ||
         (window.location.hash || "") !== bookmarkHashState.normalizedHash
       ) {
         didNormalizeRoute = true;
@@ -317,11 +294,11 @@
       }
     }
 
-    function readListingStateFromUrl(url) {
+    function readListingStateFromUrl(url, allowFragment = false) {
       const targetUrl = new URL(url, window.location.href);
       const bookmarkState = parseBookmarkListingHash(targetUrl.hash);
       if (bookmarkState.active) return { category: BOOKMARK_CATEGORY, search: bookmarkState.search, page: bookmarkState.page };
-      if (targetUrl.hash) return null;
+      if (targetUrl.hash && !allowFragment) return null;
       return {
         category: readCategory(targetUrl.searchParams),
         search: normalizeListingSearch(targetUrl.searchParams.get("search") || ""),
@@ -343,7 +320,7 @@
       currentSearch = nextSearch;
       currentPage = nextPage;
       searchInput.value = currentSearch;
-      syncListingUrl(historyMode);
+      if (historyMode) syncListingUrl(historyMode);
       updatePageUI();
       renderFilters();
       if (!didChange) return false;
@@ -372,11 +349,16 @@
       shouldRetryHydrationImmediately = false;
     }
 
+    function cancelBookmarkMetadataHydration() {
+      metadataHydrationController?.abort();
+      metadataHydrationController = null;
+      resetBookmarkMetadataHydrationRetry();
+    }
+
     function scheduleBookmarkMetadataHydrationRetry() {
-      if (isDisposed || !isBookmarkView() || metadataHydrationTask || metadataHydrationRetryTimer !== null) return;
-      if (!hasBookmarkMetadataNeedingHydration()) { resetBookmarkMetadataHydrationRetry(); return; }
-      const delay = Math.min(BOOKMARK_METADATA_RETRY_BASE_MS * (2 ** metadataHydrationRetryAttempt), BOOKMARK_METADATA_RETRY_MAX_MS);
-      metadataHydrationRetryAttempt = Math.min(metadataHydrationRetryAttempt + 1, BOOKMARK_METADATA_RETRY_MAX_EXPONENT);
+      const delay = BOOKMARK_METADATA_RETRY_DELAYS[metadataHydrationRetryAttempt];
+      if (delay === undefined) return;
+      metadataHydrationRetryAttempt++;
       metadataHydrationRetryTimer = window.setTimeout(() => {
         metadataHydrationRetryTimer = null;
         scheduleBookmarkMetadataHydration();
@@ -390,20 +372,22 @@
         metadataHydrationRetryAttempt = 0;
       } else if (metadataHydrationRetryTimer !== null) return;
 
-      if (metadataHydrationTask) {
+      if (metadataHydrationController) {
         if (resetRetryDelay) shouldRetryHydrationImmediately = true;
         return;
       }
       if (typeof bookmarkManager.hydrateMissingMetadata !== "function") return;
       if (!hasBookmarkMetadataNeedingHydration()) { resetBookmarkMetadataHydrationRetry(); return; }
 
-      metadataHydrationTask = Promise.resolve()
-        .then(() => bookmarkManager.hydrateMissingMetadata())
-        .then((didHydrate) => { if (didHydrate && !isDisposed && isBookmarkView()) renderPosts(); })
+      metadataHydrationController = new AbortController();
+      const { signal } = metadataHydrationController;
+      Promise.resolve()
+        .then(() => !signal.aborted && bookmarkManager.hydrateMissingMetadata({ signal }))
+        .then((didHydrate) => { if (didHydrate && !signal.aborted) renderPosts(); })
         .catch(() => {})
         .finally(() => {
-          metadataHydrationTask = null;
-          if (isDisposed || !isBookmarkView()) { shouldRetryHydrationImmediately = false; return; }
+          if (signal.aborted) return;
+          metadataHydrationController = null;
           if (!hasBookmarkMetadataNeedingHydration()) { resetBookmarkMetadataHydrationRetry(); return; }
           if (shouldRetryHydrationImmediately) {
             shouldRetryHydrationImmediately = false;
@@ -583,7 +567,7 @@
           : currentCategory === ALL_CATEGORY
             ? "探索所有文章，按分类浏览，搜索你感兴趣的内容。"
             : `浏览「${currentCategory}」分类下的文章`;
-      const seoUrl = isLocalBookmarkView ? "/blog.html" : window.location.href;
+      const seoUrl = isLocalBookmarkView ? "/blog.html" : new URL(buildListingUrl(), window.location.origin).href;
       const seoRobots = isLocalBookmarkView ? "noindex, nofollow" : null;
       if (typeof window.updateSeoMeta === "function") {
         window.updateSeoMeta({ title, description, url: seoUrl, canonicalUrl: seoUrl, robots: seoRobots });
@@ -600,7 +584,7 @@
     }
 
     function normalizeCategoryNavItem(category) {
-      const name = typeof category?.name === "string" ? category.name.trim() : "";
+      const name = normalizeListingCategory(category?.name);
       if (!name) return null;
       return {
         ...category,
@@ -671,6 +655,7 @@
     }
 
     function syncListingUrl(historyMode = HISTORY_MODE_REPLACE) {
+      if (historyMode === HISTORY_MODE_PUSH) window.SPARouter?.cancelPendingNavigation?.();
       const nextUrl = buildListingUrl();
       const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (nextUrl !== currentUrl) {
@@ -863,9 +848,7 @@
 
     async function renderPosts({ didRetryOutOfRange = false } = {}) {
       if (isDisposed) return;
-      if (!isBookmarkView()) {
-        resetBookmarkMetadataHydrationRetry();
-      }
+      if (!isBookmarkView()) cancelBookmarkMetadataHydration();
       activeRenderController?.abort();
       const renderController = new AbortController();
       activeRenderController = renderController;
@@ -973,7 +956,7 @@
 
       commitPendingSearch();
       clearBookmarkRemovalTimer();
-      currentCategory = categoryKey(button.dataset.category, button.dataset.view);
+      currentCategory = categoryKey(normalizeListingCategory(button.dataset.category), button.dataset.view);
       currentPage = 1;
       syncListingUrl(HISTORY_MODE_PUSH);
       updatePageUI();
@@ -1041,7 +1024,7 @@
       let nowBookmarked;
       isHandlingBookmarkToggle = true;
       try {
-        nowBookmarked = bookmarkManager.toggleById(postId);
+        nowBookmarked = bookmarkManager.toggleById(postId, button.getAttribute("aria-pressed") === "true");
       } finally {
         isHandlingBookmarkToggle = false;
       }
@@ -1120,36 +1103,16 @@
       renderPosts();
     }
 
-    function bindBookmarkHashNavigation() {
-      hashChangeHandler = () => {
-        if (window.location.pathname !== "/blog.html") return;
-        clearTimeout(searchDebounce);
-        searchDebounce = null;
-        clearBookmarkRemovalTimer();
-        const next = parseBookmarkListingHash(window.location.hash);
-        if (next.active) {
-          const nextSearch = normalizeListingSearch(next.search);
-          const nextPage = normalizeListingPage(next.page, 1);
-          const didChange = currentCategory !== BOOKMARK_CATEGORY || currentSearch !== nextSearch || currentPage !== nextPage;
-          currentCategory = BOOKMARK_CATEGORY;
-          currentSearch = nextSearch;
-          currentPage = nextPage;
-          if ((window.location.hash || "") !== next.normalizedHash) syncListingUrl(HISTORY_MODE_REPLACE);
-          if (!didChange) return;
-        } else {
-          if (!isBookmarkView()) return;
-          if (!hasRemoteSource) { syncListingUrl(HISTORY_MODE_REPLACE); return; }
-          const restored = readListingStateFromUrl(window.location.href);
-          currentCategory = restored?.category || ALL_CATEGORY;
-          currentSearch = restored?.search || "";
-          currentPage = restored?.page || 1;
-        }
-        searchInput.value = currentSearch;
-        updatePageUI();
-        renderFilters();
-        renderPosts();
-      };
-      window.addEventListener("hashchange", hashChangeHandler);
+    function handleHashChange(event) {
+      if (window.location.pathname !== "/blog.html" || (event?.newURL && event.newURL !== window.location.href)) return;
+      const next = readListingStateFromUrl(window.location.href, true);
+      if (next.category !== BOOKMARK_CATEGORY) {
+        if (!isBookmarkView()) return;
+        if (!hasRemoteSource) { syncListingUrl(); return; }
+      }
+      // Normalize mixed query/bookmark URLs, but preserve unrelated page anchors.
+      const preserveAnchor = next.category !== BOOKMARK_CATEGORY && window.location.hash;
+      applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE);
     }
 
     if (didNormalizeRoute) {
@@ -1172,7 +1135,7 @@
     topActionsEl?.addEventListener("click", handleTopActionsClick);
     window.addEventListener?.("bookmarks:updated", handleBookmarksUpdated);
     window.addEventListener?.("online", handleOnline);
-    bindBookmarkHashNavigation();
+    window.addEventListener("hashchange", handleHashChange);
 
     renderPosts();
 
@@ -1184,7 +1147,7 @@
       clearTimeout(searchDebounce);
       searchDebounce = null;
       clearBookmarkRemovalTimer();
-      resetBookmarkMetadataHydrationRetry();
+      cancelBookmarkMetadataHydration();
       filtersEl.removeEventListener("click", handleFilterClick);
       searchInput.removeEventListener("input", handleSearchInput);
       paginationEl.removeEventListener("click", handlePaginationClick);
@@ -1195,10 +1158,7 @@
       topActionsEl?.removeEventListener("click", handleTopActionsClick);
       window.removeEventListener?.("bookmarks:updated", handleBookmarksUpdated);
       window.removeEventListener?.("online", handleOnline);
-      if (hashChangeHandler) {
-        window.removeEventListener("hashchange", hashChangeHandler);
-        hashChangeHandler = null;
-      }
+      window.removeEventListener("hashchange", handleHashChange);
       cleanupPreloadedCoverLinks();
       clearStatusAnnouncement();
       setGridBusy(false);

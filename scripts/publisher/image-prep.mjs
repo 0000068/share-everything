@@ -1,8 +1,9 @@
-import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { isMain } from "../lib/is-main.mjs";
+import { sha256, withCleanup } from "./publisher-state.mjs";
 import { loadDotEnvFile } from "../lib/dotenv.mjs";
 
 const rootDir = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -22,6 +23,27 @@ function normalizePublicOrigin(rawOrigin) {
     throw new Error(`R2_PUBLIC_ORIGIN must use https: (got ${parsed.protocol})`);
   }
   return parsed.origin;
+}
+
+// Install complete bytes exclusively. A cached object may be reused, never
+// truncated through a symlink or hard link, even by the standalone image CLI.
+async function installWebp(target, bytes) {
+  const dir = path.dirname(target);
+  await fs.mkdir(dir, { recursive: true });
+  const stage = await fs.mkdtemp(path.join(dir, ".prepare-"));
+  await withCleanup(async () => {
+    const temp = path.join(stage, "image.webp");
+    await fs.writeFile(temp, bytes, { flag: "wx" });
+    try {
+      await fs.link(temp, target);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || stat.size !== bytes.length || !bytes.equals(await fs.readFile(target))) {
+        throw new Error("Refusing to overwrite a different prepared image: " + target, { cause: error });
+      }
+    }
+  }, () => fs.rm(stage, { recursive: true, force: true }));
 }
 
 export async function prepareWebpImage(inputPath, {
@@ -59,13 +81,11 @@ export async function prepareWebpImage(inputPath, {
     })
     .toBuffer({ resolveWithObject: true });
 
-  const sha256 = crypto.createHash("sha256").update(outputBuffer).digest("hex");
-  const objectKey = `${R2_KEY_PREFIX}/${sha256}.webp`;
-  const localWebpPath = path.join(outputDir, ...objectKey.split("/"));
-  await fs.mkdir(path.dirname(localWebpPath), { recursive: true });
-  await fs.writeFile(localWebpPath, outputBuffer);
-
   const normalizedOrigin = normalizePublicOrigin(publicOrigin);
+  const hash = sha256(outputBuffer);
+  const objectKey = `${R2_KEY_PREFIX}/${hash}.webp`;
+  const localWebpPath = path.join(outputDir, ...objectKey.split("/"));
+  await installWebp(localWebpPath, outputBuffer);
   const publicUrl = normalizedOrigin ? `${normalizedOrigin}/${objectKey}` : `/${objectKey}`;
 
   return {
@@ -73,7 +93,7 @@ export async function prepareWebpImage(inputPath, {
     objectKey,
     publicUrl,
     localWebpPath,
-    sha256,
+    sha256: hash,
     width: info.width,
     height: info.height,
     inputBytes: stat.size,
@@ -91,16 +111,7 @@ export async function prepareImagesBatch(inputPaths, options = {}) {
   return results;
 }
 
-function isMainModule(importMetaUrl) {
-  if (!process.argv[1]) return false;
-  const invoked = path.resolve(process.argv[1]);
-  const current = path.resolve(fileURLToPath(importMetaUrl));
-  return process.platform === "win32"
-    ? invoked.toLowerCase() === current.toLowerCase()
-    : invoked === current;
-}
-
-if (isMainModule(import.meta.url)) {
+if (isMain(import.meta)) {
   await loadDotEnvFile(path.join(rootDir, ".env.local"));
   await loadDotEnvFile(path.join(rootDir, ".env"));
   const inputs = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));

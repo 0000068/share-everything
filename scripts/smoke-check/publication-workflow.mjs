@@ -1,10 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { runPublisher } from "../publisher/publish.mjs";
 import { createNotionClient, planRequests } from "../publisher/notion-write.mjs";
 import { classifyImage, uploadImage, verifyImage } from "../publisher/publication-images.mjs";
-import { readPublisherState, saveReceipt, withPublicationLock } from "../publisher/publisher-state.mjs";
+import { readPublisherState, saveReceipt, sha256, withPublicationLock, writeAtomicJson } from "../publisher/publisher-state.mjs";
 import { parseInlineRichText } from "../publisher/markdown-to-notion.mjs";
 
 function notionFixture() {
@@ -41,11 +43,115 @@ function notionFixture() {
       const end = start + 100;
       return { results: page.blocks.slice(start, end), has_more: end < page.blocks.length, next_cursor: String(end) };
     }
-    if (method === "PATCH" && body.archived) { page.archived = true; return {}; }
-    if (method === "GET") return { id, parent: { database_id: page.databaseId }, archived: page.archived };
+    if (method === "PATCH" && body.archived) {
+      await hooks.beforeArchive?.();
+      page.archived = true;
+      return {};
+    }
+    if (method === "GET") return { id, url: "https://notion.example.test/" + id, parent: { database_id: page.databaseId }, archived: page.archived };
     throw new Error("Unexpected fixture request " + endpoint);
   }
   return { pages, calls, columns, hooks, request };
+}
+
+async function checkDestinations(assert, fixtureDir, draft, preview) {
+  const alias = path.join(fixtureDir, "alias");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  await fs.symlink(path.dirname(draft), alias, kind);
+  const content = await fs.readFile(draft);
+  const hardLink = path.join(fixtureDir, "hard-link.md");
+  await fs.link(draft, hardLink);
+  const aliases = [path.join(alias, path.basename(draft))];
+  if (process.platform === "win32") aliases.push(path.join(alias, "ARTICLE.MD"));
+  for (const file of [draft, ...aliases, hardLink, path.join(alias, "diagram.png")]) {
+    await assert.rejects(() => preview("--manifest", file), /separate/);
+  }
+  assert.deepEqual(await fs.readFile(draft), content);
+  const other = path.join(alias, "other.json");
+  await fs.writeFile(other, "{}");
+  await assert.rejects(() => preview("--manifest", other), /non-manifest/);
+  await assert.rejects(() => preview("--image-map", other, "--manifest", path.join(path.dirname(draft), "other.json")), /separate/);
+  assert.equal(await fs.readFile(other, "utf8"), "{}");
+  await assert.rejects(() => preview("--manifest", path.join(alias, "new", "ledger"),
+    "--state", path.join(path.dirname(draft), "new", "ledger")), /separate/);
+  // Check default selection without writing into the workspace's private manifest directory.
+  const expected = sha256(await fs.realpath(draft)) + ".json";
+  for (const file of [draft, ...aliases]) {
+    await assert.rejects(() => runPublisher(["--file", file, "--upload-only"], { env: {} }),
+      err => err.code === "ENOENT" && path.basename(err.path) === expected);
+  }
+  const cli = path.join(fixtureDir, "publisher-cli");
+  await fs.symlink(fileURLToPath(new URL("../publisher/", import.meta.url)), cli, kind);
+  assert.throws(() => execFileSync(process.execPath, [path.join(cli, "image-prep.mjs")],
+    { stdio: "pipe", timeout: 5000 }), error => error.status === 1 && /Usage:.*image-prep/.test(error.stderr));
+  assert.throws(() => execFileSync(process.execPath, [path.join(cli, "publish.mjs"), "--offline"],
+    { stdio: "pipe", timeout: 5000 }), error => error.status === 1 && /provide --file/.test(error.stderr));
+}
+
+async function checkAtomicState(assert, fixtureDir) {
+  const target = path.join(fixtureDir, "atomic.json");
+  await writeAtomicJson(target, { original: true });
+  const { rename, rm } = fs;
+  let attempts = 0;
+  try {
+    fs.rename = async (src, dest) => {
+      if (dest === target && ++attempts < 3) throw Object.assign(new Error("busy target"), { code: "EBUSY" });
+      return rename(src, dest);
+    };
+    if (process.platform === "win32") {
+      await writeAtomicJson(target, { retried: true });
+      assert.equal(attempts, 3);
+    }
+    const before = await fs.readFile(target);
+    fs.rename = async (src, dest) => {
+      if (dest === target) throw new Error("replace failed");
+      return rename(src, dest);
+    };
+    fs.rm = async (file, ...args) => {
+      if (typeof file === "string" && file.startsWith(target + ".")) throw new Error("remove failed");
+      return rm(file, ...args);
+    };
+    await assert.rejects(() => writeAtomicJson(target, {}), err => err instanceof AggregateError
+      && err.cause.message === "replace failed" && err.errors[1].message === "remove failed");
+    assert.deepEqual(await fs.readFile(target), before);
+  } finally {
+    Object.assign(fs, { rename, rm });
+  }
+}
+
+async function checkLockRecovery(assert, fixtureDir) {
+  const separate = path.join(fixtureDir, "merge.json");
+  await Promise.all(["one", "two"].map(sourceId => saveReceipt(separate, sourceId, { sourceId, pageId: "c".repeat(32) })));
+  assert.deepEqual(Object.keys((await readPublisherState(separate)).posts).sort(), ["one", "two"]);
+  const lockModule = new URL("../publisher/publisher-state.mjs", import.meta.url).href;
+  const crashScript = "import { withPublicationLock } from " + JSON.stringify(lockModule)
+    + "; await withPublicationLock(process.argv[1], 'crash', () => process.exit(0));";
+  execFileSync(process.execPath, ["--input-type=module", "-e", crashScript, separate], { timeout: 5000 });
+  const lock = separate + "." + sha256("crash") + ".lock";
+  const stale = await fs.readFile(lock);
+  assert.equal(await withPublicationLock(separate, "crash", () => "recovered"), "recovered");
+  await fs.writeFile(lock, stale);
+  const live = JSON.stringify({ host: os.hostname(), pid: process.pid });
+  await fs.writeFile(lock + ".reap", live);
+  await assert.rejects(() => withPublicationLock(separate, "crash", () => assert.fail()), /lock is held/);
+  assert.equal(await fs.readFile(lock + ".reap", "utf8"), live);
+  await fs.writeFile(lock + ".reap", stale);
+  let active = false;
+  const contenders = await Promise.allSettled(Array.from({ length: 8 }, () => withPublicationLock(separate, "crash", async () => {
+    assert.equal(active, false);
+    active = true;
+    await assert.rejects(() => withPublicationLock(separate, "crash", () => assert.fail()), /lock is held/);
+    assert.equal(JSON.parse(await fs.readFile(lock, "utf8")).pid, process.pid);
+    active = false;
+  })));
+  assert(contenders.some(result => result.status === "fulfilled"));
+  for (const result of contenders) if (result.status === "rejected") assert.match(result.reason.message, /lock is held/);
+  assert.equal(await withPublicationLock(separate, "crash", () => "reusable"), "reusable");
+  await assert.rejects(() => withPublicationLock(separate, "crash", async () => {
+    await fs.unlink(lock);
+    await fs.writeFile(lock, live, { flag: "wx" });
+  }), /ownership changed/);
+  assert.equal(await fs.readFile(lock, "utf8"), live);
 }
 
 export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuffer }) {
@@ -68,8 +174,11 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
   const publish = (plan, ...args) => run("--publish", "--approve", plan.publishApproval, ...args);
   const picture = "![Diagram](./diagram.png)";
   await write("first", picture, "category: Notes\ntags: [One]\n");
-  const priorCategory = process.env.NOTION_CATEGORY_PROPERTY_NAMES;
-  process.env.NOTION_CATEGORY_PROPERTY_NAMES = "Topic";
+  await checkDestinations(assert, fixtureDir, draft, preview);
+  const blankSite = await runPublisher([...basic, "--dry-run", "--offline"], { env: { SITE_URL: "   " } });
+  assert.equal(blankSite.mode, "dry-run", "blank SITE_URL must use the configured site origin");
+  await checkAtomicState(assert, fixtureDir);
+  env.NOTION_CATEGORY_PROPERTY_NAMES = "Topic";
   try {
     const plan = await preview();
     const entry = plan.manifest.images[0];
@@ -77,6 +186,13 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
     assert.equal(entry.publicUrl, env.R2_PUBLIC_ORIGIN + "/" + entry.objectKey);
     assert.equal(entry.objectKey, "images/v1/" + entry.sha256 + ".webp");
     const object = plan.preparedImages[0];
+    const conflictingAssets = path.join(fixtureDir, "conflicting-assets");
+    const occupied = path.join(conflictingAssets, entry.objectKey);
+    await fs.mkdir(path.dirname(occupied), { recursive: true });
+    await fs.link(draft, occupied);
+    const originalDraft = await fs.readFile(draft);
+    await assert.rejects(() => preview("--assets-dir", conflictingAssets), /Refusing to overwrite/);
+    assert.deepEqual(await fs.readFile(draft), originalDraft);
     const credentials = { apiToken: "fixture", accountId: "fixture", bucketName: "fixture" };
     const methods = [];
     const registry = async (url, opts) => {
@@ -91,6 +207,11 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
     await uploadImage(object, credentials, registry);
     await uploadImage(object, credentials, registry);
     assert.deepEqual(methods, ["GET", "PUT", "GET"]);
+    for (const invalid of [{ accountId: ".." }, { bucketName: ".." }, { bucketName: "foo/bar" }]) {
+      await assert.rejects(() => uploadImage(object, { ...credentials, ...invalid }, registry), /Invalid R2/);
+    }
+    await assert.rejects(() => uploadImage({ ...object, objectKey: "../file" }, credentials, registry), /Invalid R2/);
+    assert.equal(methods.length, 3);
     await assert.rejects(() => uploadImage(object, credentials, async () => Response.json({
       success: true, result: [{ key: entry.objectKey, size: 0 }],
     })), /length differs/);
@@ -120,7 +241,14 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
     await fs.writeFile(imgMap, JSON.stringify({ "./diagram.png": entry.publicUrl }));
     env.R2_BUCKET_NAME = "other-bucket";
     await assert.rejects(() => publish(plan), /approved manifest/);
+    delete env.R2_BUCKET_NAME;
+    const mapped = await preview();
+    await assert.rejects(() => run("--upload-only", "--approve", mapped.uploadApproval), /R2_BUCKET_NAME/);
+    const result = await run("--upload-only", "--approve", mapped.uploadApproval, "--image-map", imgMap);
+    assert.equal(result.mode, "uploaded");
+    assert.deepEqual(probes.at(-1), [entry.publicUrl, "r2"]);
     env.R2_BUCKET_NAME = "fixture";
+    await preview();
     assert.equal((await publish(plan, "--image-map", imgMap)).mode, "published");
     assert.equal(uploads.length, 1);
     assert.deepEqual(probes.at(-1), [entry.publicUrl, "r2"]);
@@ -142,8 +270,7 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
     assert.equal(api.pages.length, 2);
     env.NOTION_DATABASE_ID = "a".repeat(32);
   } finally {
-    if (priorCategory === undefined) delete process.env.NOTION_CATEGORY_PROPERTY_NAMES;
-    else process.env.NOTION_CATEGORY_PROPERTY_NAMES = priorCategory;
+    delete env.NOTION_CATEGORY_PROPERTY_NAMES;
   }
 
   await write("concurrent", "Text");
@@ -169,23 +296,34 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
   await fs.writeFile(state, copyOfState);
   const legacyPath = path.join(fixtureDir, "legacy.json");
   const prior = api.pages.find(p => p.source === "concurrent");
-  await fs.writeFile(legacyPath, JSON.stringify({ posts: { concurrent: { pageId: prior.id, sourceId: "concurrent" } } }));
-  assert.equal((await runPublisher([...basic, "--state", legacyPath, "--publish", "--approve", race.publishApproval], services)).mode, "skipped-already-published");
-  const separate = path.join(fixtureDir, "merge.json");
-  await Promise.all(["one", "two"].map(sourceId => saveReceipt(separate, sourceId, { sourceId, pageId: "c".repeat(32) })));
-  assert.deepEqual(Object.keys((await readPublisherState(separate)).posts).sort(), ["one", "two"]);
-  const lockModule = new URL("../publisher/publisher-state.mjs", import.meta.url).href;
-  const crashScript = "import { withPublicationLock } from " + JSON.stringify(lockModule)
-    + "; await withPublicationLock(process.argv[1], 'crash', () => process.exit(0));";
-  execFileSync(process.execPath, ["--input-type=module", "-e", crashScript, separate], { timeout: 5000 });
-  assert.equal(await withPublicationLock(separate, "crash", () => "recovered"), "recovered");
+  const migrate = () => publish(race, "--state", legacyPath);
+  prior.id = "ab".repeat(16);
+  const legacy = { pageId: "ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB", sourceId: "concurrent" };
+  const scopedKey = JSON.stringify([env.NOTION_DATABASE_ID, "concurrent"]);
+  await fs.writeFile(legacyPath, JSON.stringify({ posts: { concurrent: legacy } }));
+  assert.equal((await migrate()).mode, "skipped-already-published");
+  const migrated = JSON.parse(await fs.readFile(legacyPath, "utf8"));
+  assert.deepEqual(Object.keys(migrated.posts), [scopedKey]);
+  assert.equal(migrated.posts[scopedKey].pageId, prior.id);
+  migrated.posts.concurrent = legacy;
+  migrated.posts[scopedKey].pageId = legacy.pageId;
+  await fs.writeFile(legacyPath, JSON.stringify(migrated));
+  assert.equal((await migrate()).existingRecord.pageId, prior.id);
+  assert.deepEqual(Object.keys((await readPublisherState(legacyPath)).posts), [scopedKey]);
+  const conflict = JSON.stringify({ posts: { concurrent: { ...legacy, pageId: api.pages[0].id } } });
+  await fs.writeFile(legacyPath, conflict);
+  await assert.rejects(migrate, /conflicts/);
+  assert.equal(await fs.readFile(legacyPath, "utf8"), conflict);
+  await checkLockRecovery(assert, fixtureDir);
 
   await write("lost-response", "Simple article");
   const lost = await preview();
   api.hooks.afterCreate = () => { throw new Error("response lost"); };
   await assert.rejects(() => publish(lost), /response lost/);
   delete api.hooks.afterCreate;
-  assert.equal((await publish(lost)).mode, "published");
+  const recovered = await publish(lost);
+  assert.equal(recovered.mode, "published");
+  assert.equal(recovered.receipt.notionUrl, "https://notion.example.test/" + recovered.receipt.pageId);
   assert.equal(api.pages.filter(p => p.source === "lost-response").length, 1);
   delete api.columns.SourceId;
   await write("committed-id", "Simple article");
@@ -197,7 +335,7 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
   api.pages.at(-1).databaseId = "b".repeat(32);
   await assert.rejects(() => publish(committed), /moved or archived/);
   api.pages.at(-1).databaseId = env.NOTION_DATABASE_ID;
-  await publish(committed);
+  assert.equal((await publish(committed)).receipt.notionUrl, "https://notion.example.test/" + api.pages.at(-1).id);
   assert.equal(api.pages.length, beforeResume);
   await write("uncertain", "Simple article");
   const uncertain = await preview();
@@ -227,18 +365,33 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
   assert.equal(resumed.receipt.status, "completed");
   assert.equal(api.pages.find(p => p.source === "batched").blocks.length, 101);
   assert.equal(api.calls.filter(c => c.endpoint.endsWith("/children") && c.method === "PATCH").length, 1);
+  await write("ambiguous-append", longBody);
+  const ambiguous = await preview("--allow-batches");
+  api.hooks.beforeAppend = () => { throw new Error("append timeout"); };
+  await assert.rejects(() => publish(ambiguous, "--allow-batches"), /append timeout/);
+  delete api.hooks.beforeAppend;
+  await assert.rejects(() => publish(ambiguous, "--allow-batches"), /Unconfirmed append/);
+  assert.equal(api.pages.at(-1).blocks.length, 100);
+  assert.equal(api.calls.filter(c => c.endpoint.endsWith("/children") && c.method === "PATCH").length, 2);
   await write("rollback", longBody);
   const rollback = await preview("--allow-batches");
   api.hooks.beforeAppend = () => { throw Object.assign(new Error("rejected append"), { status: 400 }); };
   await assert.rejects(() => publish(rollback, "--allow-batches"), /rejected append/);
   assert.equal(api.pages.at(-1).archived, true);
   await assert.rejects(() => publish(rollback, "--allow-batches"), /reconciliation/);
+  await write("rollback-failed", longBody);
+  const failed = await preview("--allow-batches");
+  api.hooks.beforeArchive = () => { throw new Error("archive failed"); };
+  await assert.rejects(() => publish(failed, "--allow-batches"), error => error instanceof AggregateError
+    && error.cause.message === "rejected append" && /rejected append.*archive failed/.test(error.message));
+  await assert.rejects(() => publish(failed, "--allow-batches"), /reconciliation/);
+  delete api.hooks.beforeArchive;
   delete api.hooks.beforeAppend;
 
   const count = uploads.length;
   await write("over-budget", picture + "\n\n" + Array(10).fill("文".repeat(18_000)).join("\n\n"));
   await assert.rejects(() => preview(), /500 KB/);
-  await assert.rejects(() => publish(rollback), /500 KB/);
+  await assert.rejects(() => publish(failed), /500 KB/);
   const split = await preview("--allow-batches");
   assert.equal(split.atomicSingleRequest, false);
   assert.equal(uploads.length, count);
@@ -286,6 +439,14 @@ export async function runPublicationWorkflowChecks({ assert, fixtureDir, pngBuff
     return new Response(null, { status: method === "HEAD" ? 405 : 200, headers: { "content-type": "image/jpeg" } });
   } });
   assert.deepEqual(methods, ["HEAD", "GET"]);
+  for (const type of ["image/svg+xml", "image/not-a-raster"]) {
+    await assert.rejects(() => verifyImage(external, "external", {
+      probe: async () => new Response(null, { headers: { "content-type": type } }),
+    }), /verification failed/);
+  }
+  await verifyImage(external, "external", {
+    probe: async () => new Response(null, { headers: { "content-type": "Image/X-Png; charset=utf-8" } }),
+  });
   await assert.rejects(() => verifyImage("https://localhost/image", "external"), /public HTTPS destination/);
   await assert.rejects(() => verifyImage("https://localhost/image", "external", { skipHttp: true }), /public HTTPS destination/);
 

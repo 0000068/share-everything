@@ -60,6 +60,7 @@ import {
 } from "./smoke-check/harness.mjs";
 
 [
+  "js/boot-guard.js",
   "js/common.js",
   "js/blog-page.js",
   "js/blog-bootstrap.js",
@@ -83,6 +84,7 @@ import {
   "scripts/inject-site-meta.mjs",
   "scripts/lib/asset-fingerprint.mjs",
   "scripts/lib/html-escape.mjs",
+  "scripts/lib/is-main.mjs",
   "scripts/lib/html-rewriter.mjs",
   "scripts/lib/pixel-diff.mjs",
   "scripts/lib/visual-scenarios.mjs",
@@ -108,7 +110,9 @@ import {
   "api/post.js",
   "api/robots.js",
   "api/sitemap.js",
+  "api/rss.js",
   "server/public-content.js",
+  "server/public-xml.js",
   "server/html-escape.js",
   "server/image-format.js",
   "server/image-proxy.js",
@@ -120,6 +124,8 @@ import {
   "server/cache-store.js",
   "server/canonical-query.js",
   "server/notion-client.js",
+  "server/notion-id.js",
+  "server/request-lifecycle.js",
   "server/notion-schema.js",
   "server/public-policy.js",
   "server/block-service.js",
@@ -401,6 +407,8 @@ const pageHtmlByLabel = [
 ];
 const staticAssetVersions = new Set();
 pageHtmlByLabel.forEach(([label, htmlSource]) => {
+  expectIncludes(htmlSource, `rel="apple-touch-icon" href="/assets/icon-192.png?${assetVersion}"`, `${label} should version its iOS icon`);
+  expectIncludes(htmlSource, 'type="application/rss+xml" title="RSS" href="/rss.xml"', `${label} should identify its feed`);
   const versions = collectVersionedStaticAssetVersions(htmlSource);
   assert.ok(versions.length > 0, `${label} should include versioned CSS/JS assets`);
   versions.forEach((version) => {
@@ -418,6 +426,7 @@ assert.equal(
   "static CSS/JS assets should not carry multiple cache-busting versions",
 );
 const expectedStaticContentSecurityPolicy = securityPolicyHelpers.buildStaticContentSecurityPolicy();
+expectIncludes(expectedStaticContentSecurityPolicy, "form-action 'self'", "static and SSR forms should submit only to the site");
 expectIncludes(expectedStaticContentSecurityPolicy, "font-src 'self' data:", "shared CSP should keep fonts local or inline");
 expectNotIncludes(expectedStaticContentSecurityPolicy, "fonts.googleapis", "shared CSP should not retain external Google Fonts CSS hosts");
 expectNotIncludes(expectedStaticContentSecurityPolicy, "fonts.gstatic", "shared CSP should not retain external Google Fonts file hosts");
@@ -639,7 +648,8 @@ expectIncludes(blogHtml, '<meta name="viewport" content="width=device-width, ini
 expectIncludes(postHtml, '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />', "post page should opt into safe-area painting on mobile browsers");
 expectIncludes(blogHtml, '<nav class="pagination" id="pagination" aria-label="文章分页"></nav>', "blog pagination should expose navigation semantics");
 expectIncludes(blogPageJs, 'aria-current="page"', "blog pagination should expose the current page to assistive technology");
-expectIncludes(postPageJs, "if (element === navBookmark)", "post page should keep the nav bookmark hidden so the floating fab is the sole entry point on every viewport");
+expectNotIncludes(postHtml, 'id="navBookmark"', "the floating bookmark should be the only article bookmark control");
+expectIncludes(postHtml, 'id="fabBookmark"', "the article should include its floating bookmark");
 expectNotIncludes(postPageJs, 'createMediaQueryList("(max-width: 768px)")', "post page should not treat narrow desktop windows as mobile");
 expectIncludes(blogPageJs, 'window.scrollTo({ top: 0, behavior: "auto" });', "blog pagination should avoid smooth-scroll jank on mobile");
 expectIncludes(notionApiJs, "POSTS_RESPONSE_CACHE_TTL", "notion client should keep a short in-memory list cache for fast returns");
@@ -1541,6 +1551,25 @@ expectIncludes(renderedEmbedHtml, 'class="post-embed"', "shared notion content m
 expectIncludes(renderedEmbedHtml, 'class="post-embed-frame"', "shared notion content module should render embed resources as iframe shells");
 expectIncludes(renderedEmbedHtml, 'src="https://www.youtube.com/embed/video123"', "shared notion content module should normalize common watch URLs into iframe-friendly embed URLs");
 expectNotIncludes(renderedEmbedHtml, 'class="post-resource post-resource-embed"', "shared notion content module should not wrap embeds in the generic resource card shell");
+const videoHtml = notionContentHelpers.renderBlocks([{
+  type: "resource", resourceType: "video", url: "https://www.youtube.com/watch?v=video123",
+}]);
+assert.match(videoHtml, /<iframe[^>]+src="https:\/\/www.youtube.com\/embed\/video123"/);
+const insecureEmbed = notionContentHelpers.renderBlocks([{
+  type: "resource", resourceType: "embed", url: "http://example.org/demo", caption: "Note <text>",
+}]);
+assert.doesNotMatch(insecureEmbed, /<iframe/);
+assert.match(insecureEmbed, /href="http:\/\/example.org\/demo"/);
+assert.match(insecureEmbed, /Note &lt;text&gt;/);
+for (const checked of [true, false]) {
+  const todo = notionContentHelpers.renderBlocks([{ type: "to_do", checked, text: "Task" }]);
+  expectIncludes(todo, 'role="checkbox"', "a task exposes its checkbox role");
+  expectIncludes(todo, `aria-checked="${checked}"`, "a task exposes its completion state");
+  expectIncludes(todo, 'aria-readonly="true"', "a task cannot be edited here");
+}
+assert.equal(notionContentHelpers.mapNotionPage({
+  properties: { Category: { type: "select", select: { name: " Tech " } } },
+}, { schema: { category: { name: "Category" } } }).category, "Tech");
 const unsupportedEmbedHtml = normalizeHtml(notionContentHelpers.renderBlocks([{
   type: "resource",
   resourceType: "embed",
@@ -1984,7 +2013,7 @@ expectNotIncludes(indexPageJs, "ctaHome.addEventListener", "index page should le
 expectNotIncludes(indexPageJs, "ctaStart.addEventListener", "index page should leave featured CTA navigation to the shared SPA router");
 expectNotIncludes(indexPageJs, "ctaWiki.addEventListener", "index page should leave bookmark CTA navigation to the shared SPA router");
 expectIncludes(indexPageJs, 'navigateTo(`/blog.html?search=${encodeURIComponent(query)}`);', "index page search navigation should use root-relative paths");
-expectIncludes(indexPageJs, ".trim().slice(0, PUBLIC_SEARCH_QUERY_MAX_LENGTH)", "index page should bound programmatic search URLs before SPA navigation");
+expectIncludes(indexPageJs, "siteUtils.normalizeListingQuery(searchInput.value, PUBLIC_SEARCH_QUERY_MAX_LENGTH)", "index page should bound programmatic search URLs before SPA navigation");
 expectIncludes(postPageJs, 'window.StructuredData?.set?.("post-article"', "post page should publish article structured data");
 expectIncludes(postPageJs, "sharedContent.buildArticleStructuredData", "post page should reuse the shared article structured-data helper");
 expectIncludes(postPageJs, "siteUtils.getSiteName", "post page metadata should read the configured site name");
@@ -2003,7 +2032,6 @@ expectIncludes(postPageJs, 'console.warn("NotionAPI is unavailable on post page.
 expectNotIncludes(postPageJs, 'console.error("NotionAPI is unavailable on post page.")', "post page should not write expected SSR fallback to stderr as an error");
 expectIncludes(postPageJs, "canBookmarkFromInitialData", "post page should recover bookmark controls from SSR initial data when the client API is unavailable");
 expectIncludes(postPageJs, "initBookmark(initialPostData);", "post page should still wire bookmark controls from SSR summary data in fallback mode");
-expectIncludes(postPageJs, "element === navBookmark", "post page should hide the nav bookmark control while keeping the fab visible on mobile");
 expectNotIncludes(postPageJs, "bindResponsiveBookmarkVisibility", "post page should not retain the legacy viewport listener now that bookmark visibility is viewport-independent");
 expectIncludes(postPageJs, 'window.addEventListener?.("bookmarks:updated", bookmarksUpdatedHandler)', "post page should listen for cross-tab bookmark updates");
 assert.ok(
@@ -2035,8 +2063,6 @@ postArticleEl.querySelector = (selector) => (selector === ".post-back" ? postBac
 const fabBookmarkEl = new FakeElement();
 const fabBookmarkLabelEl = new FakeElement();
 fabBookmarkEl.querySelector = (selector) => (selector === ".fab-bookmark-label" ? fabBookmarkLabelEl : null);
-const navBookmarkEl = new FakeElement();
-navBookmarkEl.querySelector = () => null;
 const postStatusEl = new FakeElement();
 const initialPostDataScriptEl = new FakeScriptElement();
 initialPostDataScriptEl.textContent = JSON.stringify({
@@ -2068,7 +2094,8 @@ loadBrowserScript("js/post-page.js", {
     },
     BookmarkManager: {
       isBookmarked: () => fallbackBookmarkState,
-      toggle(post) {
+      toggle(post, displayed) {
+        assert.equal(displayed, false, "article bookmark toggles should submit the visible state");
         fallbackBookmarkToggleCount += 1;
         if (post?.id !== hyphenatedNotionPostId) return null;
         fallbackBookmarkState = !fallbackBookmarkState;
@@ -2095,7 +2122,6 @@ loadBrowserScript("js/post-page.js", {
         postEmpty: postEmptyEl,
         postArticle: postArticleEl,
         fabBookmark: fabBookmarkEl,
-        navBookmark: navBookmarkEl,
         postBack: postBackEl,
         postStatus: postStatusEl,
         initialPostData: initialPostDataScriptEl,

@@ -14,11 +14,10 @@
     const emptyEl = document.getElementById("postEmpty");
     const articleEl = document.getElementById("postArticle");
     const fab = document.getElementById("fabBookmark");
-    const navBookmark = document.getElementById("navBookmark");
     const postBack = document.getElementById("postBack");
     const statusEl = document.getElementById("postStatus");
 
-    if (!skeletonEl || !contentEl || !emptyEl || !articleEl || !fab) {
+    if (!skeletonEl || !contentEl || !emptyEl || !articleEl) {
       return null;
     }
 
@@ -36,11 +35,10 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261202-v816-46b08e723011", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v817-4571ee9b3436", seoOrigin,
     ).href;
-    const bookmarkElements = [fab, navBookmark].filter(Boolean);
     let isDisposed = false;
-    let bookmarkBindings = [];
+    let bookmarkClickHandler = null;
     let backClickHandler = null;
     let statusAnnouncementHandle = null;
     let activeBookmarkPostId = null;
@@ -106,13 +104,9 @@
       return getPostSeoUrl(postId);
     }
 
-    function cleanupBookmarkHandlers() {
-      if (!bookmarkBindings.length) return;
-
-      bookmarkBindings.forEach(({ element, handler }) => {
-        element.removeEventListener("click", handler);
-      });
-      bookmarkBindings = [];
+    function cleanupBookmarkHandler() {
+      if (bookmarkClickHandler) fab.removeEventListener("click", bookmarkClickHandler);
+      bookmarkClickHandler = null;
     }
 
     function cleanupBookmarkUpdates() {
@@ -144,35 +138,17 @@
     }
 
     function setBookmarkControlsVisible(isVisible) {
-      bookmarkElements.forEach((element) => {
-        if (!isVisible) {
-          element.style.display = "none";
-          return;
-        }
-
-        if (element === navBookmark) {
-          element.style.display = "none";
-          return;
-        }
-
-        element.style.display = "flex";
-      });
+      if (fab) fab.style.display = isVisible ? "flex" : "none";
     }
 
     function syncBookmarkControls(isBookmarked) {
       const labelText = isBookmarked ? "已收藏" : "收藏";
-
-      bookmarkElements.forEach((element) => {
-        element.classList.toggle("bookmarked", isBookmarked);
-        element.setAttribute("aria-pressed", isBookmarked ? "true" : "false");
-        element.setAttribute("aria-label", labelText);
-        element.setAttribute("title", labelText);
-
-        const label = element.querySelector(".fab-bookmark-label");
-        if (label) {
-          label.textContent = labelText;
-        }
-      });
+      fab.classList.toggle("bookmarked", isBookmarked);
+      fab.setAttribute("aria-pressed", String(isBookmarked));
+      fab.setAttribute("aria-label", labelText);
+      fab.setAttribute("title", labelText);
+      const label = fab.querySelector(".fab-bookmark-label");
+      if (label) label.textContent = labelText;
     }
 
     function bindBookmarkUpdates() {
@@ -231,11 +207,16 @@
       return Boolean(contentEl.innerHTML.trim());
     }
 
-    function showServerRenderedFallback({ hasBookmarkControls = false } = {}) {
+    function showArticle() {
       skeletonEl.style.display = "none";
       contentEl.style.display = "block";
-      articleEl.querySelector(".post-back")?.style.removeProperty("display");
       emptyEl.style.display = "none";
+      delete emptyEl.dataset.ssrEmpty;
+      if (postBack) postBack.style.display = "";
+    }
+
+    function showServerRenderedFallback({ hasBookmarkControls = false } = {}) {
+      showArticle();
       announceStatus(
         hasBookmarkControls
           ? "文章内容已加载，已切换到首屏内容。"
@@ -250,7 +231,7 @@
 
       skeletonEl.style.display = "none";
       contentEl.style.display = "none";
-      articleEl.querySelector(".post-back")?.style.setProperty("display", "none");
+      if (postBack) postBack.style.display = "none";
       setBookmarkControlsVisible(false);
       emptyEl.style.display = "flex";
       if (emptyMessage) {
@@ -280,42 +261,38 @@
     }
 
     function initBookmark(post) {
-      if (!bookmarkManager || !bookmarkElements.length) {
+      if (!bookmarkManager || !fab) {
         setBookmarkControlsVisible(false);
         return;
       }
 
-      cleanupBookmarkHandlers();
+      cleanupBookmarkHandler();
       activeBookmarkPostId = post.id;
       setBookmarkControlsVisible(true);
       syncBookmarkControls(bookmarkManager.isBookmarked(post.id));
       bindBookmarkUpdates();
 
-      bookmarkElements.forEach((element) => {
-        const handler = () => {
-          const nowBookmarked = bookmarkManager.toggle(post);
-          if (nowBookmarked === null) {
-            console.warn("Failed to persist bookmark state for post:", post.id);
-            announceStatus(`收藏失败，请稍后重试：${post.title || "Untitled"}。`);
-            return;
-          }
-          syncBookmarkControls(nowBookmarked);
-          element.classList.remove("bounce");
-          void element.offsetWidth;
-          element.classList.add("bounce");
-          announceStatus(nowBookmarked ? `已收藏文章：${post.title || "Untitled"}。` : `已取消收藏文章：${post.title || "Untitled"}。`);
-        };
-
-        element.addEventListener("click", handler);
-        bookmarkBindings.push({ element, handler });
-      });
+      bookmarkClickHandler = () => {
+        const nowBookmarked = bookmarkManager.toggle(post, fab.getAttribute("aria-pressed") === "true");
+        if (nowBookmarked === null) {
+          console.warn("Failed to persist bookmark state for post:", post.id);
+          announceStatus(`收藏失败，请稍后重试：${post.title || "Untitled"}。`);
+          return;
+        }
+        syncBookmarkControls(nowBookmarked);
+        fab.classList.remove("bounce");
+        void fab.offsetWidth;
+        fab.classList.add("bounce");
+        announceStatus(nowBookmarked ? `已收藏文章：${post.title || "Untitled"}。` : `已取消收藏文章：${post.title || "Untitled"}。`);
+      };
+      fab.addEventListener("click", bookmarkClickHandler);
     }
 
     function disposePostPage({ clearStructuredData = false } = {}) {
       isDisposed = true;
       activePostLoadController?.abort();
       activePostLoadController = null;
-      cleanupBookmarkHandlers();
+      cleanupBookmarkHandler();
       cleanupBookmarkUpdates();
       cleanupBackHandler();
       clearStatusAnnouncement();
@@ -409,8 +386,9 @@
           contentEl.innerHTML = notionApi.renderPostArticle(post);
         }
 
-        skeletonEl.style.display = "none";
-        contentEl.style.display = "block";
+        const recovered = emptyEl.dataset.ssrEmpty === "unavailable";
+        showArticle();
+        if (recovered) announceStatus("文章内容已恢复。");
         contentEl.style.animation = shouldReuseServerMarkup ? "" : "fadeInUp 0.6s ease both";
         if (buildArticleStructuredData) {
           window.StructuredData?.set?.("post-article", buildArticleStructuredData(post, {

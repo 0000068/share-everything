@@ -18,6 +18,7 @@
   const POST_SUMMARY_SESSION_MAX_TITLE_LENGTH = 160;
   const POST_SUMMARY_SESSION_MAX_EXCERPT_LENGTH = 320;
   const PUBLIC_CATEGORY_QUERY_MAX_LENGTH = 128;
+  const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 256;
   const POST_SUMMARY_SESSION_MAX_CATEGORY_LABEL_LENGTH = 64;
   const POST_SUMMARY_SESSION_MAX_READ_TIME_LENGTH = 48;
   const POST_SUMMARY_SESSION_MAX_TAGS = 8;
@@ -315,7 +316,7 @@
     const normalizedValue = typeof value === "string" ? value.trim() : "";
     if (!normalizedValue) return fallback;
     return normalizedValue.length > maxLength
-      ? normalizedValue.slice(0, maxLength).trim()
+      ? normalizedValue.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, "").trimEnd()
       : normalizedValue;
   }
 
@@ -744,28 +745,17 @@
 
   function buildPostQueryString({ category, categoryView, search, page } = {}) {
     const params = new URLSearchParams();
-
-    if (category && (categoryView === "category" || category !== ALL_CATEGORY)) {
-      params.set("category", category);
-    }
-
-    if (search) {
-      params.set("search", search);
-    }
-
-    const requestedPage = Number.isFinite(Number(page))
-      ? Math.max(1, Math.trunc(Number(page)))
-      : 1;
-    if (requestedPage > 1) {
+    const normalize = window.SiteUtils?.normalizeListingQuery || truncateText;
+    const name = normalize(category, PUBLIC_CATEGORY_QUERY_MAX_LENGTH);
+    const text = normalize(search, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
+    const requestedPage = window.SiteUtils?.normalizePageNumber?.(page) ?? Number(page);
+    if (name && (categoryView === "category" || name !== ALL_CATEGORY)) params.set("category", name);
+    if (text) params.set("search", text);
+    if (Number.isInteger(requestedPage) && requestedPage > 1 && requestedPage <= 10_000) {
       params.set("page", String(requestedPage));
     }
-
     const queryString = params.toString();
     return queryString ? `?${queryString}` : "";
-  }
-
-  function buildPostsRequestKey(options = {}) {
-    return `${POSTS_REQUEST_KEY_PREFIX}${buildPostQueryString(options)}`;
   }
 
   function cloneCategoryItem(category) {
@@ -839,8 +829,8 @@
 
   async function fetchPostsRemote({ category, categoryView, search, page = 1 } = {}, { signal } = {}) {
     throwIfAborted(signal);
-    const query = { category, categoryView, search, page };
-    const requestKey = buildPostsRequestKey(query);
+    const query = buildPostQueryString({ category, categoryView, search, page });
+    const requestKey = `${POSTS_REQUEST_KEY_PREFIX}${query}`;
     const cachedResponse = readCachedPostsResponse(requestKey);
     if (cachedResponse) {
       rememberCategories(cachedResponse.categories);
@@ -849,11 +839,11 @@
     }
 
     return withPendingRequest(requestKey, async (requestSignal) => {
-      const requestUrl = `${CONFIG.postsEndpoint}${buildPostQueryString(query)}`;
+      const requestUrl = `${CONFIG.postsEndpoint}${query}`;
       const initialData = takeBlogInitialData(requestUrl, requestSignal);
-      const mappedData = normalizePostQueryResult(
-        await (initialData || requestJsonWithTimeout(requestUrl, {}, { signal: requestSignal })),
-      );
+      const payload = await (initialData || requestJsonWithTimeout(requestUrl, {}, { signal: requestSignal }));
+      throwIfAborted(requestSignal);
+      const mappedData = normalizePostQueryResult(payload);
       primePostSummaries(mappedData.results);
       cachePostsResponse(requestKey, mappedData);
       return clonePostQueryResult(mappedData);
@@ -869,6 +859,7 @@
         {},
         { signal: requestSignal },
       );
+      throwIfAborted(requestSignal);
       const mappedData = { ...responseData, id: normalizedPageId };
       storePostSummary(mappedData);
       return mappedData;

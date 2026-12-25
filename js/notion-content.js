@@ -1062,7 +1062,7 @@
     const dateProperty = getPageProperty(page, schema?.date, DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES.date);
     const cover = page?.cover;
     const coverImage = cover?.external?.url || cover?.file?.url || null;
-    const category = categoryProperty?.select?.name || "";
+    const category = categoryProperty?.select?.name?.trim() || "";
     const title = richTextToPlain(titleProperty?.title) || "Untitled";
     const excerpt = richTextToPlain(excerptProperty?.rich_text);
     const readTime = richTextToPlain(readTimeProperty?.rich_text);
@@ -1304,12 +1304,17 @@
   function renderEmbedBlock(block, childrenHtml, baseOrigin) {
     const safeUrl = sanitizeCspResourceUrl(block.url, SAFE_IMAGE_PROTOCOLS, baseOrigin);
     if (!safeUrl) {
-      return childrenHtml;
+      // Never frame insecure content. Preserve the caption and ordinary HTTP link.
+      const link = sanitizeUrl(block.url, SAFE_LINK_PROTOCOLS, baseOrigin);
+      if (link?.startsWith("http:")) return renderEmbedLink(block, childrenHtml, link, getUrlHostname(link, baseOrigin));
+      const caption = renderFigureCaption(block.captionHtml, block.caption, "post-resource-caption");
+      return caption ? `<figure class="post-resource">${caption}</figure>${childrenHtml}` : childrenHtml;
     }
 
     const hostname = getUrlHostname(safeUrl, baseOrigin);
     const embedUrl = resolveEmbeddableUrl(safeUrl, baseOrigin);
     if (!embedUrl) {
+      if (block.resourceType === "video") return renderResourceBlock(block, childrenHtml, baseOrigin);
       return renderEmbedLink(block, childrenHtml, safeUrl, hostname);
     }
 
@@ -1412,7 +1417,9 @@
       divider: (block, { childrenHtml }) => `<hr>${childrenHtml}`,
       image: (block, { baseOrigin, childrenHtml, options }) => {
         const safeImageUrl = resolveProxiedDisplayImageUrl(block.url, baseOrigin, {
-          signature: block.imageProxySignature,
+          // Absolute images hosted by the site need no detour through its own proxy.
+          signature: options.siteOrigin && URL.parse(block.url)?.origin === options.siteOrigin
+            ? "" : block.imageProxySignature,
         });
         if (!safeImageUrl) return childrenHtml;
         const captionHtml = renderFigureCaption(block.captionHtml, block.caption, "post-figure-caption");
@@ -1430,11 +1437,11 @@
         return `<aside class="post-callout" role="note">${iconHtml}<div class="post-callout-body">${block.text || ""}${childrenHtml}</div></aside>`;
       },
       toggle: (block, { childrenHtml }) => `<details class="post-toggle"><summary>${block.text || ""}</summary>${childrenHtml}</details>`,
-      to_do: (block, { childrenHtml }) => `<div class="post-todo${block.checked ? " checked" : ""}"><span class="post-todo-box" aria-hidden="true">${block.checked ? "&#10003;" : ""}</span><div class="post-todo-content"><div class="post-todo-text">${block.text || ""}</div>${childrenHtml}</div></div>`,
+      to_do: (block, { childrenHtml }) => `<div class="post-todo${block.checked ? " checked" : ""}"><span class="post-todo-box" role="checkbox" aria-readonly="true" aria-checked="${Boolean(block.checked)}" aria-label="任务完成状态">${block.checked ? "&#10003;" : ""}</span><div class="post-todo-content"><div class="post-todo-text">${block.text || ""}</div>${childrenHtml}</div></div>`,
       equation: (block, { childrenHtml }) => `<figure class="post-equation"><figcaption class="post-block-label">Equation</figcaption><div class="post-equation-expression">${renderMathExpression(block.expression || "", { display: true })}</div></figure>${childrenHtml}`,
       bookmark: (block, { baseOrigin, childrenHtml }) => renderBookmarkBlock(block, childrenHtml, baseOrigin),
       resource: (block, { baseOrigin, childrenHtml }) => (
-        block.resourceType === "embed"
+        block.resourceType === "embed" || block.resourceType === "video"
           ? renderEmbedBlock(block, childrenHtml, baseOrigin)
           : renderResourceBlock(block, childrenHtml, baseOrigin)
       ),

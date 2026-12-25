@@ -4,6 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { loadDotEnvFile } from "../lib/dotenv.mjs";
+import { isMain } from "../lib/is-main.mjs";
 import { collectImageRefs, estimateReadTime, findInlineImages, markdownToNotionBlocks, parseFrontmatter } from "./markdown-to-notion.mjs";
 import { checkImageMap, classifyImage, imageOrigin, preparePublicationImages, uploadImage, verifyImage } from "./publication-images.mjs";
 import { buildNotionProperties, createNotionClient, planRequests, propertySchema } from "./notion-write.mjs";
@@ -38,12 +39,50 @@ function parseArgs(argv) {
   return args;
 }
 
+// Resolve even a not-yet-created receipt or manifest beneath a symlink/junction.
+async function resolveOutput(file) {
+  try {
+    return await fs.realpath(file);
+  } catch (error) {
+    const parent = path.dirname(file);
+    if (error.code !== "ENOENT" || parent === file) throw error;
+    const stat = await fs.lstat(file).catch(err => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (stat?.isSymbolicLink()) throw new Error("Refusing to replace a broken link: " + file, { cause: error });
+    return path.join(await resolveOutput(parent), path.basename(file));
+  }
+}
+
+async function fileIdentity(file) {
+  try {
+    const { dev, ino } = await fs.stat(file, { bigint: true });
+    if (ino) return `${dev}:${ino}`; // Includes hard links and alternate path spellings.
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return process.platform === "win32" ? file.toLowerCase() : file;
+}
+
+async function checkManifestDestination(file) {
+  let previous;
+  try {
+    previous = JSON.parse(await fs.readFile(file, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  if (previous?.version !== 1 || !Array.isArray(previous.images) || typeof previous.sourceId !== "string"
+    || !/^[a-f0-9]{64}$/.test(previous.contentSha256) || !/^[a-f0-9]{64}$/.test(previous.payloadSha256)
+    || Object.hasOwn(previous, "posts")) throw new Error("Refusing to overwrite a non-manifest file: " + file);
+}
+
 function approval(manifest, action) {
   return sha256(action + "\n" + JSON.stringify(manifest));
 }
 
 async function siteOrigin(env) {
-  const configured = env.SITE_URL || JSON.parse(await fs.readFile(path.join(root, "site.config.json"), "utf8")).siteUrl;
+  const configured = env.SITE_URL?.trim() || JSON.parse(await fs.readFile(path.join(root, "site.config.json"), "utf8")).siteUrl;
   return new URL(configured).origin;
 }
 
@@ -60,9 +99,18 @@ function normalizeMetadata(meta) {
 export async function runPublisher(argv, { env = process.env, request, upload = uploadImage, verify = verifyImage } = {}) {
   const args = parseArgs(argv);
   const preview = args.action === "dry-run";
-  const draft = path.resolve(args.file);
-  const file = path.resolve(args.manifest || path.join(root, "tmp", "publisher-manifests", sha256(draft) + ".json"));
-  if ([draft, path.resolve(args.state), ...(args.map ? [path.resolve(args.map)] : [])].includes(file)) throw new Error("Manifest path must be separate from inputs and receipts");
+  const draft = await fs.realpath(args.file);
+  const file = await resolveOutput(path.resolve(args.manifest || path.join(root, "tmp", "publisher-manifests", sha256(draft) + ".json")));
+  args.state = await resolveOutput(path.resolve(args.state));
+  const [manifestId, stateId] = await Promise.all([fileIdentity(file), fileIdentity(args.state)]);
+  const checkInput = async input => {
+    const id = await fileIdentity(input);
+    if (id === manifestId) throw new Error("Manifest path must be separate from inputs and receipts");
+    if (id === stateId) throw new Error("Receipt path must be separate from inputs");
+  };
+  if (manifestId === stateId) throw new Error("Manifest path must be separate from inputs and receipts");
+  await checkInput(draft);
+  if (args.map) await checkInput(await fs.realpath(args.map));
   const saved = preview ? null : JSON.parse(await fs.readFile(file, "utf8"));
   if (!preview && (!saved || args.approve !== approval(saved, args.action))) throw new Error("Supply the approval digest for this manifest and action");
   const bytes = await fs.readFile(draft);
@@ -85,6 +133,10 @@ export async function runPublisher(argv, { env = process.env, request, upload = 
   const refs = collectImageRefs(meta.cover, blocks);
   const origin = imageOrigin(env.R2_PUBLIC_ORIGIN);
   const images = await preparePublicationImages(refs, path.dirname(draft), args.assetsDir, origin);
+  for (const image of images) {
+    await checkInput(image.sourcePath);
+    await checkInput(image.localWebpPath);
+  }
   const prepared = new Map(images.map(item => [item.ref, item]));
   const mapped = args.map ? JSON.parse(await fs.readFile(args.map, "utf8")) : {};
   checkImageMap(mapped, images);
@@ -118,7 +170,7 @@ export async function runPublisher(argv, { env = process.env, request, upload = 
     columns = database.properties;
     if (!columns || typeof columns !== "object") throw new Error("Notion database has no readable schema");
   } else warnings.push("Offline preview: target metadata columns are unverified. Preview with Notion read access before publishing.");
-  const properties = buildNotionProperties(meta, body, columns, warnings, date);
+  const properties = buildNotionProperties(meta, body, columns, warnings, date, env);
   const batches = planRequests({
     parent: { database_id: databaseId }, properties,
     ...(cover ? { cover: { type: "external", external: { url: cover } } } : {}),
@@ -131,9 +183,11 @@ export async function runPublisher(argv, { env = process.env, request, upload = 
   };
   if (preview) {
     const { posts } = await readPublisherState(args.state);
-    const existingRecord = posts[JSON.stringify([databaseId, sourceId])] || (Object.hasOwn(posts, sourceId) ? posts[sourceId] : null);
+    const legacy = Object.hasOwn(posts, sourceId) && !posts[sourceId].databaseId ? posts[sourceId] : null;
+    const existingRecord = posts[JSON.stringify([databaseId, sourceId])] || legacy;
     const blockCounts = {};
     for (const block of blocks) blockCounts[block.type] = (blockCounts[block.type] || 0) + 1;
+    await checkManifestDestination(file);
     await writeAtomicJson(file, manifest);
     return {
       mode: "dry-run", sourceId, title: meta.title, category: meta.category, tags: meta.tags || [], excerpt: meta.excerpt,
@@ -144,10 +198,10 @@ export async function runPublisher(argv, { env = process.env, request, upload = 
     };
   }
   if (!isDeepStrictEqual(manifest, saved)) throw new Error("Publication differs from the approved manifest; preview and approve again");
-  if (images.length && !bucket) throw new Error("R2_BUCKET_NAME is required for managed images");
+  const mappedKeys = new Set(Object.keys(mapped).map(ref => prepared.get(ref).objectKey));
+  if (!bucket && images.some(image => !mappedKeys.has(image.objectKey))) throw new Error("R2_BUCKET_NAME is required for direct uploads");
   const uploadAssets = async () => {
     const seen = new Set();
-    const mappedKeys = new Set(Object.keys(mapped).map(ref => prepared.get(ref).objectKey));
     for (const image of images) {
       if (seen.has(image.objectKey)) continue;
       seen.add(image.objectKey);
@@ -171,11 +225,11 @@ export async function runPublisher(argv, { env = process.env, request, upload = 
   return publishPage({
     statePath: args.state, manifest, planHash: args.approve, batches,
     summary: { title: meta.title, category: meta.category, coverUrl: cover || null, imageCount: images.length },
-    property: propertySchema(columns).source_id, request: notion, uploadAssets,
+    property: propertySchema(columns, env).source_id, request: notion, uploadAssets,
   });
 }
 
-if (process.argv[1] && path.relative(process.argv[1], fileURLToPath(import.meta.url)) === "") {
+if (isMain(import.meta)) {
   const argv = process.argv.slice(2);
   if (!argv.includes("--offline")) {
     await loadDotEnvFile(path.join(root, ".env.local"));

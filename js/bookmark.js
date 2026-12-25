@@ -15,7 +15,7 @@
   const normalizePostId = siteUtils.normalizePostId;
   let bookmarksCache = null;
   let failedMigration = null;
-  let metadataHydrationPromise = null;
+  let metadataHydrationTask = null;
   let storageSyncTimer = null;
   const recentlyRemoved = new Map();
 
@@ -408,8 +408,8 @@
     return readBookmarks().find(bookmark => bookmark.id === id);
   }
 
-  function toggleMembership(postId, sourceForAdd) {
-    const displayed = bookmarksCache?.some(entry => entry.id === postId);
+  function toggleMembership(postId, sourceForAdd, displayed = bookmarksCache?.some(entry => entry.id === postId)) {
+    // Storage events invalidate the cache before the debounced UI refresh.
     const removed = currentBookmark(postId);
     if (displayed !== undefined && displayed !== Boolean(removed)) {
       dispatchBookmarksUpdated();
@@ -438,9 +438,9 @@
     return Boolean(entry);
   }
 
-  function toggle(post) {
+  function toggle(post, displayed) {
     const id = normalizeBookmarkId(post?.id);
-    return id ? toggleMembership(id, () => post) : null;
+    return id ? toggleMembership(id, () => post, displayed) : null;
   }
 
   function findBookmarkSource(normalizedPostId) {
@@ -453,14 +453,15 @@
       || getCurrentPostSummary(normalizedPostId, { allowPartial: true });
   }
 
-  function toggleById(postId) {
+  function toggleById(postId, displayed) {
     const id = normalizeBookmarkId(postId);
-    return id ? toggleMembership(id, findBookmarkSource) : null;
+    return id ? toggleMembership(id, findBookmarkSource, displayed) : null;
   }
 
-  async function hydrateMissingMetadata() {
-    if (metadataHydrationPromise) {
-      return metadataHydrationPromise;
+  async function hydrateMissingMetadata({ signal } = {}) {
+    if (signal?.aborted) return false;
+    if (metadataHydrationTask && !metadataHydrationTask.signal?.aborted) {
+      return metadataHydrationTask.promise;
     }
 
     const getPost = window.NotionAPI?.getPost;
@@ -477,18 +478,21 @@
       return false;
     }
 
-    metadataHydrationPromise = (async () => {
+    const task = { signal };
+    task.promise = (async () => {
       const hydratedById = new Map();
 
       for (const bookmark of pendingHydration) {
+        if (signal?.aborted) return false;
         const freshSummary = getFresherPostSummarySnapshot(bookmark);
         let source = freshSummary?.summary || null;
         let refreshedAt = freshSummary?.timestamp || Date.now();
         if (!source && typeof getPost === "function") {
           try {
-            source = await getPost.call(window.NotionAPI, bookmark.id);
+            source = await getPost.call(window.NotionAPI, bookmark.id, { signal });
             refreshedAt = Date.now();
           } catch (error) {
+            if (signal?.aborted) return false;
             if (error?.status === 404 || error?.status === 400) {
               permanentlyFailedHydrationIds.add(bookmark.id);
             }
@@ -516,7 +520,7 @@
         hydratedById.set(hydratedBookmark.id, hydratedBookmark);
       }
 
-      if (hydratedById.size === 0) {
+      if (signal?.aborted || hydratedById.size === 0) {
         return false;
       }
 
@@ -536,10 +540,10 @@
       bookmarksCache = null;
       return didApplyUpdate || JSON.stringify(bookmarks) !== JSON.stringify(readBookmarks());
     })().finally(() => {
-      metadataHydrationPromise = null;
+      if (metadataHydrationTask === task) metadataHydrationTask = null;
     });
-
-    return metadataHydrationPromise;
+    metadataHydrationTask = task;
+    return task.promise;
   }
 
   function scheduleStorageBookmarksUpdated() {

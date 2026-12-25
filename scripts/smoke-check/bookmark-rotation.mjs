@@ -95,6 +95,45 @@ function checkConcurrentRemoval() {
   assert.equal(storage.getItem("bookmarked_post:" + post.id), null);
 }
 
+function checkDebouncedStorageClick() {
+  const post = { id: "race", title: "Shared article" };
+  const localStorage = createStorageMock();
+  const peer = createBookmarkHarness([], { localStorage });
+  const tab = createBookmarkHarness([], { localStorage });
+  const event = { key: `bookmarked_post:${post.id}` };
+  assert.equal(tab.manager.isBookmarked(post.id), false);
+  peer.manager.toggle(post);
+  tab.dispatchStorageEvent(event);
+  assert.equal(tab.manager.toggleById(post.id, false), true, "a stale add must not undo the peer's add");
+  assert.ok(localStorage.getItem(event.key));
+  peer.manager.toggle(post);
+  tab.dispatchStorageEvent(event);
+  assert.equal(tab.manager.toggle(post, true), false, "a stale removal must not recreate the bookmark");
+  assert.equal(localStorage.getItem(event.key), null);
+}
+
+async function checkHydrationCancellation() {
+  const controller = new AbortController();
+  const calls = [];
+  let release;
+  const tab = createBookmarkHarness(["a", "b"].map(id => ({ id, title: id })), {
+    getPost(id, { signal }) {
+      calls.push({ id, signal });
+      if (calls.length === 1) return new Promise(resolve => { release = resolve; });
+      return { id, title: "New" };
+    },
+  });
+  const first = tab.manager.hydrateMissingMetadata({ signal: controller.signal });
+  controller.abort();
+  assert.equal(calls[0].signal, controller.signal);
+  const resumed = tab.manager.hydrateMissingMetadata();
+  release({ id: calls[0].id, title: "Obsolete" });
+  assert.equal(await first, false);
+  assert.equal(await resumed, true);
+  assert.equal(calls.length, 3, "a cancelled batch must not fetch the next bookmark");
+  assert.ok(tab.readPersisted().every(entry => entry.title === "New"));
+}
+
 function checkMigrationQuota() {
   const records = ["a", "b", "c"].map(id => ({ id, title: id.repeat(20), timestamp: 10 }));
   const legacy = JSON.stringify(records);
@@ -164,6 +203,8 @@ async function checkFutureBookmarkClock() {
 
 async function runBookmarkRotationChecks() {
   checkConcurrentRemoval();
+  checkDebouncedStorageClick();
+  await checkHydrationCancellation();
   checkMigrationQuota();
   await checkFutureBookmarkClock();
   const shared = createStorageMock();

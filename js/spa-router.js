@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261202-v816-46b08e723011"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v817-4571ee9b3436"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -400,8 +400,10 @@
     return (
       previous.origin === next.origin
       && previous.pathname === next.pathname
-      && previous.search === next.search
       && previous.hash !== next.hash
+      // The bookmark fragment replaces (rather than supplements) listing queries.
+      && (previous.search === next.search || (previous.pathname === "/blog.html"
+        && (siteUtils.isBookmarkListingHash?.(previous.hash) || siteUtils.isBookmarkListingHash?.(next.hash))))
     );
   }
 
@@ -639,6 +641,16 @@
     }, ROUTE_TRANSITION_RESET_MS);
   }
 
+  function cancelPendingNavigation() {
+    if (!activeNavigationController) return;
+    navigationToken++;
+    activeNavigationController.abort();
+    activeNavigationController = null;
+    const content = findSpaContent(document);
+    if (content) restoreCurrentPage(content, navigationToken);
+    PageProgress.finish();
+  }
+
   async function navigate(url, pushState = true) {
     if (!isSameOriginUrl(url)) {
       return;
@@ -654,10 +666,17 @@
     const targetUrl = resolveUrl(url);
     const currentRouteKey = getRouteKey(activePageUrl);
     const targetRouteKey = getRouteKey(targetUrl.href);
-    if (pushState && targetRouteKey === currentRouteKey) {
-      if (targetUrl.hash && targetUrl.hash !== resolveUrl(activePageUrl).hash) {
+    const fragmentChange = isHashOnlyHistoryChange(activePageUrl, targetUrl.href);
+    if (pushState && (targetRouteKey === currentRouteKey || fragmentChange)) {
+      const oldURL = activePageUrl;
+      cancelPendingNavigation();
+      if (fragmentChange || resolveUrl(window.location.href).href !== oldURL) {
         writeHistory(targetUrl.href, true);
         syncCurrentUrl(targetUrl.href);
+      }
+      if (fragmentChange) {
+        // Unlike native fragment traversal, pushState does not fire hashchange.
+        window.dispatchEvent?.(new window.HashChangeEvent("hashchange", { oldURL, newURL: targetUrl.href }));
         window.scrollToPageFragment?.();
       }
       return;
@@ -828,7 +847,8 @@
       });
       window.StructuredData?.syncFromDocument?.(doc);
       PageRuntime.initializePage(targetPageId);
-      activePageUrl = targetUrl.href;
+      // Page initialization can replace a noncanonical listing URL.
+      syncCurrentUrl();
       if (!pushState && Number.isSafeInteger(targetIndex)) activeHistoryIndex = targetIndex;
       pageSwapPendingCommit = false;
       window.NavigationFeedback?.clear?.();
@@ -954,16 +974,9 @@
       restore.retry?.();
       return;
     }
-    if (isHashOnlyHistoryChange(activePageUrl, targetHref)) {
+    if (targetHref === activePageUrl || isHashOnlyHistoryChange(activePageUrl, targetHref)) {
       historyRevision++;
-      if (activeNavigationController) {
-        navigationToken += 1;
-        activeNavigationController.abort();
-        activeNavigationController = null;
-        const content = findSpaContent(document);
-        if (content) restoreCurrentPage(content, navigationToken);
-        PageProgress.finish();
-      }
+      cancelPendingNavigation();
       const index = currentHistoryIndex();
       if (Number.isSafeInteger(index)) {
         activeHistoryIndex = index;
@@ -1060,5 +1073,5 @@
     window.addEventListener("load", scheduleIdleNavWarm, { once: true });
   }
 
-  window.SPARouter = { navigate, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory };
+  window.SPARouter = { navigate, cancelPendingNavigation, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory };
 })();

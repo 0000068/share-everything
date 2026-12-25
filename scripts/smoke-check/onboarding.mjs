@@ -129,13 +129,24 @@ export async function runOnboardingChecks({ assert }) {
   assert.throws(() => normalizeSiteOrigin("https://user:pass@example.com"), /embedded credentials/);
   assert.throws(() => normalizeBrandLabel("Bad <script>", { fieldName: "siteName", maxLength: 80 }), /angle brackets/);
 
-  const baseConfig = JSON.parse(fs.readFileSync("site.config.json", "utf8"));
+  const baseConfig = {
+    siteName: "Demo", siteUrl: "https://source.example.invalid",
+    categoryNavigation: { featured: { name: "精选", label: "精选" }, order: ["精选"] },
+  };
   for (const name of ["全部", "收藏"]) assert.doesNotThrow(() => buildRebrandedConfig(baseConfig, { featuredCategory: name }));
 
   const longTitleResult = buildRebrandedConfig(baseConfig, {
     siteName: "Alice's Very Long Engineering Blog",
   });
   assert.deepEqual(longTitleResult.warnings, []);
+
+  for (const option of ["--name", "--url", "--featured", "--config"]) {
+    for (const rest of [[], ["--dry-run"], ["   "]]) {
+      assert.throws(() => parseRebrandArgs([option, ...rest], { SITE_NAME: "Ambient" }), /requires a value/);
+    }
+  }
+  assert.throws(() => parseRebrandArgs(["--name", "Demo", "--dryrun"]), /Unknown argument/);
+  assert.throws(() => parseRebrandArgs(["--name", "Demo", "--name", "Other"]), /Duplicate argument/);
 
   // parseArgs must not leak ambient SITE_URL when explicit CLI brand flag is provided without --from-env
   const explicitNameOnly = parseRebrandArgs(["--name", "Only Name"], { SITE_URL: "https://ambient.example.com" });
@@ -173,9 +184,10 @@ export async function runOnboardingChecks({ assert }) {
   // 5. End-to-end CLI rebrand + inject-site-meta in isolated temp workspace
   const rebrandFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "share-everything-rebrand-"));
   try {
-    for (const file of ["index.html", "blog.html", "post.html", "manifest.webmanifest", "site.config.json"]) {
+    for (const file of ["index.html", "blog.html", "post.html", "manifest.webmanifest"]) {
       fs.copyFileSync(file, path.join(rebrandFixtureRoot, file));
     }
+    fs.writeFileSync(path.join(rebrandFixtureRoot, "site.config.json"), JSON.stringify(baseConfig));
     fs.mkdirSync(path.join(rebrandFixtureRoot, "js"));
     fs.copyFileSync("js/app.js", path.join(rebrandFixtureRoot, "js/app.js"));
 
@@ -247,6 +259,10 @@ export async function runOnboardingChecks({ assert }) {
   const rebrandWorkflow = fs.readFileSync(".github/workflows/rebrand-site.yml", "utf8");
   assert.doesNotMatch(rebrandWorkflow, /commit_to_branch|HEAD:\$TARGET_BRANCH|delivery_mode/);
   assert.match(rebrandWorkflow, /gh pr create/);
+  assert.match(rebrandWorkflow, /GITHUB_REF_TYPE" != branch[\s\S]+git check-ref-format --branch[\s\S]+exit 1[\s\S]+actions\/checkout/);
+  assert.match(rebrandWorkflow, /credential\.https:\/\/github\.com\.helper=!gh auth git-credential/);
+  assert.doesNotMatch(rebrandWorkflow, /extraheader|base64|\$GH_TOKEN/i, "push must not expose credentials in command arguments");
+  assert.match(rebrandWorkflow, /gh pr create failed[\s\S]+Open PR manually/);
   assert.ok(!rebrandWorkflow.includes("\r\n"), "rebrand-site.yml should use LF line endings");
   assert.ok(
     rebrandWorkflow.includes("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0"),
@@ -291,8 +307,12 @@ export async function runOnboardingChecks({ assert }) {
   const csvLines = csvSource.trim().split("\n");
   assert.equal(
     csvLines[0],
-    "Name,Category,Tags,Excerpt,Date,ReadTime",
-    "Notion starter CSV template should match the 6 recommended columns",
+    "Name,Category,Tags,Excerpt,Date,ReadTime,SourceId",
+    "Notion starter CSV template should include the optional publisher identity column",
   );
+  for (const row of csvLines.slice(1)) {
+    // Ignore commas in quoted multi-select values, but count empty trailing fields.
+    assert.equal(row.replace(/"(?:[^"]|"")*"/g, "").split(",").length, csvLines[0].split(",").length);
+  }
   assert.ok(csvLines.length >= 3, "Notion starter CSV template should include at least 2 starter rows");
 }

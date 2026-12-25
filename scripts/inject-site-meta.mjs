@@ -13,6 +13,7 @@ import {
 } from "./lib/html-rewriter.mjs";
 
 const localRequire = createRequire(import.meta.url);
+const { normalizeCategoryNavigationConfig } = localRequire("../server/category-navigation.js");
 const { getSitePresentation, formatSiteTitle } = localRequire("../js/notion-content-shared.js");
 
 const pages = [
@@ -75,13 +76,6 @@ function readAssetVersion(appSource) {
     throw new Error("Unable to read app.js ASSET_VERSION");
   }
   return match[1];
-}
-
-function readFeaturedName(config) {
-  const featuredName = config?.categoryNavigation?.featured?.name;
-  return typeof featuredName === "string" && featuredName.trim()
-    ? featuredName.trim()
-    : "精选";
 }
 
 function requireNode(node, label) {
@@ -359,21 +353,21 @@ function updateModulePreloads(source, ranges, assetVersion, pageFile) {
   });
 }
 
-function updateFeaturedCta(doc, ranges, featuredName) {
+function updateFeaturedCta(doc, ranges, { featuredName, featuredLabel }) {
   const cta = requireNode(findElement(doc, node => node.attrs?.some(attr => attr.name === "data-featured-link")) || findElementById(doc, "ctaStart"), "featured CTA");
   const featuredHref = `/blog.html?category=${encodeURIComponent(featuredName)}${["全部", "收藏"].includes(featuredName) ? "&view=category" : ""}`;
   setAttribute(cta, "href", featuredHref);
-  setAttribute(cta, "aria-label", featuredName);
+  setAttribute(cta, "aria-label", featuredLabel);
   replaceStartTag(ranges, cta);
   const tooltip = requireNode(findElement(cta, node => node.attrs?.some(attr => attr.name === "data-featured-label")) || findElement(cta, (node) => node.tagName === "span" && attrValue(node, "class").split(/\s+/).includes("btn-tooltip")), "featured CTA tooltip");
-  replaceInner(ranges, tooltip, escapeHtmlAttribute(featuredName));
+  replaceInner(ranges, tooltip, escapeHtmlAttribute(featuredLabel));
 }
 
 const config = JSON.parse(await readFile("site.config.json", "utf8"));
 const appSource = await readFile("js/app.js", "utf8");
-const siteOrigin = normalizeSiteOrigin((deploy && process.env.SITE_URL) || config.siteUrl);
+const siteOrigin = normalizeSiteOrigin((deploy && process.env.SITE_URL?.trim()) || config.siteUrl);
 const brand = getSitePresentation(config);
-const featuredName = readFeaturedName(config);
+const navigation = normalizeCategoryNavigationConfig(config.categoryNavigation);
 const assetVersion = readAssetVersion(appSource);
 const changedFiles = [];
 const ogImagePath = `/og-image.jpg?v=${assetVersion}`;
@@ -390,7 +384,7 @@ for (const page of pages) {
   updatePageMeta(doc, ranges, { canonicalUrl, ogImageUrl, page, brand, faviconPath });
   updateModulePreloads(source, ranges, assetVersion, page.file);
   if (page.file === "index.html") {
-    updateFeaturedCta(doc, ranges, featuredName);
+    updateFeaturedCta(doc, ranges, navigation);
   }
   const nextSource = applyRanges(source, ranges);
 

@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { createHeadMock, createStorageMock } from "./harness.mjs";
+import { createSpaRouterHarness } from "./spa-router.mjs";
 
 export async function runBlogPageChecks(context) {
   const {
@@ -13,13 +15,77 @@ export async function runBlogPageChecks(context) {
     notionContentUtilsHelpers,
     parseBookmarkListingHashMock,
     registeredPages,
+    siteUtilsHarness,
   } = context;
 
+const { normalizeListingQuery, normalizePageNumber } = siteUtilsHarness.window.SiteUtils;
 const listingContentGlobals = Object.freeze({
   NotionContentShared: notionContentSharedHelpers,
   NotionContentUrl: notionContentUrlHelpers,
   NotionContentUtils: notionContentUtilsHelpers,
+  SiteUtils: {
+    normalizeListingQuery,
+    normalizePageNumber,
+    rememberBlogReturnUrl: () => {},
+    sanitizeCoverBackground: (value, fallback) => value || fallback,
+    resolveShareImageUrl: (value) => value,
+    resolveDisplayImageUrl: (value) => value,
+    sanitizeImageUrl: (value) => value,
+    buildPostPath: (postId) => `/posts/${postId}`,
+    buildBookmarkListingUrl: buildBookmarkListingUrlMock,
+    parseBookmarkListingHash: parseBookmarkListingHashMock,
+  },
 });
+
+// Exercise the router and listing listeners together: history writes alone do not fire hashchange.
+{
+  let htmlFetches = 0;
+  const route = createSpaRouterHarness(loadBrowserScript, {
+    initialHref: "https://example.com/blog.html#bookmarks",
+    siteUtils: siteUtilsHarness.window.SiteUtils,
+    fetch: async () => { htmlFetches++; throw new Error("unexpected document fetch"); },
+  });
+  const { window: browser } = route.harness;
+  const elements = Object.fromEntries(["blogFilters", "blogSearch", "blogGrid", "emptyState", "pagination"].map(id => [id, new FakeElement()]));
+  const title = new FakeElement();
+  let blog;
+  loadBrowserScript("js/blog-page.js", {
+    window: {
+      ...listingContentGlobals,
+      ...browser,
+      PageRuntime: { register: (_id, page) => { blog = page; } },
+      NotionAPI: {
+        getCategories: () => [],
+        queryPosts: async () => ({ results: [], currentPage: 1 }),
+      },
+    },
+    document: {
+      getElementById: id => elements[id],
+      querySelector: selector => selector === ".page-title" ? title : null,
+    },
+  });
+  const cleanup = blog.init();
+  await browser.SPARouter.navigate("/blog.html");
+  assert.equal(title.textContent, "总览");
+  assert.equal(route.location.hash, "");
+  await browser.SPARouter.navigate("/blog.html#bookmarks?search=first");
+  assert.equal(title.textContent, "收藏");
+  assert.equal(elements.blogSearch.value, "first");
+  await browser.SPARouter.navigate("/blog.html?category=Tech");
+  assert.equal(title.textContent, "Tech");
+  browser.history.pushState(null, "", "#bookmarks?search=next");
+  route.dispatchWindowEvent("popstate");
+  route.dispatchWindowEvent("hashchange");
+  assert.equal(route.location.search, "", "native bookmark fragments must replace public queries");
+  assert.equal(elements.blogSearch.value, "next");
+  route.traverse(-1);
+  route.dispatchWindowEvent("hashchange");
+  assert.equal(title.textContent, "Tech");
+  assert.equal(elements.blogSearch.value, "");
+  assert.equal(route.location.search, "?category=Tech");
+  assert.equal(htmlFetches, 0, "bookmark traversal and hashchange must not race a full page swap");
+  cleanup();
+}
 
 const blogPageSource = readFileSync(new URL("../../js/blog-page.js", import.meta.url), "utf8");
 assert.ok(
@@ -98,15 +164,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         registeredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -227,8 +284,8 @@ const dirtyQueryEmptyEl = new FakeElement();
 const dirtyQueryPaginationEl = new FakeElement();
 const dirtyQueryStatusEl = new FakeElement();
 const dirtyQueryTitleEl = new FakeElement();
-const dirtyQueryCategory = "c".repeat(140);
-const dirtyQuerySearch = "s".repeat(300);
+const dirtyQueryCategory = "c".repeat(127) + " tail";
+const dirtyQuerySearch = "s".repeat(255) + " tail";
 const dirtyQueryLocation = new URL(
   `https://example.com/blog.html?category=%20${dirtyQueryCategory}%20&search=%20${dirtyQuerySearch}%20&page=2abc`,
 );
@@ -245,6 +302,20 @@ const dirtyQueryHistory = {
   },
 };
 const dirtyQueryCalls = [];
+const seoHead = createHeadMock();
+const canonical = new FakeElement();
+canonical.tagName = "link";
+canonical.setAttribute("rel", "canonical");
+canonical.href = "https://public.example/blog.html";
+seoHead.appendChild(canonical);
+const { window: seo } = loadBrowserScript("js/seo-meta.js", {
+  window: { location: dirtyQueryLocation },
+  document: {
+    head: seoHead,
+    querySelector: selector => seoHead.querySelector(selector),
+    createElement: tagName => Object.assign(new FakeElement(), { tagName }),
+  },
+});
 loadBrowserScript("js/blog-page.js", {
   window: {
     location: dirtyQueryLocation,
@@ -274,16 +345,7 @@ loadBrowserScript("js/blog-page.js", {
         dirtyQueryRegisteredPages.set(pageId, pageModule);
       },
     },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
-    },
-    updateSeoMeta: () => {},
+    updateSeoMeta: seo.updateSeoMeta,
     UIEffects: { initBlogCardReveal: () => null },
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
@@ -315,12 +377,12 @@ await Promise.resolve();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(
   dirtyQueryCalls[0]?.category,
-  dirtyQueryCategory.slice(0, 128),
+  "c".repeat(127),
   "blog page should cap initial category query state before loading posts",
 );
 assert.equal(
   dirtyQueryCalls[0]?.search,
-  dirtyQuerySearch.slice(0, 256),
+  "s".repeat(255),
   "blog page should cap initial search query state before loading posts",
 );
 assert.equal(
@@ -333,6 +395,12 @@ assert.ok(
   "blog page should remove invalid page params when normalizing the listing URL",
 );
 dirtyQueryCleanup?.();
+dirtyQueryLocation.href = "http://localhost:4173/blog.html?utm_source=ad&category=Tech&search=js&click_id=123#top";
+const trackedCleanup = dirtyQueryRegisteredPages.get("blog").init();
+const expectedListing = "https://public.example/blog.html?category=Tech&search=js";
+assert.equal(canonical.href, expectedListing, "canonical metadata should retain only normalized listing parameters on the public origin");
+assert.equal(seoHead.querySelector('meta[property="og:url"]').content, expectedListing);
+trackedCleanup();
 
 const oversizedPageRegisteredPages = new Map();
 const oversizedPageFiltersEl = new FakeElement();
@@ -382,15 +450,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         oversizedPageRegisteredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -481,15 +540,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         defaultQueryRegisteredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -590,15 +640,6 @@ async function runOutOfRangeListingFixture({ initialPage, failFirstPage = false 
         register(pageId, pageModule) {
           fixtureRegisteredPages.set(pageId, pageModule);
         },
-      },
-      SiteUtils: {
-        rememberBlogReturnUrl: () => {},
-        sanitizeCoverBackground: (value, fallback) => value || fallback,
-        resolveDisplayImageUrl: (value) => value,
-        sanitizeImageUrl: (value) => value,
-        buildPostPath: (postId) => `/posts/${postId}`,
-        buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-        parseBookmarkListingHash: parseBookmarkListingHashMock,
       },
       updateSeoMeta: () => {},
       UIEffects: { initBlogCardReveal: () => null },
@@ -799,15 +840,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         paginationRegisteredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -1050,16 +1082,6 @@ loadBrowserScript("js/blog-page.js", {
         legacyBookmarkRegisteredPages.set(pageId, pageModule);
       },
     },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveShareImageUrl: (value) => value,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
-    },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
     requestAnimationFrame: () => 1,
@@ -1134,16 +1156,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         emptyBookmarkQueryRegisteredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveShareImageUrl: (value) => value,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -1242,16 +1254,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         bookmarkHashRegisteredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveShareImageUrl: (value) => value,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -1365,15 +1367,6 @@ loadBrowserScript("js/blog-page.js", {
         abortRegisteredPages.set(pageId, pageModule);
       },
     },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
-    },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
     requestAnimationFrame: () => 1,
@@ -1467,6 +1460,10 @@ function createBookmarkHydrationPageHarness(bookmarkManager, clock) {
       scrollTo: () => {},
       setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout,
+      NotionAPI: {
+        getCategories: () => [{ name: allCategory }],
+        queryPosts: async () => ({ results: [], currentPage: 1 }),
+      },
       ...listingContentGlobals,
       BookmarkManager: {
         getAll: () => [],
@@ -1478,16 +1475,6 @@ function createBookmarkHydrationPageHarness(bookmarkManager, clock) {
         register(pageId, pageModule) {
           pages.set(pageId, pageModule);
         },
-      },
-      SiteUtils: {
-        rememberBlogReturnUrl: () => {},
-        sanitizeCoverBackground: (value, fallback) => value || fallback,
-        resolveShareImageUrl: (value) => value,
-        resolveDisplayImageUrl: (value) => value,
-        sanitizeImageUrl: (value) => value,
-        buildPostPath: (postId) => `/posts/${postId}`,
-        buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-        parseBookmarkListingHash: parseBookmarkListingHashMock,
       },
       updateSeoMeta: () => {},
       UIEffects: { initBlogCardReveal: () => null },
@@ -1516,6 +1503,7 @@ function createBookmarkHydrationPageHarness(bookmarkManager, clock) {
   const cleanup = pages.get("blog")?.init?.();
   return {
     cleanup,
+    location,
     dispatch(type) {
       handlers.get(type)?.forEach((handler) => handler());
     },
@@ -1543,6 +1531,48 @@ const retryBookmarkEntry = {
   coverGradient: "linear-gradient(135deg, #111111, #222222)",
   tags: [],
 };
+
+const lifetimeSignals = [];
+const lifetime = createBookmarkHydrationPageHarness({
+  hasStaleMetadata: () => true,
+  hydrateMissingMetadata({ signal }) {
+    lifetimeSignals.push(signal);
+    return new Promise(() => {});
+  },
+}, createFakeClock());
+await flushBookmarkHydrationTasks();
+lifetime.location.hash = "";
+lifetime.dispatch("hashchange");
+assert.equal(lifetimeSignals[0].aborted, true, "leaving bookmarks must abort the current batch");
+lifetime.location.hash = "bookmarks";
+lifetime.dispatch("hashchange");
+await flushBookmarkHydrationTasks();
+assert.equal(lifetimeSignals[1].aborted, false, "a new visit must not join a cancelled batch");
+lifetime.cleanup();
+assert.equal(lifetimeSignals[1].aborted, true, "page disposal must abort hydration");
+
+const quotaClock = createFakeClock();
+let quotaAttempts = 0;
+const quotaStorage = createStorageMock({
+  ["bookmarked_post:" + retryBookmarkEntry.id]: JSON.stringify({ ...retryBookmarkEntry, timestamp: 1 }),
+});
+quotaStorage.setItem = () => {
+  quotaAttempts++;
+  throw new DOMException("Storage full", "QuotaExceededError");
+};
+const quotaManager = loadBrowserScript("js/bookmark.js", {
+  localStorage: quotaStorage,
+  window: { NotionAPI: { getPostSummary: () => retryBookmarkEntry } },
+  globals: { console: { ...console, debug() {} } },
+}).window.BookmarkManager;
+const quotaHarness = createBookmarkHydrationPageHarness(quotaManager, quotaClock);
+await flushBookmarkHydrationTasks();
+for (let i = 0; i < 9; i++) {
+  quotaClock.advanceBy(60_000);
+  await flushBookmarkHydrationTasks();
+}
+assert.equal(quotaAttempts, 6, "failed metadata writes should stop after the bounded retry schedule");
+quotaHarness.cleanup();
 
 const onlineRetryClock = createFakeClock();
 let onlineRetryIsStale = true;
@@ -1648,7 +1678,8 @@ const bookmarkToggleManager = {
     return bookmarkToggleEntries;
   },
   isBookmarked: (postId) => bookmarkToggleEntries.some((entry) => entry.id === postId),
-  toggleById(postId) {
+  toggleById(postId, displayed) {
+    assert.equal(displayed, true, "the action should reflect the pressed state the user saw");
     const wasBookmarked = this.isBookmarked(postId);
     bookmarkToggleEntries = bookmarkToggleEntries.filter((entry) => entry.id !== postId);
     bookmarkToggleHandlers.forEach((handler) => handler());
@@ -1672,15 +1703,6 @@ loadBrowserScript("js/blog-page.js", {
       register(pageId, pageModule) {
         bookmarkToggleRegisteredPages.set(pageId, pageModule);
       },
-    },
-    SiteUtils: {
-      rememberBlogReturnUrl: () => {},
-      sanitizeCoverBackground: (value, fallback) => value || fallback,
-      resolveDisplayImageUrl: (value) => value,
-      sanitizeImageUrl: (value) => value,
-      buildPostPath: (postId) => `/posts/${postId}`,
-      buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-      parseBookmarkListingHash: parseBookmarkListingHashMock,
     },
     updateSeoMeta: () => {},
     UIEffects: { initBlogCardReveal: () => null },
@@ -1724,6 +1746,7 @@ const bookmarkButton = {
     bookmarkTitle: "Bookmark animation",
   },
   offsetWidth: 24,
+  getAttribute: key => key === "aria-pressed" ? "true" : null,
   closest(selector) {
     return selector === ".card-bookmark-btn" ? this : null;
   },
@@ -1788,15 +1811,6 @@ async function renderBlogFailureGuidance(errorToThrow) {
       },
       PageRuntime: {
         register(pageId, pageModule) { failurePages.set(pageId, pageModule); },
-      },
-      SiteUtils: {
-        rememberBlogReturnUrl: () => {},
-        sanitizeCoverBackground: (value, fallback) => value || fallback,
-        resolveDisplayImageUrl: (value) => value,
-        sanitizeImageUrl: (value) => value,
-        buildPostPath: (postId) => `/posts/${postId}`,
-        buildBookmarkListingUrl: buildBookmarkListingUrlMock,
-        parseBookmarkListingHash: parseBookmarkListingHashMock,
       },
       updateSeoMeta: () => {},
       UIEffects: { initBlogCardReveal: () => null },

@@ -102,7 +102,10 @@ function loadParse5() {
     return Promise.resolve(globalThis.__parse5ForSmokeCheck);
   }
   if (!parse5Promise) {
-    parse5Promise = import("parse5");
+    parse5Promise = import("parse5").catch((error) => {
+      parse5Promise = null;
+      throw error;
+    });
   }
   return parse5Promise;
 }
@@ -529,8 +532,7 @@ function stripContentSecurityPolicyMeta(editor) {
   return replaceElement(editor, cspMeta, "", "cspMeta");
 }
 
-async function renderFallbackPage(html, fallback, { url, canonicalUrl, image, imageAlt }) {
-  const editor = await createTemplateEditor(html);
+function renderFallbackPage(editor, fallback, { url, canonicalUrl, image, imageAlt }) {
   stripContentSecurityPolicyMeta(editor);
   replaceHeadMeta(editor, {
     title: fallback.title,
@@ -581,40 +583,56 @@ module.exports = async function handler(req, res) {
   }
 
   const lifecycle = createRequestLifecycle(req, res);
-  let html = "";
+  const rateLimit = postHtmlRateLimiter.consume(readClientKey(req));
+  const limitError = rateLimit.allowed ? null : { retryAfter: String(rateLimit.retryAfterSeconds) };
+
+  function sendFallback(status, editor, error) {
+    const fallback = status === 404 ? buildNotFoundContent(siteName) : buildUnavailableContent(siteName);
+    let body;
+    if (editor) {
+      try {
+        const url = routeId ? buildPostUrl(routeId) : `${siteOrigin}/post.html`;
+        body = renderFallbackPage(editor, fallback, {
+          url, canonicalUrl: url, image: defaultShareImageUrl, imageAlt: siteName,
+        });
+      } catch (renderError) {
+        logServerError("Failed to render post fallback", renderError);
+      }
+    }
+    // A broken template must never expose raw markup or partial article patches.
+    if (!body) {
+      body = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${fallback.message}</title><p>${fallback.message}</p><a href="/blog.html">${fallback.linkText}</a></html>`;
+    }
+    applyPublicErrorHeaders(res, status === 404 ? undefined : error);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    applyHtmlSecurityHeaders(res);
+    return res.status(status).send(body);
+  }
+
   try {
     if (lifecycle.abortKind === "client") return undefined;
-    html = await getTemplate();
+    if (limitError) {
+      // Keep valid articles hydratable from the warm template, but never start
+      // a template read or parse for an over-budget request.
+      const editor = routeId && cachedTemplate ? await createTemplateEditor(cachedTemplate.html) : null;
+      if (lifecycle.abortKind === "client") return undefined;
+      return sendFallback(429, editor, limitError);
+    }
+    let html = await getTemplate();
     if (lifecycle.abortKind === "client") return undefined;
+    const editor = await createTemplateEditor(html);
+    if (lifecycle.abortKind === "client") return undefined;
+    if (!routeId) return sendFallback(404, editor);
 
-    if (!routeId) {
-      const fallback = buildNotFoundContent(siteName);
-      html = await renderFallbackPage(html, fallback, {
-        url: `${siteOrigin}/post.html`,
-        canonicalUrl: `${siteOrigin}/post.html`,
-        image: defaultShareImageUrl,
-        imageAlt: siteName,
-      });
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.setHeader("Cache-Control", "no-store");
-      applyHtmlSecurityHeaders(res);
-      return res.status(404).send(html);
+    let post;
+    try {
+      post = await fetchPublicPost(routeId, { signal: lifecycle.signal });
+    } catch (error) {
+      if (lifecycle.abortKind === "client") return undefined;
+      const status = getPublicPostErrorStatus(error);
+      if (status !== 404) logServerError("Failed to render post route", error);
+      return sendFallback(status, editor, error);
     }
-
-    const rateLimit = postHtmlRateLimiter.consume(readClientKey(req));
-    if (!rateLimit.allowed) {
-      applyPublicErrorHeaders(res, { retryAfter: String(rateLimit.retryAfterSeconds) });
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      applyHtmlSecurityHeaders(res);
-      return res.status(429).send(await renderFallbackPage(html, buildUnavailableContent(siteName), {
-        url: buildPostUrl(routeId),
-        canonicalUrl: buildPostUrl(routeId),
-        image: defaultShareImageUrl,
-        imageAlt: siteName,
-      }));
-    }
-
-    const post = await fetchPublicPost(routeId, { signal: lifecycle.signal });
     const postUrl = buildPostUrl(post.id);
     const pageTitle = formatPostTitle(post.title, siteName);
     const pageDescription = post.excerpt || post.title;
@@ -622,7 +640,6 @@ module.exports = async function handler(req, res) {
     const articleStructuredData = buildArticleStructuredData(post);
     const renderedContent = renderPostContent(post);
 
-    const editor = await createTemplateEditor(html);
     stripContentSecurityPolicyMeta(editor);
     replaceHeadMeta(editor, {
       title: pageTitle,
@@ -646,24 +663,8 @@ module.exports = async function handler(req, res) {
     return res.status(200).send(html);
   } catch (error) {
     if (lifecycle.abortKind === "client") return undefined;
-    const status = getPublicPostErrorStatus(error);
-    const fallback = status === 404 ? buildNotFoundContent(siteName) : buildUnavailableContent(siteName);
-    if (status !== 404) {
-      logServerError("Failed to render post route", error);
-    }
-
-    applyPublicErrorHeaders(res, error);
-    if (html) {
-      html = await renderFallbackPage(html, fallback, {
-        url: buildPostUrl(routeId),
-        canonicalUrl: buildPostUrl(routeId),
-        image: defaultShareImageUrl,
-        imageAlt: siteName,
-      });
-    }
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    applyHtmlSecurityHeaders(res);
-    return res.status(status).send(html || fallback.message);
+    logServerError("Failed to render post template", error);
+    return sendFallback(limitError ? 429 : routeId ? 500 : 404, null, limitError);
   } finally {
     lifecycle.dispose();
   }

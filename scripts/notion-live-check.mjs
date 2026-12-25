@@ -2,6 +2,7 @@ import notionId from "../server/notion-id.js";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./lib/is-main.mjs";
 import { loadDotEnvFile } from "./lib/dotenv.mjs";
 
 const require = createRequire(import.meta.url);
@@ -15,15 +16,6 @@ const EXPECTED_SCHEMA_FIELDS = Object.freeze([
   { field: "date", expectedTypes: ["date"], required: false, suggestedName: "Date", suggestedType: "Date" },
   { field: "readTime", expectedTypes: ["rich_text"], required: false, suggestedName: "ReadTime", suggestedType: "Rich text" },
 ]);
-
-function isMainModule(importMetaUrl) {
-  if (!process.argv[1]) return false;
-  const invoked = path.resolve(process.argv[1]);
-  const current = path.resolve(fileURLToPath(importMetaUrl));
-  return process.platform === "win32"
-    ? invoked.toLowerCase() === current.toLowerCase()
-    : invoked === current;
-}
 
 export function inspectDatabaseIdInput(rawValue) {
   const raw = String(rawValue || "").trim();
@@ -275,6 +267,6 @@ async function runLiveCheck() {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMain(import.meta)) {
   await runLiveCheck();
 }

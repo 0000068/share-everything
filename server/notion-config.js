@@ -4,11 +4,11 @@ const path = require("node:path");
 const SAFE_FALLBACK_SITE_ORIGIN = "https://example.com";
 const DEFAULT_SITE_NAME = "Share Everything";
 
-function readCsvEnv(names, defaults = []) {
+function readCsvEnv(names, defaults = [], env = process.env) {
   const keys = Array.isArray(names) ? names : [names];
 
   for (const key of keys) {
-    const rawValue = process.env[key];
+    const rawValue = env[key];
     if (typeof rawValue !== "string") {
       continue;
     }

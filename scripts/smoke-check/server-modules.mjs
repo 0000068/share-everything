@@ -1,3 +1,5 @@
+import { loadCommonJsModule } from "./harness.mjs";
+
 export function runServerModuleChecks(context) {
   const {
     assert,
@@ -68,6 +70,32 @@ export function runServerModuleChecks(context) {
     );
   }
   assert.equal(serverNotionConfigHelpers.normalizeNonNegativeNumber("0", 5), 0);
+
+  const externalSources = [];
+  for (const fork of ["primary", "alternate"]) {
+    const siteOrigin = `https://${fork}.example.org`;
+    const env = { SITE_URL: siteOrigin, IMAGE_PROXY_SIGNING_SECRET: `smoke-test-signing-secret-for-fork-${fork}` };
+    const sandbox = { process: { env } };
+    const policy = loadCommonJsModule("server/image-source-policy.js", [], sandbox);
+    const renderer = loadCommonJsModule("server/render-service.js", [], sandbox);
+    const blocks = policy.withBlockImageSignatures([
+      { type: "toggle", children: [{ type: "image", url: `${siteOrigin}/local.png` }] },
+      { type: "image", url: "/relative.png" },
+      { type: "image", url: "https://assets.example.org/picture.png" },
+    ]);
+    const local = blocks[0].children[0];
+    const before = JSON.stringify(blocks);
+    const html = renderer.renderPostContent(blocks);
+    assert.ok(html.includes(`src="${local.url}"`), "site images must not be proxied through this site");
+    assert.ok(html.includes('src="/relative.png"'), "relative images must stay on the actual deployment");
+    assert.equal(JSON.stringify(blocks), before, "SSR must not strip signatures from cached public data");
+    const alias = renderer.renderPostContent(blocks, { baseOrigin: "https://alias.example.org" });
+    assert.ok(alias.includes(`sig=${local.imageProxySignature}`));
+    const proxy = html.match(/src="(\/api\/image\?[^"]+)"/)?.[1];
+    assert.ok(proxy?.includes(`sig=${blocks[2].imageProxySignature}`));
+    externalSources.push(proxy);
+  }
+  assert.notEqual(...externalSources, "external image paths must keep each deployment's own signature");
 
   const nonVercelGuard = context.withEnvOverrides
     ? context.withEnvOverrides({ VERCEL: null }, () => context.loadCommonJsModule("server/request-guard.js"))

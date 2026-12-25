@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../lib/is-main.mjs";
 import { buildStaticSite } from "../build-static.mjs";
 import { buildMobileFallbacks } from "../build-mobile-fallbacks.mjs";
 import { computeExpectedAssetVersion, readAssetVersion } from "../lib/asset-fingerprint.mjs";
@@ -115,6 +116,6 @@ export function checkForkDeployments() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === script && process.argv[2] === "--fork-worker") {
+if (isMain(import.meta) && process.argv[2] === "--fork-worker") {
   await checkRuntime(process.argv[3]);
 }

@@ -293,10 +293,9 @@ function filterPostsBySearch(posts, search) {
 }
 
 function applyPostFilters(posts, { category = "", search = "" } = {}) {
-  return filterPostsBySearch(
-    filterPostsByCategory(posts, category),
-    search,
-  );
+  if (!category) return filterPostsBySearch(posts, search);
+  const matches = filterPostsByCategory(posts, category);
+  return search ? filterPostsBySearch(matches, search) : matches;
 }
 
 function normalizeBoundedQueryString(value, maxLength) {
@@ -362,25 +361,17 @@ async function getPublicPageSummaries({ operation } = {}) {
 async function loadPublicPagesForQuery(filters, { operation } = {}) {
   const cachedSummaries = getCachedPublicPageSummaries();
   if (cachedSummaries?.pages) {
-    return cachedSummaries;
+    return { ...cachedSummaries, cacheable: false };
   }
 
-  if (!hasPostQueryFilters(filters)) {
-    const pages = await getPublicPageSummaries({ operation });
-    return {
-      pages,
-      expiresAt: getCachedPublicPageSummaries()?.expiresAt || 0,
-    };
-  }
-
-  const metadata = await getDatabaseMetadata({ operation });
-  const categoryFilter = buildCategoryFilter(filters.category, metadata.contentSchema);
+  const metadata = filters?.category ? await getDatabaseMetadata({ operation }) : null;
+  const categoryFilter = metadata && buildCategoryFilter(filters.category, metadata.contentSchema);
   if (!categoryFilter) {
     const pages = await getPublicPageSummaries({ operation });
     return {
       pages,
       expiresAt: getCachedPublicPageSummaries()?.expiresAt || 0,
-      cacheable: true,
+      cacheable: false,
     };
   }
 
@@ -423,16 +414,15 @@ async function queryPublicPages(query = {}, { operation, signal } = {}) {
   }
 
   const filters = normalizePostQueryFilters(query);
+  // Search uses the summary cache and its single flight directly. Only a
+  // category-prefiltered Notion result needs a second cache entry.
+  if (!filters.category) {
+    const pages = await getPublicPageSummaries({ operation });
+    return hasPostQueryFilters(filters) ? filterPostsBySearch(pages, filters.search) : pages;
+  }
   const cachedSummaries = getCachedPublicPageSummaries();
   if (cachedSummaries?.pages) {
-    return hasPostQueryFilters(filters)
-      ? applyPostFilters(cachedSummaries.pages, filters)
-      : cachedSummaries.pages;
-  }
-
-  if (!hasPostQueryFilters(filters)) {
-    const { pages } = await loadPublicPagesForQuery(filters, { operation });
-    return pages;
+    return applyPostFilters(cachedSummaries.pages, filters);
   }
 
   const cacheKey = buildPublicPageQueryCacheKey(filters);
@@ -448,7 +438,7 @@ async function queryPublicPages(query = {}, { operation, signal } = {}) {
       const cachedDuringWait = getCachedPublicPageQuery(cacheKey);
       if (cachedDuringWait) return cachedDuringWait;
       const loaded = await loadPublicPagesForQuery(filters, { operation: sharedOperation });
-      if (loaded.cacheable !== false && loaded.expiresAt > 0) {
+      if (loaded.cacheable && loaded.expiresAt > 0) {
         cachePublicPageQuery(cacheKey, loaded.pages, loaded.expiresAt, { operation: sharedOperation });
       }
       return loaded.pages;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import navigation from "../../server/category-navigation.js";
 import shared from "../../js/notion-content-shared.js";
 import { parseHtml, findElement, findMetaByName, findMetaByProperty } from "../lib/html-rewriter.mjs";
 
@@ -27,14 +28,14 @@ export function checkSiteBrand({ config = {}, siteName, indexHtml, blogHtml, pos
     }
     assert.equal(content(findMetaByName(doc, "theme-color")), brand.themeColor);
     if (page === "index") {
-      const featured = config.categoryNavigation?.featured?.name;
-      if (featured) {
+      if (config.categoryNavigation) {
+        const { featuredName, featuredLabel } = navigation.normalizeCategoryNavigationConfig(config.categoryNavigation);
         const link = findElement(doc, node => node.attrs?.some(attr => attr.name === "data-featured-link"));
         const href = new URL(link.attrs.find(attr => attr.name === "href").value, "https://fixture.invalid");
-        assert.equal(href.searchParams.get("category"), featured);
-        assert.equal(href.searchParams.get("view"), ["全部", "收藏"].includes(featured) ? "category" : null);
-        assert.equal(link.attrs.find(attr => attr.name === "aria-label").value, featured);
-        assert.equal(textContent(findElement(link, node => node.attrs?.some(attr => attr.name === "data-featured-label"))), featured);
+        assert.equal(href.searchParams.get("category"), featuredName);
+        assert.equal(href.searchParams.get("view"), ["全部", "收藏"].includes(featuredName) ? "category" : null);
+        assert.equal(link.attrs.find(attr => attr.name === "aria-label").value, featuredLabel);
+        assert.equal(textContent(findElement(link, node => node.attrs?.some(attr => attr.name === "data-featured-label"))), featuredLabel);
       }
       assert.equal(textContent(findElement(doc, (node) => node.tagName === "h1")), siteName, "home heading");
       assert.equal(content(findMetaByName(doc, "description")), [siteName, brand.subtitle].filter(Boolean).join(" — "), "home description");

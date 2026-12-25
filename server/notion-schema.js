@@ -26,19 +26,20 @@ function combineDatabaseFilters(filters) {
   };
 }
 
-function getContentPropertyCandidates(field) {
+function getContentPropertyCandidates(field, env) {
   return readCsvEnv(
     Object.hasOwn(CONTENT_PROPERTY_ENV_NAMES, field) ? CONTENT_PROPERTY_ENV_NAMES[field] : [],
     Object.hasOwn(DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES, field)
       ? DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES[field]
       : [],
+    env,
   );
 }
 
-function buildContentSchema(database) {
+function buildContentSchema(database, env) {
   const candidateOverrides = {};
   Object.keys(DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES).forEach((field) => {
-    candidateOverrides[field] = getContentPropertyCandidates(field);
+    candidateOverrides[field] = getContentPropertyCandidates(field, env);
   });
 
   return resolveNotionContentSchema(database, candidateOverrides);

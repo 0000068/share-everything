@@ -11,6 +11,7 @@ export async function runApiContractChecks(context) {
 
   const publicContentHelpers = loadCommonJsModule("server/public-content.js");
   const canonicalQueryHelpers = loadCommonJsModule("server/canonical-query.js");
+  const requestGuardHelpers = loadCommonJsModule("server/request-guard.js");
   const requestLifecycleHelpers = loadCommonJsModule("server/request-lifecycle.js");
   assert.equal(
     canonicalQueryHelpers.hasCanonicalRequestSearch({ url: "/api/posts-data" }, []),
@@ -93,6 +94,7 @@ export async function runApiContractChecks(context) {
         return requestLifecycleHelpers;
       }
 
+      if (specifier === "../server/request-guard") return requestGuardHelpers;
       throw new Error(`Unexpected api/posts-data.js dependency in contract test: ${specifier}`);
     },
   });
@@ -187,7 +189,36 @@ export async function runApiContractChecks(context) {
     assert.equal(rawVariantResponse.statusCode, 400, `posts-data should reject raw query variants: ${url}`);
   }
 
-  const requestGuardHelpers = loadCommonJsModule("server/request-guard.js");
+  const listErrors = [];
+  let listCalls = 0;
+  const limitedList = loadCommonJsModule("api/posts-data.js", [], {
+    process: { env: { POSTS_DATA_RATE_LIMIT_PER_MINUTE: "1" } },
+    console: { error: (...args) => listErrors.push(args) },
+    __moduleMocks: {
+      "../server/notion-server": {
+        PUBLIC_CATEGORY_QUERY_MAX_LENGTH: 128,
+        PUBLIC_SEARCH_QUERY_MAX_LENGTH: 256,
+        async queryPublicPosts({ page }) {
+          listCalls += 1;
+          if (page > 1) throw Object.assign(new Error("out of range"), { status: 404, code: "public_page_out_of_range" });
+          return expectedPayload;
+        },
+      },
+    },
+  });
+  for (const [ip, page, status] of [[1, "01", 400], [1, "2", 404], [1, "", 429], [2, "", 200]]) {
+    const res = createApiResponseRecorder();
+    await limitedList({
+      method: "GET", socket: { remoteAddress: `203.0.113.${ip}` },
+      url: "/api/posts-data" + (page ? `?page=${page}` : ""), query: page ? { page } : {},
+    }, res);
+    assert.equal(res.statusCode, status);
+    if (status !== 200) assert.equal(res.getHeader("cache-control"), "no-store");
+    if (status === 429) assert.ok(Number(res.getHeader("retry-after")) > 0);
+  }
+  assert.equal(listCalls, 2, "invalid and rate-limited list queries must not reach Notion");
+  assert.equal(listErrors.length, 0, "expected page-range 404s are not server errors");
+
   const postDataFetchCalls = [];
   const postDataHandler = loadCommonJsModule("api/post-data.js", [], {
     require(specifier) {
@@ -294,6 +325,38 @@ export async function runApiContractChecks(context) {
     "non-canonical post-data query variants should not reach Notion",
   );
 
+  const missingId = "1".repeat(32);
+  const archivedId = "2".repeat(32);
+  const databaseId = "3".repeat(32);
+  const upstreamReads = [];
+  const invisiblePostHandler = loadCommonJsModule("api/post-data.js", [], {
+    process: { env: { NODE_ENV: "production", NOTION_TOKEN: "fixture", NOTION_DATABASE_ID: databaseId } },
+    async fetch(url) {
+      const pathname = new URL(url).pathname;
+      upstreamReads.push(pathname);
+      if (pathname.endsWith(`/databases/${databaseId}`)) return Response.json({ properties: {} });
+      if (pathname.endsWith(`/pages/${archivedId}`)) {
+        return Response.json({ id: archivedId, archived: true, parent: { database_id: databaseId } });
+      }
+      if (pathname.endsWith(`/pages/${missingId}`)) {
+        return Response.json({ code: "object_not_found", message: "missing fixture" }, {
+          status: 404, headers: { "Retry-After": "5" },
+        });
+      }
+      throw new Error(`Unexpected Notion fetch: ${pathname}`);
+    },
+  });
+  for (const id of [archivedId, missingId, missingId]) {
+    const res = createApiResponseRecorder();
+    await invisiblePostHandler({ method: "GET", url: `/api/post-data?id=${id}`, query: { id } }, res);
+    assert.equal(res.statusCode, 404);
+    assert.deepEqual({ ...res.jsonBody }, { error: "Post not found" });
+    assert.equal(res.getHeader("cache-control"), "no-store");
+    assert.equal(res.getHeader("retry-after"), undefined);
+  }
+  assert.equal(upstreamReads.filter(p => p.endsWith(`/pages/${missingId}`)).length, 1);
+  assert.ok(!upstreamReads.some(p => p.includes("/blocks/")), "invisible posts must not load blocks");
+
   const busyError = Object.assign(new Error("Too many concurrent content queries"), {
     status: 503,
     code: "single_flight_busy",
@@ -321,6 +384,7 @@ export async function runApiContractChecks(context) {
       if (specifier === "../server/public-content") return busyPublicContent;
       if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
       if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return requestGuardHelpers;
       throw new Error(`Unexpected api/posts-data.js dependency in busy test: ${specifier}`);
     },
   });
@@ -456,7 +520,7 @@ export async function runApiContractChecks(context) {
   assert.equal(secondRateLimitRes.getHeader("cache-control"), "no-store");
   assert.ok(secondRateLimitRes.getHeader("retry-after"), "post-data 429 should include Retry-After");
 
-  const postHtmlLimitEnv = { process: { ...process, env: { ...process.env, POST_HTML_RATE_LIMIT_PER_MINUTE: "1" } } };
+  const postHtmlLimitEnv = { process: { ...process, env: { ...process.env, NODE_ENV: "production", POST_HTML_RATE_LIMIT_PER_MINUTE: "1" } } };
   const rateLimitedPostSsrHandler = loadCommonJsModule("api/post.js", [], {
     __parse5ForSmokeCheck: parse5,
     console: silentConsole,
@@ -493,6 +557,17 @@ export async function runApiContractChecks(context) {
       throw new Error(`Unexpected api/post.js dependency in rate-limit test: ${specifier}`);
     },
   });
+  const invalidSsrRequest = {
+    method: "GET", url: "/posts/invalid", query: { id: "invalid" }, socket: { remoteAddress: "203.0.113.12" },
+  };
+  const invalidSsrRes = createApiResponseRecorder();
+  await rateLimitedPostSsrHandler(invalidSsrRequest, invalidSsrRes);
+  assert.equal(invalidSsrRes.statusCode, 404);
+  const repeatedInvalidRes = createApiResponseRecorder();
+  await rateLimitedPostSsrHandler(invalidSsrRequest, repeatedInvalidRes);
+  assert.equal(repeatedInvalidRes.statusCode, 429, "invalid ids must still consume the HTML request budget");
+  assert.doesNotMatch(repeatedInvalidRes.textBody, /postSkeleton/);
+  assert.ok(repeatedInvalidRes.getHeader("retry-after"));
   const firstSsrLimitRes = createApiResponseRecorder();
   await rateLimitedPostSsrHandler({
     method: "GET",
@@ -500,6 +575,7 @@ export async function runApiContractChecks(context) {
     query: { id: canonicalPostId },
     socket: { remoteAddress: "203.0.113.11" },
   }, firstSsrLimitRes);
+  assert.equal(firstSsrLimitRes.statusCode, 503, "independent clients retain their own HTML request budgets");
   const secondSsrLimitRes = createApiResponseRecorder();
   await rateLimitedPostSsrHandler({
     method: "GET",
@@ -508,7 +584,48 @@ export async function runApiContractChecks(context) {
     socket: { remoteAddress: "203.0.113.11" },
   }, secondSsrLimitRes);
   assert.equal(secondSsrLimitRes.statusCode, 429, "post SSR should enforce per-client rate limits");
+  assert.match(secondSsrLimitRes.textBody, /data-ssr-empty="unavailable"/, "valid routes can recover using the warm shell");
   assert.equal(secondSsrLimitRes.getHeader("content-type"), "text/html; charset=utf-8");
   assert.equal(secondSsrLimitRes.getHeader("cache-control"), "no-store");
   assert.ok(secondSsrLimitRes.getHeader("retry-after"), "post SSR 429 should include Retry-After");
+
+  let parseAttempts = 0;
+  let postLoads = 0;
+  const recoveringHandler = loadCommonJsModule("api/post.js", [], {
+    ...postHtmlLimitEnv,
+    console: silentConsole,
+    __parse5ForSmokeCheck: {
+      parse(...args) {
+        if (++parseAttempts <= 2) throw new Error("internal template failure");
+        return parse5.parse(...args);
+      },
+    },
+    __moduleMocks: {
+      "../server/notion-server": {
+        ...loadCommonJsModule("server/notion-server.js"),
+        async fetchPublicPost() { postLoads += 1; throw busyError; },
+      },
+    },
+  });
+  for (const [client, status] of [[1, 500], [1, 429], [2, 500], [3, 503]]) {
+    const res = createApiResponseRecorder();
+    await recoveringHandler({
+      method: "GET", url: `/posts/${canonicalPostId}`, query: { id: canonicalPostId },
+      socket: { remoteAddress: `203.0.113.${client}` },
+    }, res);
+    assert.equal(res.statusCode, status);
+    assert.equal(res.getHeader("cache-control"), "no-store");
+    assert.equal(res.getHeader("content-type"), "text/html; charset=utf-8");
+    assert.ok(res.getHeader("content-security-policy"));
+    if (status === 500 || status === 429) {
+      if (status === 429) assert.equal(parseAttempts, 1, "over-budget requests must not retry a failed parse");
+      assert.match(res.textBody, /文章暂时不可用/);
+      assert.doesNotMatch(res.textBody, /<script|internal template failure|postSkeleton/);
+    } else {
+      assert.match(res.textBody, /data-ssr-empty="unavailable"/);
+      assert.equal(res.getHeader("retry-after"), "1");
+    }
+  }
+  assert.equal(parseAttempts, 3, "a failed template should be retried on the next request, not in its fallback");
+  assert.equal(postLoads, 1);
 }
