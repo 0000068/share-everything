@@ -10,7 +10,7 @@
     root.NotionArticleRenderer = exported;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, (sharedContent = {}) => {
-  const { CALENDAR_ICON_SVG, CLOCK_ICON_SVG } = sharedContent;
+  const { CALENDAR_ICON_SVG, CLOCK_ICON_SVG, getCategoryPresentation } = sharedContent;
 
   if (typeof CALENDAR_ICON_SVG !== "string" || typeof CLOCK_ICON_SVG !== "string") {
     throw new Error("notion-content-shared.js must load before notion-article-renderer.js");
@@ -69,12 +69,19 @@
         metaItems.push(tagHtml);
       }
 
+      const categoryPresentation = category && typeof getCategoryPresentation === "function"
+        ? getCategoryPresentation(category, { label: categoryLabel })
+        : null;
       const categoryHtml = category
-        ? `
+        ? (categoryPresentation
+          ? `
+            <div class="post-category" data-category-tone="${escapeHtml(categoryPresentation.tone)}">${categoryPresentation.icon}<span>${escapeHtml(categoryLabel)}</span></div>
+      `
+          : `
             <div class="post-category" style="background: ${sanitizeCssColorValue(categoryColor.bg, DEFAULT_CATEGORY_COLOR.bg)}; color: ${sanitizeCssColorValue(categoryColor.color, DEFAULT_CATEGORY_COLOR.color)}; border: 1px solid ${sanitizeCssColorValue(categoryColor.border, DEFAULT_CATEGORY_COLOR.border)};">
               ${escapeHtml(categoryLabel)}
             </div>
-      `
+      `)
         : "";
       const metaHtml = metaItems.length > 0
         ? `

@@ -1,4 +1,4 @@
-> Version: v8.25
+> Version: v8.26
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,11 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.26 Highlights
+
+- Category filter pills, blog card badges, and article badges now use shared minimalist vector SVG icons and distinct dual-theme semantic color tones (`getCategoryPresentation` + `data-category-tone`), replacing bitmap system emojis and removing the light-mode blanket override so categories remain clearly distinguishable in both light and dark modes.
+- Light-mode desktop homepage wordmark shares the same pure CSS 6-second continuous gradient scroll as dark mode without extra JS runtime tracking, paired with the brighter light palette and `0.14` translucent white-rimmed glass controls.
 
 ### Version v8.25 Highlights
 

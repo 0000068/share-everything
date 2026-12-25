@@ -14,6 +14,7 @@
       facade[name] = source?.[name];
       if (typeof facade[name] !== type) missing.push(name);
     }
+    facade.getCategoryPresentation = typeof s?.getCategoryPresentation === "function" ? s.getCategoryPresentation : null;
     if (missing.length > 0) {
       throw new Error(
         `blog-page.js listing dependencies missing or wrong type: ${missing.join(", ")}. `
@@ -662,14 +663,30 @@
         const key = categoryKey(category.name, category.view);
         const active = key === currentCategory;
         const button = reusable ? buttons[index] : document.createElement("button");
+        const presentation = LISTING_CONTENT.getCategoryPresentation
+          ? LISTING_CONTENT.getCategoryPresentation(category.name, {
+              view: category.view || "",
+              color: category.color || "",
+              label: category.label || "",
+            })
+          : null;
         button.type = "button";
         button.className = `filter-btn${active ? " active" : ""}`;
         button.dataset.category = category.name;
         button.dataset.view = category.view || "";
+        if (presentation?.tone) {
+          button.dataset.categoryTone = presentation.tone;
+        }
         button.setAttribute("aria-pressed", String(active));
         if (active) selectedButton = button;
         const label = category.label || category.name;
-        if (category.emoji) {
+        if (presentation?.icon) {
+          const icon = document.createElement("span");
+          icon.className = "filter-emoji";
+          icon.setAttribute("aria-hidden", "true");
+          icon.innerHTML = presentation.icon;
+          button.replaceChildren(icon, label);
+        } else if (category.emoji) {
           const icon = document.createElement("span");
           icon.className = "filter-emoji";
           icon.setAttribute("aria-hidden", "true");
@@ -750,8 +767,15 @@
       const serializedTags = esc(JSON.stringify(Array.isArray(post.tags) ? post.tags : []));
       const bookmarkTitle = bookmarked ? "取消收藏" : "收藏";
       const bookmarkAriaLabel = `${bookmarkTitle}文章：${post.title || "Untitled"}`;
+      const categoryPresentation = post.category && LISTING_CONTENT.getCategoryPresentation
+        ? LISTING_CONTENT.getCategoryPresentation(post.category, {
+            label: post.categoryLabel || "",
+          })
+        : null;
       const categoryHtml = post.category
-        ? `<div class="blog-card-category" style="background: ${sanitizeCssColor(catColor.bg, FALLBACK_CATEGORY_COLOR.bg)}; color: ${sanitizeCssColor(catColor.color, FALLBACK_CATEGORY_COLOR.color)}; border-color: ${sanitizeCssColor(catColor.border, FALLBACK_CATEGORY_COLOR.border)}">${safeCategory}</div>`
+        ? (categoryPresentation
+          ? `<div class="blog-card-category" data-category-tone="${esc(categoryPresentation.tone)}">${categoryPresentation.icon}<span>${safeCategory}</span></div>`
+          : `<div class="blog-card-category" style="background: ${sanitizeCssColor(catColor.bg, FALLBACK_CATEGORY_COLOR.bg)}; color: ${sanitizeCssColor(catColor.color, FALLBACK_CATEGORY_COLOR.color)}; border-color: ${sanitizeCssColor(catColor.border, FALLBACK_CATEGORY_COLOR.border)}">${safeCategory}</div>`)
         : "";
       const metaItems = [];
 

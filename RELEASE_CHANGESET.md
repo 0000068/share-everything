@@ -1,3 +1,27 @@
+# v8.26.0 发布记录
+
+2026-12-25。基准为 `v8.25`（`54756d8`），本地回滚标签为 `backup/pre-v8.26`。单一版本提交，无新增依赖或必填环境变量。
+
+## 功能与修复
+
+- 全站分类筛选胶囊、列表文章卡片分类标与文章详情页分类标统一升级为**风格 A**（极简 1.9px 矢量线性图标 + 浅/深双主题独立高辨识色板 `data-category-tone`，定义在 [js/notion-content-shared.js](js/notion-content-shared.js) 与 [css/style.css](css/style.css)）：移除系统位图 Emoji 和浅色模式统一压色的 `!important` 覆盖，解决浅/深色下各分类难以区分的问题，同时保留移动端纯文字标签与原版卡片收藏图标。
+- 浅色桌面首页 `Share Everything` 标题切换回与深色模式完全一致的纯 CSS 6 秒连续滚动渐变（移除 [js/ui-effects.js](js/ui-effects.js) 鼠标跟踪逻辑），继续保留提亮后的浅彩无缝色带与 `0.14` 轻透白边毛玻璃控件。
+
+## 本地验收
+
+Windows，Node 24.14.0，npm 11.9.0。请求数包含 HTML，体积统计包含 HTML 和去重后关键资源，不含实际文章正文及图片。
+
+| 页面 | 请求数 / 上限 | gzip 字节 / 上限 |
+|---|---:|---:|
+| `index.html` | 13 / 14 | 42,404 / 45,056 |
+| `blog.html` | 18 / 21 | 76,249 / 83,968 |
+| `post.html` | 18 / 23 | 67,670 / 96,256 |
+
+- 执行 `assets:sync`、`rss:smoke` 与 `verify:release`（并行执行 `check`、`build`、`audit:dependencies` 与严格模式 Chrome `visual:check`）。50 个生产模块无边界违规或循环，32 个静态文件，依赖审计 0 项高危漏洞；资源版本为 `20261225-v826-aab33b6c8c04`。
+- 因风格 A 分类图标与色调属于有意的视觉升级，通过三样本收敛脚本（最大两两差异 ≤ `0.001173`）仅刷新复核后的 3 张受影响基线（`desktop-blog-content`、`desktop-post-content`、`mobile-post-content`），其余 4 张基线保持原样不变；浅色 SSR 正文对比度实测 `7.37:1`，深色 `6.59:1`。上述本地检查不代表真机 Safari、远端 Actions 或生产部署结果。
+
+---
+
 # v8.25.0 发布记录
 
 2026-12-25。基准为 `v8.24`（`420bea6`），本地回滚标签为 `backup/pre-v8.25`。单一版本提交，无新增依赖或必填环境变量。

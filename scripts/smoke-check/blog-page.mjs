@@ -490,9 +490,14 @@ const blogPageCleanup = registeredPages.get("blog")?.init?.();
 await Promise.resolve();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(
-  blogFiltersEl.children.some((child) => child.children[0]?.textContent === "🤖 " && child.children[1] === "AI Lab"),
+  blogFiltersEl.children.some((child) => (
+    child.dataset.categoryTone === "blue"
+    && child.children[0]?.className === "filter-emoji"
+    && /^<svg\b/.test(child.children[0]?.innerHTML || "")
+    && child.children[1] === "AI Lab"
+  )),
   true,
-  "blog page should refresh category filters from API-provided Notion categories",
+  "blog page should refresh category filters from API-provided Notion categories with vector icon and tone",
 );
 assert.equal(
   blogFiltersEl.children.find((child) => child.dataset.category === allCategory)?.getAttribute("aria-pressed"),

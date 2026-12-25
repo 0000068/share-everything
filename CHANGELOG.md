@@ -2,6 +2,11 @@
 
 All notable changes to this project are tracked here.
 
+## 8.26.0 - 2026-12-25
+
+- Upgrade category filter pills, blog card badges, and article category badges across both light and dark themes to minimalist vector line icons paired with distinct per-category dual-theme palettes (`data-category-tone`), removing bitmap filter emojis and the blanket light-mode color override while preserving mobile text-only tabs and the original card bookmark button.
+- Switch the light-mode desktop homepage `Share Everything` wordmark back to the same pure CSS 6-second continuous scrolling gradient loop as dark mode (removing JavaScript pointer-tracking overrides in `js/ui-effects.js`) while retaining the brighter light-mode palette and translucent white-rimmed glass controls.
+
 ## 8.25.0 - 2026-12-25
 
 - Brighten the light-mode `Share Everything` homepage wordmark and restore smooth cursor-driven horizontal color shifting on desktop fine-pointer devices (pausing automatically in dark mode, non-index routes, hidden tabs, mobile viewports, and reduced motion).
