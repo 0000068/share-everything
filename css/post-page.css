@@ -28,7 +28,7 @@
   font-size: 0.85rem;
   font-weight: 500;
   margin-bottom: 40px;
-  transition: color 0.3s ease;
+  transition: transform .16s ease;
   cursor: pointer;
   background: none;
   border: none;
@@ -831,6 +831,13 @@
     font-size: 1.04rem;
   }
 
+  /* Only compact layouts turn these text links and tags into pills. */
+  [data-theme="light"] .post-back, [data-theme="light"] .post-tag {
+    border-color: var(--glass-border);
+    background: var(--glass-bg);
+    color: var(--text-secondary);
+  }
+
   .post-content .post-url {
     font-size: .88em;
     letter-spacing: normal;
@@ -883,11 +890,6 @@
 }
 
 [data-theme="light"] .post-title { background-image: var(--title-spectrum); }
-[data-theme="light"] .post-back, [data-theme="light"] .post-tag {
-  border-color: var(--glass-border);
-  background: var(--glass-bg);
-  color: var(--text-secondary);
-}
 
 [data-theme="light"] .post-content pre { background: #eef2fa; }
 [data-theme="light"] .post-table th { background: #e6ebf6; }

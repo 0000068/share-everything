@@ -2,6 +2,13 @@
 
 All notable changes to this project are tracked here.
 
+## 8.19.0 - 2026-12-25
+
+- Remove the light desktop Back link and tag backgrounds, retain compact pill styling and switch the Back text color immediately with the theme.
+- Replace the dark featured badge's pink fill with a translucent ice-blue palette in site configuration and client defaults.
+- Give the light homepage a brighter rainbow wordmark, higher-contrast particles and static colored specks on compact screens. Keep the dark homepage and particle budgets unchanged.
+- Check that the light desktop Back link stays transparent when returning from the compact layout.
+
 ## 8.18.0 - 2026-12-25
 
 - Add an optional light palette with rainbow headings. Restore the preference before first paint, sync tabs and keep switching available when storage is blocked.

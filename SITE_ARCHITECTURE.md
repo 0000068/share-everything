@@ -1,4 +1,4 @@
-> Version: v8.18
+> Version: v8.19
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,12 @@ The list JSON, article JSON and article HTML handlers have separate per-client, 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.19 Highlights
+
+- Light homepage particles reuse the existing canvas, positions and adaptive tiers. Only their drawing palette and scale change. Compact screens use static CSS specks instead of enabling the canvas.
+- The light homepage wordmark has its own gradient, independent of article headings. Light Back and tag pills are scoped to compact layouts; desktop links stay transparent.
+- The configured featured badge and shared client fallback use matching ice-blue colors. The light category override remains independent.
 
 ### Version v8.18 Highlights
 

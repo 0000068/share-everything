@@ -723,7 +723,7 @@ body.has-cursor-glow .cursor-glow {
 
   .ambient-background {
     background: radial-gradient(ellipse 85% 34% at 50% 55%, #48a8d223, transparent),
-      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v818-090f8dfdf885") center top / cover no-repeat;
+      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v819-98989e2a01a6") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -735,6 +735,25 @@ body.has-cursor-glow .cursor-glow {
     top: max(16px, env(safe-area-inset-top));
     left: auto;
     right: var(--mobile-gutter);
+  }
+
+  /* Static specks for compact screens where the animation loop stays off. */
+  [data-theme="light"] body[data-page="index"] .ambient-background::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    opacity: .52;
+    box-shadow:
+      13vw 8vh #378eef, 46vw 5vh #9c5beb, 71vw 14vh #e95295, 23vw 18vh #07aabb,
+      90vw 23vh #9371e7, 6vw 29vh #e75d95, 53vw 24vh #508ff9, 34vw 32vh #995bed,
+      78vw 35vh #3397d9, 17vw 41vh #03a7a8, 60vw 39vh #ed669d, 94vw 49vh #6c6bef,
+      8vw 56vh #4799ee, 84vw 61vh #eb499b, 24vw 65vh #8b52d8, 72vw 70vh #368ee8,
+      49vw 74vh #13a1a2, 92vw 81vh #bf57bd, 14vw 79vh #00a9aa, 31vw 87vh #617af5,
+      6vw 94vh #c65acf, 61vw 91vh #ec5199, 81vw 96vh #3389ec;
   }
 
   .content-layer { padding: 0 var(--mobile-gutter); }
@@ -907,8 +926,14 @@ html[data-theme="light"], html[data-theme="light"] body[data-page] { background-
 
 [data-theme="light"] .glow-orb { opacity: .12; }
 [data-theme="light"] #particles-canvas { opacity: .48; }
+[data-theme="light"] body[data-page="index"] #particles-canvas { opacity: 1; }
+
 [data-theme="light"] .hero-title {
-  background-image: var(--title-spectrum);
+  /* Keep the reading palette deeper; only the wordmark gets a soft top highlight. */
+  background-image:
+    linear-gradient(175deg, #ffffff45, transparent 48%, #ffffff0a 80%),
+    linear-gradient(100deg, #008a82, #0086c6 22%, #3867ec 43%, #8047df 63%, #bf39b2 81%, #df386f);
+  font-weight: 650;
   background-size: 100% auto;
   filter: none;
 }

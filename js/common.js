@@ -202,6 +202,8 @@ function initParticles() {
   }
 }
 
+// Reuse the existing color buckets and particle positions on theme changes.
+const lightHomeColors = ["#089dac", "#2976e8", "#a54cdb", "#e64488", "#596aef"];
 const bucketKeys = colors;
 let drawPool = [];
 let bucketArrays = {};
@@ -339,18 +341,21 @@ function drawParticlesFrame(advance = true) {
     bucketArrays[color][bucketCounts[color]++] = drawData;
   }
 
+  const lightHome = document.documentElement?.dataset?.theme === "light"
+    && document.body?.dataset?.page === "index";
+  const radiusScale = lightHome ? 1.15 : 1;
   for (let i = 0; i < bucketKeys.length; i += 1) {
     const color = bucketKeys[i];
     const count = bucketCounts[color];
     if (count === 0) continue;
 
-    ctx.fillStyle = color;
+    ctx.fillStyle = lightHome ? lightHomeColors[i] : color;
 
     for (let j = 0; j < count; j += 1) {
       const drawData = bucketArrays[color][j];
       ctx.globalAlpha = drawData.opacity;
-      const size = drawData.pSize * 2;
-      ctx.fillRect(drawData.px - drawData.pSize, drawData.py - drawData.pSize, size, size);
+      const radius = drawData.pSize * radiusScale;
+      ctx.fillRect(drawData.px - radius, drawData.py - radius, radius * 2, radius * 2);
     }
   }
 

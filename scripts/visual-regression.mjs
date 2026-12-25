@@ -1674,6 +1674,10 @@ async function checkThemeAndDock(client, origin) {
   await waitForBrowserState(client, 'document.querySelector(".theme-toggle[aria-checked=true]") && document.querySelector(".post-title")');
   const contrast = await checkArticleContrast(client);
   console.log(`Light SSR article text contrast: ${contrast.toFixed(2)}:1 at 320px`);
+  await configureViewport(client, { width: 1280, height: 720, mobile: false });
+  assert.equal(await evaluate(client, `getComputedStyle(document.getElementById("postBack")).backgroundColor`),
+    "rgba(0, 0, 0, 0)", "the desktop Back link should not inherit the mobile pill background");
+  await configureViewport(client, { width: 320, height: 640, mobile: true });
   await evaluate(client, `document.querySelector(".theme-toggle").click()`);
   assert.equal(await evaluate(client, `document.documentElement.dataset.theme`), "dark");
 }

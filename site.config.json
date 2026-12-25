@@ -18,9 +18,9 @@
       "emoji": "🌟",
       "label": "精选",
       "color": {
-        "bg": "#48223e",
-        "text": "#ffb7d2",
-        "border": "rgba(255, 64, 129, 0.2)",
+        "bg": "rgba(93, 186, 223, 0.12)",
+        "text": "#c3f1ff",
+        "border": "rgba(149, 224, 255, 0.27)",
         "gradient": "linear-gradient(135deg, #3b0a45, #6d1a7e)"
       }
     },
