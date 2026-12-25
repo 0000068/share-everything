@@ -2,6 +2,12 @@
 
 All notable changes to this project are tracked here.
 
+## 8.25.0 - 2026-12-25
+
+- Brighten the light-mode `Share Everything` homepage wordmark and restore smooth cursor-driven horizontal color shifting on desktop fine-pointer devices (pausing automatically in dark mode, non-index routes, hidden tabs, mobile viewports, and reduced motion).
+- Refine light-mode glass surfaces across the site: translucent white-rimmed frosted glass on the homepage search bar, shortcut buttons, and hover tooltips, and sheer hairline frosted glass without dark hover shadows across the listing navigation, search bar, filter pills, article cards, pagination, floating bookmark button, and article containers.
+- Fix desktop blog grid cards stretching unequally when articles with multi-line excerpts sit beside cards without excerpts by keeping desktop blog cards compact and uniform in height (retaining excerpt text in the DOM for bookmark metadata).
+
 ## 8.24.0 - 2026-12-25
 
 - Add a bounded, cancellable FIFO wait queue (`IMAGE_PROXY_MAX_QUEUED_REQUESTS`, default 16; 0 disables queueing) to `/api/image` so bursts above 8 concurrent image requests queue within the shared request deadline instead of immediately failing with 503.

@@ -1,4 +1,4 @@
-> Version: v8.24
+> Version: v8.25
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,12 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.25 Highlights
+
+- Light-mode desktop homepage wordmark uses a brighter seamless spectrum with smooth, same-direction pointer-driven gradient shifting in `js/ui-effects.js` (respecting dark mode, route changes, tab visibility, touch viewports, and `prefers-reduced-motion`).
+- Light-mode controls are updated for transparent glass clarity across all pages: airy white-rimmed frosted glass on the homepage search input, CTA buttons, and tooltips, plus sheer hairline glass without dark-mode shadow leakage across listing and article surfaces.
+- Desktop `.blog-grid` cards stay uniformly compact (`align-items: start`, single-line titles, hidden card excerpts while preserving excerpt text in DOM for bookmarking) so cards with excerpts no longer stretch neighboring cards with blank bottom space.
 
 ### Version v8.24 Highlights
 

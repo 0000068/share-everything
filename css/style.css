@@ -720,7 +720,7 @@ body.has-cursor-glow .cursor-glow {
   .ambient-background {
     background: radial-gradient(ellipse 85% 34% at 50% 55%, #48a8d223, transparent),
       radial-gradient(ellipse 62% 36% at 38% 37%, #334e973d, transparent),
-      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v824-74fbcade48b1") center top / cover no-repeat;
+      #0b1021 url("/assets/mobile-home-starry-bg.svg?v=20261225-v825-266cf86391e7") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -916,7 +916,13 @@ body.has-cursor-glow .cursor-glow {
   --accent-cyan-border: #1678b247;
   --accent-cyan-glow: #1678b21a;
   --accent-cyan-ring: #1678b247;
-  --title-spectrum: linear-gradient(100deg, #007969, #0075a1 23%, #3c5bc8 45%, #8740bc 68%, #b82c77 86%, #b44635);
+  --title-spectrum: linear-gradient(100deg, #1b9eb6, #4279e0 38%, #7d5cd9 72%, #c95898);
+  --light-glass-bg: rgba(255, 255, 255, 0.14);
+  --light-glass-bg-hover: rgba(255, 255, 255, 0.34);
+  --light-glass-bg-active: rgba(255, 255, 255, 0.44);
+  --light-glass-border: rgba(25, 45, 95, 0.11);
+  --light-glass-border-hover: rgba(25, 45, 95, 0.2);
+  --light-glass-shadow-hover: 0 4px 16px rgba(25, 45, 95, 0.06);
   --notion-gray: #515868;
   --notion-brown: #77452f;
   --notion-orange: #953c00;
@@ -949,8 +955,8 @@ html[data-theme="light"], html[data-theme="light"] body[data-page] { background-
 /* Override dark-only colors supplied inline by the category configuration. */
 [data-theme="light"] :is(.blog-card-category, .post-category) {
   color: #394a95 !important;
-  border-color: #526bc440 !important;
-  background: #edf0ff !important;
+  border-color: rgba(82, 107, 196, 0.22) !important;
+  background: rgba(82, 107, 196, 0.08) !important;
 }
 
 [data-theme="light"] .glow-orb { opacity: .12; }
@@ -958,34 +964,122 @@ html[data-theme="light"], html[data-theme="light"] body[data-page] { background-
 [data-theme="light"] body[data-page="index"] #particles-canvas { opacity: 1; }
 
 [data-theme="light"] .hero-title {
-  /* Keep the reading palette deeper; only the wordmark gets a soft top highlight. */
-  background-image:
-    linear-gradient(175deg, #ffffff45, transparent 48%, #ffffff0a 80%),
-    linear-gradient(100deg, #008a82, #0086c6 22%, #3867ec 43%, #8047df 63%, #bf39b2 81%, #df386f);
-  font-weight: 650;
-  background-size: 100% auto;
-  filter: none;
+  background-image: linear-gradient(
+    to right,
+    #2bc4d8 0%,
+    #5b9dff 25%,
+    #9f79ff 50%,
+    #f274b5 75%,
+    #2bc4d8 100%
+  );
+  font-weight: 680;
+  background-size: 200% auto;
+  filter: drop-shadow(0 6px 20px rgba(108, 148, 255, 0.14));
+}
+
+[data-theme="light"] body.has-cursor-glow .hero-title {
+  background-position: var(--hero-title-shift, 0%) center;
+  animation-name: none, fadeInUp;
 }
 
 [data-theme="light"] .hero-search input,
-[data-theme="light"] .hero-cta-group .btn,
-[data-theme="light"] .btn-tooltip,
+[data-theme="light"] .hero-cta-group .btn {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  box-shadow:
+    0 4px 18px rgba(68, 96, 168, 0.05),
+    inset 0 1px 1px rgba(255, 255, 255, 0.78),
+    inset 0 -1px 1px rgba(105, 138, 210, 0.05);
+}
+
+[data-theme="light"] .hero-cta-group .btn:hover,
+[data-theme="light"] .hero-cta-group .btn:focus-visible {
+  background: rgba(255, 255, 255, 0.3);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 6px 20px rgba(68, 96, 168, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(105, 138, 210, 0.05);
+}
+
+[data-theme="light"] .action-btn,
+[data-theme="light"] .theme-toggle {
+  color: var(--text-secondary);
+  background: var(--light-glass-bg);
+  border-color: var(--light-glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: none;
+}
+
+[data-theme="light"] .action-btn:hover,
+[data-theme="light"] .theme-toggle:hover {
+  color: var(--text-primary);
+  background: var(--light-glass-bg-hover);
+  border-color: var(--light-glass-border-hover);
+  box-shadow: var(--light-glass-shadow-hover);
+}
+
+[data-theme="light"] .action-btn.active {
+  color: var(--text-primary);
+  background: var(--light-glass-bg-active);
+  border-color: var(--light-glass-border-hover);
+  box-shadow: none;
+}
+
 [data-theme="light"] .navigation-feedback {
   color: var(--text-primary);
   border-color: var(--glass-border);
-  background: var(--glass-bg);
+  background: #fff;
   box-shadow: var(--paper-shadow);
+}
+
+[data-theme="light"] .btn-tooltip {
+  color: #263652;
+  background: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow:
+    0 4px 16px rgba(68, 96, 168, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 [data-theme="light"] .hero-cta-group .btn-home { color: var(--accent-purple); }
 [data-theme="light"] .hero-cta-group .btn-primary { color: var(--accent-blue); }
 [data-theme="light"] .hero-cta-group .btn-wiki { color: #007363; }
-[data-theme="light"] .navigation-feedback, [data-theme="light"] .btn-tooltip { background: #fff; }
-[data-theme="light"] .action-btn.active { color: var(--text-primary); }
-[data-theme="light"] .hero-search input:focus {
-  background: #fff;
-  border-color: var(--accent-cyan);
-  box-shadow: 0 0 0 3px var(--accent-cyan-bg-strong);
+[data-theme="light"] .hero-search input:focus,
+[data-theme="light"] .hero-search input:focus-visible {
+  background: rgba(255, 255, 255, 0.34);
+  border-color: rgba(43, 196, 216, 0.52);
+  box-shadow:
+    0 0 0 3px rgba(43, 196, 216, 0.13),
+    0 4px 18px rgba(68, 96, 168, 0.06);
+}
+
+@media (max-width: 768px),
+       (max-width: 960px) and (max-height: 500px) and (any-pointer: coarse) {
+  [data-theme="light"] .hero-title {
+    background-image: var(--title-spectrum);
+    background-size: 100% auto;
+    filter: none;
+  }
+
+  [data-theme="light"] .hero-search input,
+  [data-theme="light"] .hero-cta-group .btn,
+  [data-theme="light"] .theme-toggle {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  [data-theme="light"] body[data-page="index"] .theme-toggle {
+    background: none;
+    border: none;
+    box-shadow: none;
+  }
 }
 
 .theme-toggle {
