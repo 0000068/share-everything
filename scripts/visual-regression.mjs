@@ -1196,11 +1196,13 @@ async function checkHomeLayout(client, viewport) {
   const metrics = await evaluate(client, `(() => {
     const title = document.querySelector("h1");
     const search = document.querySelector('form[role="search"], #heroSearchForm');
+    const input = search.querySelector('input[type="search"]');
     const titleBox = title.getBoundingClientRect(), searchBox = search.getBoundingClientRect();
     const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     const links = [...document.querySelectorAll("main a[href]")].filter(link => link.getClientRects().length);
     return {
       title: title.textContent.trim(), rect: title.getBoundingClientRect().toJSON(),
+      labeledSearch: !input.placeholder && !!input.getAttribute("aria-label")?.trim(),
       fits: title.scrollWidth <= title.clientWidth + 1,
       clear: !overlap(titleBox, searchBox) && links.every(link => {
         const box = link.getBoundingClientRect();
@@ -1209,6 +1211,7 @@ async function checkHomeLayout(client, viewport) {
     };
   })()`);
   assertRectInsideViewport(metrics.rect, viewport, "home title");
+  assert.ok(metrics.labeledSearch, "keep an accessible search name without placeholder text");
   assert.ok(metrics.fits && metrics.width <= viewport.width + 1, "title and document should fit the viewport");
   assert.ok(metrics.clear, "title, search and navigation must not obscure one another");
   return metrics.title;
@@ -1218,8 +1221,16 @@ async function checkMobileHome(client, viewport) {
   assert.equal(await checkHomeLayout(client, viewport), siteName);
   const controls = await evaluate(client, `(() => {
     const links = [...document.querySelectorAll(".hero-cta-group a")];
+    const surface = getComputedStyle(links[0]).backgroundColor;
     return {
-      captions: links.every(link => JSON.parse(getComputedStyle(link, "::after").content) === link.getAttribute("aria-label")),
+      textButtons: !document.querySelector(".hero-section > svg") && links.every(link => {
+        const label = link.querySelector(".btn-tooltip");
+        const style = getComputedStyle(link);
+        return style.backgroundColor === surface && surface !== "rgba(0, 0, 0, 0)" && style.backgroundImage === "none"
+          && label.getClientRects().length > 0 && getComputedStyle(label).visibility === "visible"
+          && getComputedStyle(label).opacity === "1" && label.textContent.trim() === link.getAttribute("aria-label")
+          && !link.querySelector("svg").getClientRects().length;
+      }),
       touch: links.length === 3 && links.every(link => {
         const box = link.getBoundingClientRect();
         const x = box.left + box.width / 2, y = box.top + box.height / 2;
@@ -1229,7 +1240,7 @@ async function checkMobileHome(client, viewport) {
       inputSize: parseFloat(getComputedStyle(document.querySelector("#heroSearch")).fontSize),
     };
   })()`);
-  assert.ok(controls.captions, "show mobile destinations without relying on hover");
+  assert.ok(controls.textButtons, "mobile shortcuts should be matching buttons with always-visible names");
   assert.ok(controls.touch && controls.inputSize >= 16, "keep touch targets and avoid iOS focus zoom");
 }
 
@@ -1307,6 +1318,10 @@ async function checkMobileBlog(client, viewport) {
     const buttonRect = button.getBoundingClientRect();
     const cardRect = card.getBoundingClientRect();
     const coverRect = card.querySelector(".blog-card-cover-placeholder").getBoundingClientRect();
+    const header = document.querySelector(".page-header");
+    const input = document.getElementById("blogSearch");
+    const search = input.getBoundingClientRect();
+    const toggle = document.querySelector(".theme-toggle").getBoundingClientRect();
     const filter = document.querySelector(".filter-btn");
     const rect = filter.getBoundingClientRect();
     const hit = x => [rect.top + 1, rect.bottom - 1].every(y => filter.contains(document.elementFromPoint(x, y)));
@@ -1314,21 +1329,26 @@ async function checkMobileBlog(client, viewport) {
     const gap = parseFloat(getComputedStyle(grid).columnGap);
     const columnWidth = (grid.clientWidth - gap) / 2;
     return {
-      bookmarkOnCover: buttonRect.bottom <= coverRect.bottom && buttonRect.top >= coverRect.top
-        && buttonRect.right <= coverRect.right && buttonRect.left >= coverRect.left,
-      titleFirst: titleRect.bottom <= categoryRect.top,
+      bookmarkBesideText: buttonRect.top >= coverRect.bottom && buttonRect.bottom <= cardRect.bottom + 1
+        && buttonRect.left >= Math.max(titleRect.right, categoryRect.right) && buttonRect.right <= cardRect.right + 1,
+      titleFirst: titleRect.bottom <= categoryRect.top && categoryRect.height > 0,
+      quietMetadata: [...card.querySelectorAll(".blog-card-meta > span")].every(item => !item.getClientRects().length),
       alignedCards: [...grid.querySelectorAll(".blog-card")].every((item, index) => {
         const box = item.getBoundingClientRect();
+        const cover = item.querySelector(".blog-card-cover-placeholder").getBoundingClientRect();
         const expectedLeft = grid.getBoundingClientRect().left + (index % 2) * (columnWidth + gap);
         return Math.abs(box.width - columnWidth) <= 1 && Math.abs(box.left - expectedLeft) <= 1
-          && Math.abs(item.querySelector(".blog-card-cover-placeholder").offsetWidth - item.clientWidth) <= 1;
+          && Math.abs(cover.width - item.clientWidth) <= 1 && Math.abs(cover.height - cover.width * 9 / 16) <= 1;
       }),
-      inputSize: parseFloat(getComputedStyle(document.querySelector("#blogSearch")).fontSize),
+      compactHeading: header.offsetHeight <= 1 && header.querySelector("h1[data-page-focus]")?.getClientRects().length > 0,
+      searchRow: !input.placeholder && !!input.getAttribute("aria-label")?.trim()
+        && search.height >= 44 && toggle.height >= 44 && search.right < toggle.left
+        && Math.abs(search.top - toggle.top) <= 1 && Math.abs(search.left - grid.getBoundingClientRect().left) <= 1,
+      inputSize: parseFloat(getComputedStyle(input).fontSize),
       activeNav: document.querySelector("[data-nav][aria-current=page]")?.dataset.nav,
       hitFilterEdges: rect.width >= 44 && rect.height >= 44
         && [rect.left + 1, rect.left + rect.width / 2, rect.right - 1].every(hit),
       pagePadding: getComputedStyle(document.querySelector(".page-container")).paddingLeft,
-      pageFont: parseFloat(getComputedStyle(document.querySelector(".page-title")).fontSize),
       htmlClass: document.documentElement.className,
       cardCount: document.querySelectorAll(".blog-card").length,
       scrollWidth: document.documentElement.scrollWidth,
@@ -1355,9 +1375,11 @@ async function checkMobileBlog(client, viewport) {
 
   assert.ok(metrics.htmlClass.includes("is-mobile-device-viewport"), "mobile blog should use the mobile compatibility class");
   assert.equal(metrics.pagePadding, "16px");
-  assert.ok(Math.abs(metrics.pageFont - viewport.width * 0.077) < 0.1, "the mobile list title must scale with the viewport");
-  assert.ok(metrics.bookmarkOnCover && metrics.titleFirst, "keep the bookmark clear of the headline and metadata");
-  assert.ok(metrics.alignedCards, "each mobile card and cover must fill its half of the grid");
+  assert.ok(metrics.compactHeading, "retain the heading for navigation without reserving a title row");
+  assert.ok(metrics.searchRow, "align the empty, labeled search with the theme switch and the card grid");
+  assert.ok(metrics.bookmarkBesideText, "the mobile bookmark must not cover the image, headline or category");
+  assert.ok(metrics.titleFirst && metrics.quietMetadata, "show only the headline and category beside the bookmark");
+  assert.ok(metrics.alignedCards, "each mobile column should contain a full-width 16:9 cover");
   assert.ok(metrics.buttonRect.width >= 44 && metrics.buttonRect.height >= 44, "card bookmark touch area");
   assert.ok(metrics.inputSize >= 16, "avoid iOS search focus zoom");
   assert.equal(metrics.activeNav, "overview");
@@ -1505,9 +1527,9 @@ async function checkMobilePostEmpty(client, viewport) {
 
 async function checkDesktopHome(client, viewport) {
   assert.equal(await checkHomeLayout(client, viewport), siteName);
-  assert.ok(await evaluate(client, `getComputedStyle(document.querySelector(".hero-emblem")).display === "none"
-    && getComputedStyle(document.querySelector("#heroSearch"), "::placeholder").opacity === "0"`),
-    "compact branding and search hints should stay off the desktop");
+  assert.ok(await evaluate(client, `!document.querySelector(".hero-section > svg")
+    && [...document.querySelectorAll(".hero-cta-group a")].every(link => link.querySelector("svg").getClientRects().length)`),
+    "keep the desktop icon shortcuts");
 }
 
 async function checkNarrowDesktopHomeReflow(client) {
@@ -1676,9 +1698,11 @@ async function checkThemeAndDock(client, origin) {
       const indicator = getComputedStyle(dock, "::before");
       const offset = new DOMMatrixReadOnly(indicator.transform).m41 + parseFloat(indicator.left);
       const active = dock.querySelector(".active");
-      return Math.abs(offset - active.offsetLeft) < 1 && Math.abs(parseFloat(indicator.width) - active.offsetWidth) < 1;
+      return Math.abs(offset - active.offsetLeft) < 1 && Math.abs(parseFloat(indicator.width) - active.offsetWidth) < 1
+        && [...dock.querySelectorAll("[data-nav]")].every(link => link.offsetHeight >= 44
+          && link.innerText.trim() && !link.querySelector("svg").getClientRects().length);
     })()`);
-    assert.ok(aligned, `Dock indicator must align with ${view}`);
+    assert.ok(aligned, `Text-only mobile dock must keep 44px targets and align its indicator with ${view}`);
   }
   await navigate(client, `${origin}/posts/${VISUAL_POST_ID}`);
   await waitForBrowserState(client, 'document.querySelector(".theme-toggle[aria-checked=true]") && document.querySelector(".post-title")');
@@ -1739,6 +1763,11 @@ async function checkListingInteractions(client, origin) {
     return strip.scrollLeft > 0 && tab.getBoundingClientRect().right <= strip.getBoundingClientRect().right + 1
       && getComputedStyle(tab.querySelector(".filter-emoji")).display === "none";
   })()`);
+  assert.ok(await evaluate(client, `(() => {
+    const active = document.querySelector('.filter-btn[aria-pressed="true"]');
+    return getComputedStyle(active, "::after").content === "none"
+      && Number(getComputedStyle(active).fontWeight) > Number(getComputedStyle(document.querySelector(".filter-btn:not(.active)")).fontWeight);
+  })()`), "distinguish the selected mobile category by weight, not by an underline");
   return targetCount;
 }
 

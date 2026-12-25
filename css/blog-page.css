@@ -116,10 +116,6 @@
   -webkit-user-select: text;
 }
 
-.blog-search input::placeholder {
-  color: var(--text-tertiary);
-}
-
 .blog-search input:focus-visible {
   border-color: var(--accent-cyan);
   box-shadow: 0 0 20px var(--accent-cyan-glow);
@@ -506,37 +502,33 @@
     padding: var(--listing-top) var(--mobile-gutter) calc(88px + env(safe-area-inset-bottom));
   }
 
-  .page-header, .blog-search, .blog-filters {
+  /* Keep the changing heading available to screen readers and SPA focus. */
+  .page-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .blog-search, .blog-filters {
     width: 100%;
     max-width: 480px;
   }
 
-  .page-header {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 52px 0 3px;
-    margin-bottom: 16px;
-    text-align: left;
-  }
-
-  .page-title {
-    font-size: clamp(1.75rem, 7.7vw, 2.15rem);
-    background-image: var(--title-spectrum);
-    margin-bottom: -.12em;
-  }
-
-  .blog-search { margin-bottom: 6px; }
+  /* The 44px theme switch sits outside the SPA content. */
+  .blog-search { padding-right: 56px; margin-bottom: 12px; }
   .blog-search input {
     min-height: 44px;
-    padding: 9px 14px 9px 42px;
-    border-radius: 14px;
-    background: #d2e6ff10;
-    border-color: #d2e6ff14;
+    padding: 9px 16px 9px 44px;
+    background: #d3eaff12;
+    border-color: #d3eaff2e;
     box-shadow: none;
   }
 
-  .blog-search .search-icon { left: 15px; right: auto; width: 17px; height: 17px; }
+  .blog-search .search-icon { left: 17px; right: auto; width: 17px; height: 17px; color: var(--text-secondary); }
 
   .blog-filters {
     position: relative;
@@ -544,7 +536,7 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    gap: clamp(12px, 4vw, 22px);
+    gap: 4px;
     margin-bottom: 16px;
     scrollbar-width: none;
   }
@@ -553,8 +545,7 @@
   .filter-emoji { display: none; }
 
   .blog-filters .filter-btn, .blog-filters .filter-btn.active {
-    position: relative;
-    flex: none;
+    flex: 1 0 auto;
     max-width: 100%;
     min-height: 44px;
     min-width: 44px;
@@ -569,82 +560,66 @@
     transition: transform .16s var(--mobile-ease), color .16s;
   }
 
-  .blog-filters .filter-btn.active { font-weight: 650; }
-  .filter-btn::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 0;
-    height: 3px;
-    width: 24px;
-    margin: auto;
-    background: var(--title-spectrum);
-    border-radius: 3px;
-    transform: scaleX(0);
-    transition: transform .2s var(--mobile-ease);
-  }
-  .filter-btn.active::after { transform: scaleX(1); }
+  .blog-filters .filter-btn.active { color: #95e4f8; font-weight: 700; }
+  [data-theme="light"] .blog-filters .filter-btn.active { color: var(--accent-blue); }
   .filter-btn:focus-visible { outline-offset: -2px; }
 
   .blog-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: clamp(10px, 2.8vw, 14px);
+    gap: 16px clamp(12px, 3.5vw, 16px);
     max-width: 480px;
     align-items: stretch;
   }
 
-  /* WebKit can size an aspect-ratio grid item from the row height rather
-     than the track width. Only the cover needs a fixed height. */
-  .blog-card, .blog-card.visible, .blog-card:hover, .blog-card:focus-within {
+  /* Size the card from its column, not the row height in WebKit. */
+  .blog-grid .blog-card {
     display: flex;
     flex-direction: column;
     width: 100%;
     min-width: 0;
-    border-radius: 17px;
     border: none;
-    background: #f3f5ff0c;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #d3eaff0a, #d3eaff12);
+    box-shadow: 0 4px 14px #07082b0a;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    box-shadow: 0 6px 18px #05082224, inset 0 0 0 1px #c9e3ff0c;
     transform: none;
     transition: transform .16s var(--mobile-ease);
   }
 
-  [data-theme="light"] .blog-card {
-    background: #ffffffdc;
-    box-shadow: 0 5px 18px #2c45700e, 0 1px 3px #23497809;
-  }
-
+  [data-theme="light"] .blog-grid .blog-card { background: #ffffffcf; }
   .blog-card.visible:active { transform: scale(.98); }
 
+  /* Reserve the same 640 × 360 frame for images and their placeholders. */
   .blog-card-cover-placeholder {
     flex: none;
-    height: clamp(88px, 29vw, 146px);
+    height: auto;
+    aspect-ratio: 16 / 9;
   }
 
+  /* Keep the cover clear and reserve a full touch target beside the text. */
   .blog-card-body {
-    display: flex;
-    flex: 1;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 8px;
-    min-width: 0;
-    padding: 11px 12px 13px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    row-gap: 3px;
+    align-items: center;
+    padding: 8px 4px 8px 12px;
   }
 
   .blog-card-title {
-    order: -1;
-    align-self: flex-start;
-    width: 100%;
+    grid-area: 1 / 1;
     margin: 0;
-    font-size: clamp(.9rem, 3.92vw, 1.04rem);
-    line-height: 1.45;
+    font-size: clamp(.9rem, 3.85vw, 1rem);
+    line-height: 1.4;
     letter-spacing: 0;
     overflow-wrap: anywhere;
   }
 
-  /* Keep each configured ink, but drop the desktop badge frame. */
+  .blog-card-title:first-child { grid-row: 1 / 3; }
+
+  /* The desktop badge uses inline category colors; mobile uses quiet text. */
   .blog-card-body .blog-card-category {
-    max-width: 100%;
+    grid-area: 2 / 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -652,66 +627,28 @@
     padding: 0;
     border: none;
     background: none !important;
-    font-size: .73rem;
-    font-weight: 500;
-    letter-spacing: .02em;
+    color: var(--text-tertiary) !important;
+    font-size: .78rem;
     line-height: 1.4;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
-  .blog-card-category::before {
-    content: "";
-    display: inline-block;
-    vertical-align: .16em;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    margin-right: 5px;
-    background: currentColor;
-  }
+  .blog-card-excerpt, .blog-card-meta > span { display: none; }
+  .blog-card-meta { grid-area: 1 / 2 / 3; }
 
-  .blog-card-excerpt, .blog-card-meta > span:not(.card-time) { display: none; }
-  .blog-card-meta {
-    margin-left: auto;
-    min-width: 0;
-    font-size: .71rem;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-  .card-time {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .card-time svg { width: 12px; height: 12px; }
-
-  /* The hit area belongs to the cover, not the text. Keep white strokes
-     readable even over a very light image or a missing-cover gradient. */
   .blog-card .card-bookmark-btn {
-    --accent-bookmark: #ffdb80;
-    position: absolute;
-    top: 2px;
-    right: 2px;
+    --accent-bookmark: var(--text-primary);
     width: 44px;
     height: 44px;
     border-radius: 0;
-    color: white;
-    background: none;
     transform: none;
     transition: transform .16s var(--mobile-ease), color .16s;
   }
-  .card-bookmark-btn::before {
-    content: "";
-    position: absolute;
-    inset: 7px;
-    z-index: -1;
-    background: #10152899;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1px #ffffff24;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-  }
-  .card-bookmark-btn:focus-visible { outline-offset: -4px; border-radius: 50%; }
-  .card-bookmark-btn svg { width: 16px; height: 16px; transition: none; }
+  .blog-card .card-bookmark-btn:hover { background: none; }
+  .card-bookmark-btn:focus-visible { outline-offset: -3px; }
+  .card-bookmark-btn svg { width: 17px; height: 17px; stroke-width: 1.7; transition: none; }
   .card-bookmark-btn.bounce svg { animation-duration: .26s; }
 
   .pagination {
@@ -725,27 +662,29 @@
   .page-btn, .empty-state-action { min-width: 44px; min-height: 44px; }
   .pagination-ellipsis { width: 16px; }
 
-  /* One sliding selection instead of three stacked glass pills. */
+  body[data-page="blog"] .empty-state > svg { display: none; }
+
   .top-actions {
-    --dock-surface: rgba(23, 28, 48, .92);
-    --dock-highlight: linear-gradient(115deg, #4cded729, #8e9cff33 52%, #ed8af229);
+    --dock-padding: 3px;
+    --dock-surface: rgba(23, 28, 48, .9);
+    --dock-highlight: #ffffff12;
     position: fixed;
     top: auto;
     bottom: calc(10px + env(safe-area-inset-bottom));
     left: var(--mobile-gutter);
     right: var(--mobile-gutter);
-    max-width: 292px;
+    max-width: min(72vw, 252px);
     margin: auto;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0;
-    padding: 4px;
-    border: 1px solid rgba(186, 205, 255, .14);
+    padding: var(--dock-padding);
+    border: 1px solid #ffffff14;
     border-radius: 999px;
     background: var(--dock-surface);
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
-    box-shadow: inset 0 1px 0 #ffffff0d, 0 8px 30px #03061d33;
+    box-shadow: 0 4px 20px #040b191a;
     opacity: 1;
     transform: none;
     animation: none;
@@ -754,11 +693,10 @@
   .top-actions::before {
     content: "";
     position: absolute;
-    inset: 4px auto 4px 4px;
-    width: calc((100% - 8px) / 3);
+    inset: var(--dock-padding) auto var(--dock-padding) var(--dock-padding);
+    width: calc((100% - 2 * var(--dock-padding)) / 3);
     background: var(--dock-highlight);
     border-radius: 999px;
-    box-shadow: inset 0 0 0 1px #a5c7ff24;
     pointer-events: none;
     transform: translateX(100%);
     transition: transform .3s var(--transition-smooth);
@@ -770,10 +708,10 @@
     position: relative;
     justify-content: center;
     min-width: 0;
-    gap: 5px;
     min-height: 44px;
     padding: 8px 4px;
-    font-size: .84rem;
+    font-size: .9rem;
+    letter-spacing: .06em;
     color: var(--text-secondary);
     background: none;
     border: 0;
@@ -785,27 +723,22 @@
   }
 
   .action-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .top-actions .action-btn svg { width: 18px; height: 18px; }
+  .top-actions .action-btn svg { display: none; }
   .top-actions .action-btn.active { color: var(--text-primary); font-weight: 600; }
-  .top-actions .action-btn.active svg { color: #8deaf5; }
 
   [data-theme="light"] .top-actions {
-    --dock-surface: rgba(255, 255, 255, .92);
-    --dock-highlight: linear-gradient(115deg, #ccf6f7, #e0e6ff 52%, #f8ddf6);
-    border-color: var(--glass-border);
-    box-shadow: 0 8px 28px #2b41751a;
+    --dock-surface: rgba(255, 255, 255, .9);
+    --dock-highlight: #536a9c16;
+    border-color: #1524510d;
+    box-shadow: 0 5px 18px #16225e0f;
   }
-
-  [data-theme="light"] .top-actions .action-btn.active svg { color: var(--accent-blue); }
 
   .top-actions .action-btn:active, .filter-btn:active,
   .page-btn:not(:disabled):active, .card-bookmark-btn:active { transform: scale(.95); }
 
   @media (max-height: 640px) {
-    .blog-card-cover-placeholder { height: clamp(76px, 15svh, 93px); }
     body[data-page="blog"] { --listing-top: max(12px, env(safe-area-inset-top)); }
-    .page-header { margin-bottom: 8px; }
-    .blog-search { margin-bottom: 2px; }
+    .blog-search { margin-bottom: 6px; }
     .blog-filters { margin-bottom: 10px; }
   }
 

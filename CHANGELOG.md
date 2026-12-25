@@ -2,6 +2,13 @@
 
 All notable changes to this project are tracked here.
 
+## 8.21.0 - 2026-12-25
+
+- Simplify the mobile homepage with a smaller wordmark and three matching text buttons. Remove the decorative emblem and search placeholders while keeping accessible search labels.
+- Align listing search with the theme switch. Keep the mobile heading available for screen readers and SPA focus, and mark the active category with color and weight instead of an underline.
+- Use 16:9 covers in the two-column mobile grid. Place the 44px bookmark beside the title and category, hide reading time and use a compact text-only dock.
+- Extend layout checks and refresh only the reviewed mobile home and listing baselines. Keep desktop and article layouts unchanged.
+
 ## 8.20.0 - 2026-12-25
 
 - Add a compact homepage emblem, search hints and labeled shortcuts in both themes without changing the desktop layout.

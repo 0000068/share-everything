@@ -1,4 +1,4 @@
-> Version: v8.20
+> Version: v8.21
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -50,6 +50,13 @@ The list JSON, article JSON and article HTML handlers have separate per-client, 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.21 Highlights
+
+- Compact home links show the existing labels as matching buttons instead of icons. Desktop links keep their icons and tooltips. Both search inputs retain accessible names without placeholder text.
+- The compact listing places search beside the persistent theme switch. Its heading stays in the accessibility tree as the SPA focus target without taking up a separate row. Active filters use color, weight and `aria-pressed`.
+- The mobile grid sizes each cover, not the card, at 16:9. Titles and categories share a separate row group with a 44px bookmark target. The text-only dock retains its sliding selection and safe-area spacing.
+- Browser checks cover button visibility, search alignment, cover proportions and selection states. Only the compact home and listing baselines changed.
 
 ### Version v8.20 Highlights
 
