@@ -345,8 +345,12 @@ function createCategoryNavigation(rawConfig = {}) {
     };
   }
 
-  function buildPublicCategories({ database, schema, posts = [] } = {}) {
-    const categoryOptions = readCategorySelectOptions(database, schema);
+  function buildPublicCategories({
+    database,
+    schema,
+    posts = [],
+    categoryOptions = readCategorySelectOptions(database, schema),
+  } = {}) {
     const byKey = new Map();
     const addCategory = (name, details = {}) => {
       const normalizedName = normalizeCategoryName(name);

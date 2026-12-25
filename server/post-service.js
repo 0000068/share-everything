@@ -70,6 +70,7 @@ const {
   decoratePostSummary,
 } = CATEGORY_NAVIGATION;
 const postSearchTextCache = new WeakMap();
+const categorySnapshots = new WeakMap();
 
 const databaseMetadataCache = createTtlSlot();
 const databaseMetadataSingleFlight = createSingleFlight({
@@ -135,6 +136,17 @@ function createIncompleteContentError(message, resourceType = "database") {
 
 function getCachedDatabaseMetadata() {
   return databaseMetadataCache.get();
+}
+
+// Keep derived options private to this metadata version. RSS and sitemap never need them.
+function getCategorySnapshot(metadata) {
+  const cached = categorySnapshots.get(metadata);
+  if (cached) return cached;
+
+  const options = readCategorySelectOptions(metadata.database, metadata.contentSchema);
+  const snapshot = { options, lookup: buildCategoryOptionLookup(options) };
+  categorySnapshots.set(metadata, snapshot);
+  return snapshot;
 }
 
 function getCachedPublicPageSummaries() {
@@ -233,7 +245,7 @@ async function queryDatabasePages({ filter, schema = null, publicAccessPolicy = 
     } = parseNotionPaginationResponse(data, { resourceType: "database" });
     for (const page of pageResults) {
       if (!isPublicPage(page, publicAccessPolicy)) continue;
-      summaries.push(withCoverImageSignature(mapNotionPage(page, { includeSearchText: true, schema })));
+      summaries.push(withCoverImageSignature(mapNotionPage(page, { schema })));
     }
     if (nextCursor && seenCursors.has(nextCursor)) {
       throw createNotionRequestError("Notion API repeated a database pagination cursor", {
@@ -274,10 +286,6 @@ function filterPostsBySearch(posts, search) {
   }
 
   return posts.filter((post) => {
-    if (typeof post?._searchText === "string" && post._searchText) {
-      return post._searchText.includes(normalizedSearch);
-    }
-
     if (!post || typeof post !== "object") {
       return false;
     }
@@ -315,7 +323,7 @@ function hasPostQueryFilters(filters) {
   return Boolean(filters?.category || filters?.search);
 }
 
-async function getPublicPageSummaries({ operation } = {}) {
+async function getPublicPageSummaries({ operation, metadata: resolvedMetadata } = {}) {
   const cacheTtlMs = PUBLIC_PAGE_SUMMARY_CACHE_TTL_MS;
   if (cacheTtlMs > 0) {
     const cached = getCachedPublicPageSummaries();
@@ -332,7 +340,7 @@ async function getPublicPageSummaries({ operation } = {}) {
       }
     }
 
-    const metadata = await getDatabaseMetadata({ operation: sharedOperation });
+    const metadata = resolvedMetadata ?? await getDatabaseMetadata({ operation: sharedOperation });
     const pages = await queryDatabasePages({
       filter: metadata.publicAccessPolicy.filter,
       publicAccessPolicy: metadata.publicAccessPolicy,
@@ -358,16 +366,16 @@ async function getPublicPageSummaries({ operation } = {}) {
   }, { signal }), { signal: operation?.signal });
 }
 
-async function loadPublicPagesForQuery(filters, { operation } = {}) {
+async function loadPublicPagesForQuery(filters, { operation, metadata: resolvedMetadata } = {}) {
   const cachedSummaries = getCachedPublicPageSummaries();
   if (cachedSummaries?.pages) {
     return { ...cachedSummaries, cacheable: false };
   }
 
-  const metadata = filters?.category ? await getDatabaseMetadata({ operation }) : null;
-  const categoryFilter = metadata && buildCategoryFilter(filters.category, metadata.contentSchema);
+  const metadata = resolvedMetadata ?? (filters?.category ? await getDatabaseMetadata({ operation }) : null);
+  const categoryFilter = metadata && buildCategoryFilter(filters?.category, metadata.contentSchema);
   if (!categoryFilter) {
-    const pages = await getPublicPageSummaries({ operation });
+    const pages = await getPublicPageSummaries({ operation, metadata });
     return {
       pages,
       expiresAt: getCachedPublicPageSummaries()?.expiresAt || 0,
@@ -375,12 +383,9 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
     };
   }
 
-  const categoryOptions = readCategorySelectOptions(metadata.database, metadata.contentSchema);
-  const isKnownCategory = (
-    !filters.category
-    || categoryOptions.some((option) => option.name === filters.category)
-  );
-  if (!isKnownCategory) {
+  const { options } = getCategorySnapshot(metadata);
+  // The presentation lookup is case-insensitive; Notion prefilters require an exact name.
+  if (!options.some((option) => option.name === filters.category)) {
     return {
       pages: [],
       expiresAt: 0,
@@ -407,17 +412,17 @@ async function loadPublicPagesForQuery(filters, { operation } = {}) {
 }
 
 async function queryPublicPages(query = {}, { operation, signal } = {}) {
-  if (!operation) {
-    return runWithNotionOperation((nextOperation) => queryPublicPages(query, {
-      operation: nextOperation,
-    }), { signal });
-  }
+  if (operation) return queryPagesForOperation(query, operation);
+  return runWithNotionOperation((nextOperation) => queryPagesForOperation(query, nextOperation), { signal });
+}
 
+// Pass only resolved data into shared loaders, never a subscriber's operation or pending request.
+async function queryPagesForOperation(query, operation, metadata) {
   const filters = normalizePostQueryFilters(query);
   // Search uses the summary cache and its single flight directly. Only a
   // category-prefiltered Notion result needs a second cache entry.
   if (!filters.category) {
-    const pages = await getPublicPageSummaries({ operation });
+    const pages = await getPublicPageSummaries({ operation, metadata });
     return hasPostQueryFilters(filters) ? filterPostsBySearch(pages, filters.search) : pages;
   }
   const cachedSummaries = getCachedPublicPageSummaries();
@@ -437,7 +442,7 @@ async function queryPublicPages(query = {}, { operation, signal } = {}) {
       if (warmSummaries?.pages) return warmSummaries.pages;
       const cachedDuringWait = getCachedPublicPageQuery(cacheKey);
       if (cachedDuringWait) return cachedDuringWait;
-      const loaded = await loadPublicPagesForQuery(filters, { operation: sharedOperation });
+      const loaded = await loadPublicPagesForQuery(filters, { operation: sharedOperation, metadata });
       if (loaded.cacheable && loaded.expiresAt > 0) {
         cachePublicPageQuery(cacheKey, loaded.pages, loaded.expiresAt, { operation: sharedOperation });
       }
@@ -476,13 +481,11 @@ async function queryPublicPosts({
   }
 
   const metadata = await getDatabaseMetadata({ operation });
-  const results = await queryPublicPages({ category, search }, { operation });
-  const categoryOptions = readCategorySelectOptions(metadata.database, metadata.contentSchema);
-  const categoryOptionLookup = buildCategoryOptionLookup(categoryOptions);
+  const results = await queryPagesForOperation({ category, search }, operation, metadata);
+  const { options, lookup } = getCategorySnapshot(metadata);
   const cachedSummaries = getCachedPublicPageSummaries()?.pages;
   const categories = buildPublicCategories({
-    database: metadata.database,
-    schema: metadata.contentSchema,
+    categoryOptions: options,
     posts: Array.isArray(cachedSummaries) ? cachedSummaries : results,
   });
 
@@ -502,7 +505,7 @@ async function queryPublicPosts({
   const sliceStart = (currentPage - 1) * safePageSize;
   const pageResults = results
     .slice(sliceStart, sliceStart + safePageSize)
-    .map((post) => decoratePostSummary(post, categoryOptionLookup));
+    .map((post) => decoratePostSummary(post, lookup));
 
   return {
     results: pageResults,
@@ -566,12 +569,9 @@ async function fetchPublicPost(pageId, { signal } = {}) {
         getDatabaseMetadata({ operation }),
       ]);
       const publicPage = assertPublicPage(page, metadata.publicAccessPolicy);
-      const categoryOptions = readCategorySelectOptions(metadata.database, metadata.contentSchema);
-      const categoryOptionLookup = buildCategoryOptionLookup(categoryOptions);
-      const summary = withCoverImageSignature(decoratePostSummary(mapNotionPage(publicPage, {
-        includeSearchText: true,
-        schema: metadata.contentSchema,
-      }), categoryOptionLookup));
+      const { lookup } = getCategorySnapshot(metadata);
+      const mapped = mapNotionPage(publicPage, { schema: metadata.contentSchema });
+      const summary = withCoverImageSignature(decoratePostSummary(mapped, lookup));
       const blocks = await fetchAllBlockChildren(
         publicPage.id,
         0,

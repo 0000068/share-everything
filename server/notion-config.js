@@ -71,10 +71,6 @@ function readSiteConfig() {
   }
 }
 
-function readConfiguredSiteOrigin(config = {}) {
-  return typeof config.siteUrl === "string" ? config.siteUrl : "";
-}
-
 function normalizeSiteName(value, fallback = DEFAULT_SITE_NAME) {
   const candidate = typeof value === "string" && value.trim() ? value.trim() : fallback;
   return candidate || DEFAULT_SITE_NAME;
@@ -84,20 +80,50 @@ function getSiteName(config = readSiteConfig()) {
   return normalizeSiteName(config?.siteName);
 }
 
-function normalizeSiteOrigin(value, fallback = SAFE_FALLBACK_SITE_ORIGIN) {
-  const candidate = typeof value === "string" && value.trim() ? value.trim() : fallback;
+// Only an unmodified template URL in a different, identifiable Git project
+// may inherit Vercel's stable production domain. Request headers and preview
+// deployment aliases are never canonical origins.
+function getTemplateProjectHost(config, env, warn) {
+  const source = config.templateSource;
+  if (env.VERCEL !== "1" || typeof source?.repository !== "string" || !source.repository
+    || !source.siteUrl || source.siteUrl !== config.siteUrl) return "";
+  const owner = env.VERCEL_GIT_REPO_OWNER?.trim();
+  const slug = env.VERCEL_GIT_REPO_SLUG?.trim();
+  if (`${owner}/${slug}`.toLowerCase() === source.repository.toLowerCase()) return "";
+  const host = env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || "";
+  // Vercel supplies a host, not a URL, port, path, userinfo or wildcard.
+  if (owner && slug && host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host)) {
+    return host.toLowerCase();
+  }
+  if (warn) console.warn("Cannot verify the Vercel Git project and production domain. Set SITE_URL if this is a template copy.");
+  return "";
+}
 
+function normalizeSiteOrigin(rawUrl, field = "siteUrl") {
+  const value = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  const url = URL.parse(value);
+  if (!url || !/^https?:\/\/[^/?#]/i.test(value) || /[\s\\]/.test(value)) {
+    throw new Error(`${field} must use http:// or https:// with a valid host`);
+  }
+  if (url.username || url.password) throw new Error(`${field} must not include embedded credentials`);
+  return url.origin;
+}
+
+function resolveSiteOrigin(config = readSiteConfig(), env = process.env, { strict = false } = {}) {
   try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("SITE_URL must use http or https");
-    }
-    return parsed.origin;
+    if (env.SITE_URL?.trim()) return normalizeSiteOrigin(env.SITE_URL, "SITE_URL");
+    const host = getTemplateProjectHost(config, env, strict);
+    if (host) return `https://${host}`;
   } catch (error) {
-    if (candidate !== fallback) {
-      console.warn(`Invalid SITE_URL "${candidate}", falling back to ${fallback}.`);
-    }
-    return fallback.replace(/\/+$/, "");
+    if (strict) throw error;
+    // A bad env value must not prevent loading the handlers or be echoed to logs.
+    console.warn("Invalid site origin; check site.config.json and SITE_URL.");
+  }
+  try {
+    return normalizeSiteOrigin(config.siteUrl);
+  } catch (error) {
+    if (strict) throw error;
+    return SAFE_FALLBACK_SITE_ORIGIN;
   }
 }
 
@@ -179,7 +205,7 @@ module.exports = {
   normalizePositiveNumber,
   normalizeSiteName,
   normalizeSiteOrigin,
-  readConfiguredSiteOrigin,
+  resolveSiteOrigin,
   readCsvEnv,
   readSiteConfig,
 };

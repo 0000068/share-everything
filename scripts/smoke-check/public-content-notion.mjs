@@ -1,3 +1,5 @@
+import { assertCategoryOrder, mockSiteConfig, runPostServiceRegressionChecks } from "./post-service-regressions.mjs";
+
 export async function runPublicContentAndNotionChecks(context) {
   const {
     assert,
@@ -233,13 +235,22 @@ expectIncludes(serverNotionSchemaJs, "buildContentSchema", "schema service shoul
 expectIncludes(serverNotionSchemaJs, "buildDatabaseSorts", "schema service should derive list sorting from the resolved schema");
 expectIncludes(serverPostServiceJs, "normalizePostQueryFilters", "post service should normalize category and search inputs before querying");
 expectIncludes(serverPostServiceJs, "PUBLIC_SEARCH_QUERY_MAX_LENGTH", "post service should cap public search query input length");
-expectIncludes(serverNotionClientJs, "normalizeSiteOrigin", "notion client should validate SITE_URL before generating public URLs");
+for (const [siteUrl, expected] of [
+  ["https://override.example/blog?preview=1", "https://override.example"],
+  ["ftp://invalid.example", "https://fixture.example"],
+]) {
+  const client = loadCommonJsModule("server/notion-client.js", [], {
+    __moduleMocks: mockSiteConfig(),
+    process: { env: { SITE_URL: siteUrl } },
+    console: { ...console, warn() {} },
+  });
+  assert.equal(client.getSiteOrigin(), expected, "notion client should validate SITE_URL before generating public URLs");
+}
 expectIncludes(serverPostServiceJs, "parseNotionPaginationResponse(data", "post service should fail closed on malformed Notion list pagination payloads");
 expectIncludes(serverBlockServiceJs, "parseNotionPaginationResponse(data", "block service should fail closed on malformed Notion block pagination payloads");
 expectIncludes(serverPostServiceJs, "seenCursors.has(nextCursor)", "post service should reject repeated Notion database cursors");
 expectIncludes(serverBlockServiceJs, "seenCursors.has(nextCursor)", "block service should reject repeated Notion block cursors");
 expectIncludes(serverPostServiceJs, "{ signal: operation?.signal }", "shared Notion metadata/list work should observe caller cancellation");
-expectIncludes(serverPostServiceJs, "includeSearchText: true", "post service should precompute public post search text when mapping Notion pages");
 expectIncludes(serverPostServiceJs, "hasPostQueryFilters", "post service should detect when filtered queries need extra work");
 expectIncludes(serverNotionClientJs, "NOTION_REQUEST_TIMEOUT_MS", "notion client should define a request timeout for upstream calls");
 expectIncludes(serverNotionClientJs, "AbortController", "notion client should abort slow Notion requests");
@@ -617,7 +628,11 @@ assert.equal(
   null,
   "category prefilter should disable itself instead of breaking requests when the Notion schema drifts",
 );
-const dynamicPublicCategories = serverNotionHelpers.buildPublicCategories({
+const defaultNavigation = loadCommonJsModule("server/notion-server.js", [], {
+  __moduleMocks: mockSiteConfig(),
+  process: { env: {} },
+});
+const dynamicPublicCategories = defaultNavigation.buildPublicCategories({
   database: {
     properties: {
       Category: {
@@ -640,23 +655,21 @@ const dynamicPublicCategories = serverNotionHelpers.buildPublicCategories({
     { category: "项目记录" },
   ],
 });
-function dedupeCategoryNames(names) {
-  const seen = new Set();
-  return names.filter((name) => {
-    const key = String(name || "").trim().toLowerCase();
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
+const navigation = loadCommonJsModule("server/category-navigation.js");
+const configuredFeatured = serverNotionHelpers.buildPublicCategories()[1];
+assert.equal(configuredFeatured.view, "category");
 assert.equal(
-  JSON.stringify(dynamicPublicCategories.map((category) => category.name)),
-  JSON.stringify(dedupeCategoryNames(["全部", featuredCategoryName, "AI", "读书", "项目记录"])),
+  configuredFeatured.name,
+  navigation.normalizeCategoryName(featuredCategoryName) || navigation.DEFAULT_FEATURED_CATEGORY_NAME,
+  "the site's featured category must remain pinned even when it shares a system view name",
+);
+assertCategoryOrder(
+  dynamicPublicCategories,
+  ["精选", "AI", "读书", "项目记录"],
   "server notion layer should build category navigation from Notion select options plus used post categories while pinning featured",
 );
 assert.equal(
-  serverNotionHelpers.decoratePostSummary({ id: "custom-category", category: "AI" }, new Map([[
+  defaultNavigation.decoratePostSummary({ id: "custom-category", category: "AI" }, new Map([[
     "ai",
     { name: "AI", notionColor: "blue", optionIndex: 0 },
   ]])).categoryLabel,
@@ -763,9 +776,9 @@ const queryCacheFetchCounts = {
 };
 const queryCacheRequestBodies = [];
 const queryCacheServerNotion = loadCommonJsModule("server/post-service.js", [], {
+  __moduleMocks: mockSiteConfig(),
   process: {
     env: {
-      ...process.env,
       NOTION_TOKEN: "test-token",
       NOTION_DATABASE_ID: "774e5730f4c604cfc59a026143279a65",
       SITE_URL: "https://example.com",
@@ -933,9 +946,9 @@ assert.equal(
   1,
   "server notion layer should still apply local search filtering after the category-prefiltered query returns",
 );
-assert.equal(
-  JSON.stringify(firstCachedQuery.categories.map((category) => category.name)),
-  JSON.stringify(dedupeCategoryNames(["全部", featuredCategoryName, "Tech", "AI"])),
+assertCategoryOrder(
+  firstCachedQuery.categories,
+  ["精选", "Tech", "AI"],
   "server notion layer should include Notion select options in public list category navigation",
 );
 assert.equal(
@@ -968,6 +981,8 @@ assert.equal(
   null,
   "search-only queries must not store a second copy of the summary array",
 );
+
+await runPostServiceRegressionChecks();
 
 const staleMetadataFetches = [];
 const staleMetadataService = loadCommonJsModule("server/post-service.js", [], {

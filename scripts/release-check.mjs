@@ -129,12 +129,12 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
   });
 }
 
-console.log("Running release checks in parallel: check, build, audit:dependencies, visual:check (VISUAL_STRICT=1)");
+console.log("Running release checks in parallel: check, build, audit:dependencies, visual:check (VISUAL_STRICT=1, VISUAL_SKIP_DIFF=0)");
 const results = await Promise.all([
   runNpmScript("check", {}, stopSiblingsAfterFailure),
   runNpmScript("build", {}, stopSiblingsAfterFailure),
   runNpmScript("audit:dependencies", {}, stopSiblingsAfterFailure),
-  runNpmScript("visual:check", { VISUAL_STRICT: "1" }, stopSiblingsAfterFailure),
+  runNpmScript("visual:check", { VISUAL_STRICT: "1", VISUAL_SKIP_DIFF: "0" }, stopSiblingsAfterFailure),
 ]);
 
 const failedResult = firstFailureResult || results.find(isFailedResult);

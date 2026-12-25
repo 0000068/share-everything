@@ -72,14 +72,8 @@ export function runPerformanceContractChecks({ assert, pageHtmlByLabel, rootDir,
     blogHtml.includes("data-blog-bootstrap") && blogHtml.indexOf("data-blog-bootstrap") < blogHtml.indexOf("data-spa-runtime"),
     "blog data bootstrap should execute before app.js",
   );
-  assert.doesNotMatch(
-    blogHtml,
-    /\/js\/notion-article-renderer\.js(?:\?|")/,
-    "blog critical assets should not include the article shell renderer",
-  );
-  assert.doesNotMatch(
-    blogHtml,
-    /\/js\/notion-content\.js(?:\?|")/,
-    "blog critical assets should not include the full article block renderer",
-  );
+  for (const [label, html] of pageHtmlByLabel) {
+    assert.doesNotMatch(html, /\/js\/notion-(?:article-renderer|content)\.js(?:\?|")/,
+      `${label} must not preload rendering modules needed only for client recovery`);
+  }
 }

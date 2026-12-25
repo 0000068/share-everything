@@ -1,12 +1,8 @@
 (() => {
   function initPostPage({ restoration } = {}) {
     const notionApi = window.NotionAPI;
-    const sharedContent = window.NotionContent || {};
     const siteUtils = window.SiteUtils || {};
     const bookmarkManager = window.BookmarkManager || null;
-    const buildArticleStructuredData = typeof sharedContent.buildArticleStructuredData === "function"
-      ? sharedContent.buildArticleStructuredData
-      : null;
     const siteName =
       typeof siteUtils.getSiteName === "function" ? siteUtils.getSiteName() : "Site";
     const skeletonEl = document.getElementById("postSkeleton");
@@ -36,7 +32,7 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v822-98bf5a56c610", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v823-e9d6b61966a3", seoOrigin,
     ).href;
     let isDisposed = false;
     let bookmarkClickHandler = null;
@@ -88,6 +84,8 @@
     }
 
     function syncCanonicalLocation(postId) {
+      // A pending Back/Forward can leave the old article mounted during recovery.
+      if (window.SPARouter?.getActiveHistoryEntry?.() === null) return getPostSeoUrl(postId);
       const canonicalHref = new URL(getCanonicalPostUrl(postId)).href;
       const currentUrl = new URL(window.location.href);
       const nextUrl = new URL(canonicalHref);
@@ -333,6 +331,45 @@
       return () => disposePostPage();
     }
 
+    function renderClientArticle(post, canonicalUrl) {
+      const sharedContent = window.NotionContent;
+      const structuredDataImage =
+        typeof siteUtils.resolveShareImageUrl === "function"
+          ? siteUtils.resolveShareImageUrl(post.coverImage, defaultShareImageUrl, seoOrigin)
+          : defaultShareImageUrl;
+      const title = window.NotionContentShared.formatSiteTitle(document.documentElement?.dataset?.articleTitle || "{title} — {siteName}", { title: post.title, siteName });
+      const description = post.excerpt || post.title;
+      if (typeof window.updateSeoMeta === "function") {
+        window.updateSeoMeta({
+          title,
+          description,
+          url: canonicalUrl,
+          canonicalUrl,
+          ogImage: structuredDataImage,
+          ogImageAlt: post.title,
+          ogType: "article",
+          robots: "index, follow",
+        });
+      } else {
+        document.title = title;
+        const metaDescription = document.querySelector('meta[name="description"]');
+        if (metaDescription) {
+          metaDescription.content = description;
+        }
+      }
+
+      // SAFETY: notionApi.renderPostArticle() delegates to the shared
+      // NotionContent renderer, which escapes text and sanitizes URLs/CSS.
+      contentEl.innerHTML = notionApi.renderPostArticle(post);
+      window.StructuredData?.set?.("post-article", sharedContent.buildArticleStructuredData(post, {
+        canonicalUrl,
+        baseOrigin: seoOrigin,
+        defaultShareImageUrl,
+        imageUrl: structuredDataImage,
+        siteName,
+      }));
+    }
+
     async function loadPost() {
       if (!postId) {
         showEmpty("not-found");
@@ -346,74 +383,32 @@
       let loadController = null;
       try {
         const initialPostData = readInitialPostData();
-        const hasMatchingInitialData = isCurrentPostId(initialPostData?.id);
-        const canHydrateFromInitialData = hasMatchingInitialData && hasServerRenderedContent();
+        const canHydrateFromInitialData = isCurrentPostId(initialPostData?.id) && contentEl.childElementCount > 0;
+        let post = initialPostData;
         if (!canHydrateFromInitialData) {
-          activePostLoadController?.abort();
           loadController = new AbortController();
           activePostLoadController = loadController;
-        }
-        const post = canHydrateFromInitialData
-          ? initialPostData
-          : await notionApi.getPost(postId, { signal: loadController.signal });
-        if (isDisposed || loadController?.signal.aborted) return;
-
-        if (!post) {
-          showEmpty("not-found");
-          return;
-        }
-
-        const canonicalUrl = syncCanonicalLocation(post.id);
-        const structuredDataImage =
-          typeof siteUtils.resolveShareImageUrl === "function"
-            ? siteUtils.resolveShareImageUrl(post.coverImage, defaultShareImageUrl, seoOrigin)
-            : defaultShareImageUrl;
-        const title = window.NotionContentShared.formatSiteTitle(document.documentElement?.dataset?.articleTitle || "{title} — {siteName}", { title: post.title, siteName });
-        const description = post.excerpt || post.title;
-        if (typeof window.updateSeoMeta === "function") {
-          window.updateSeoMeta({
-            title,
-            description,
-            url: canonicalUrl,
-            canonicalUrl,
-            ogImage: structuredDataImage,
-            ogImageAlt: post.title,
-            ogType: "article",
-            robots: "index, follow",
-          });
-        } else {
-          document.title = title;
-          const metaDescription = document.querySelector('meta[name="description"]');
-          if (metaDescription) {
-            metaDescription.content = description;
+          post = await notionApi.getPost(postId, { signal: loadController.signal });
+          if (isDisposed || loadController.signal.aborted) return;
+          if (!post) {
+            showEmpty("not-found");
+            return;
           }
+          await window.loadPostRenderer();
+          if (isDisposed || loadController.signal.aborted) return;
         }
-
-        const shouldReuseServerMarkup = canHydrateFromInitialData && contentEl.childElementCount > 0;
-        if (!shouldReuseServerMarkup) {
-          // SAFETY: notionApi.renderPostArticle() delegates to the shared
-          // NotionContent renderer, which escapes text and sanitizes URLs/CSS.
-          contentEl.innerHTML = notionApi.renderPostArticle(post);
-        }
+        const canonicalUrl = syncCanonicalLocation(post.id);
+        // The router transfers the SSR head (including JSON-LD) before init.
+        // Do not serialize the body or replace valid metadata on this path.
+        if (!canHydrateFromInitialData) renderClientArticle(post, canonicalUrl);
 
         const recovered = emptyEl.dataset.ssrEmpty === "unavailable";
         showArticle();
         if (recovered) announceStatus("文章内容已恢复。");
-        contentEl.style.animation = shouldReuseServerMarkup || siteUtils.isCompactLayout?.()
+        contentEl.style.animation = canHydrateFromInitialData || siteUtils.isCompactLayout?.()
           ? "" : "fadeInUp 0.6s ease both";
-        if (buildArticleStructuredData) {
-          window.StructuredData?.set?.("post-article", buildArticleStructuredData(post, {
-            canonicalUrl,
-            baseOrigin: seoOrigin,
-            defaultShareImageUrl,
-            imageUrl: structuredDataImage,
-            siteName,
-          }));
-        } else {
-          window.StructuredData?.clear?.("post-article");
-        }
         const spaContent = document.getElementById("spa-content");
-        if (!shouldReuseServerMarkup) {
+        if (!canHydrateFromInitialData) {
           window.requestAnimationFrame(() => {
             if (!isDisposed) window.scrollToPageFragment?.();
           });

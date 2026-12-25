@@ -13,6 +13,7 @@ import {
   normalizeSiteOrigin,
   parseArgs as parseRebrandArgs,
 } from "../rebrand-site.mjs";
+import { assertProductionConfig } from "../build-static.mjs";
 import { checkSiteBrand } from "./site-brand.mjs";
 import categoryNavigation from "../../server/category-navigation.js";
 
@@ -62,6 +63,23 @@ export async function runOnboardingChecks({ assert }) {
   const shortInvalid = inspectDatabaseIdInput("not-a-valid-id");
   assert.equal(shortInvalid.valid, false, "malformed ID should be rejected");
   assert.equal(inspectDatabaseIdInput("").valid, false, "empty ID should be rejected");
+
+  const production = { VERCEL: "1", VERCEL_ENV: "production" };
+  for (const env of [{}, { CI: "true" }, { VERCEL_ENV: "production" }, { VERCEL: "1", VERCEL_ENV: "preview" }]) {
+    assert.doesNotThrow(() => assertProductionConfig(env));
+  }
+  for (const id of [SYNTHETIC_DB_ID, SYNTHETIC_DB_UUID, `https://www.notion.so/blog-${SYNTHETIC_DB_ID}?v=${SYNTHETIC_VIEW_ID}`]) {
+    assert.doesNotThrow(() => assertProductionConfig({ ...production, NOTION_TOKEN: "fixture", NOTION_DATABASE_ID: id }));
+  }
+  assert.throws(() => assertProductionConfig(production), /NOTION_TOKEN.*NOTION_DATABASE_ID/);
+  assert.throws(() => assertProductionConfig({ ...production, NOTION_TOKEN: "   ", NOTION_DATABASE_ID: SYNTHETIC_DB_ID }), /NOTION_TOKEN/);
+  assert.throws(() => assertProductionConfig({
+    ...production, NOTION_TOKEN: "private-token", NOTION_DATABASE_ID: "private-id", SITE_URL: "https://user:private-password@example.com",
+  }), (error) => {
+    assert.match(error.message, /NOTION_DATABASE_ID.*SITE_URL/);
+    assert.doesNotMatch(error.message, /private-/);
+    return true;
+  });
 
   // 2. diagnoseNotionDatabaseSchema (matched, missing optional, and wrong-type columns)
   const mockDb = {
@@ -239,6 +257,7 @@ export async function runOnboardingChecks({ assert }) {
     const rebrandedManifest = JSON.parse(fs.readFileSync(path.join(rebrandFixtureRoot, "manifest.webmanifest"), "utf8"));
 
     checkSiteBrand({
+      config: JSON.parse(fs.readFileSync(path.join(rebrandFixtureRoot, "site.config.json"), "utf8")),
       siteName: "Alice Notes",
       indexHtml: rebrandedIndex,
       blogHtml: rebrandedBlog,

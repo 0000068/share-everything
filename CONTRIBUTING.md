@@ -14,21 +14,13 @@ Install the exact dependency tree first:
 npm ci
 ```
 
-The repository and CI pin `npm@11.9.0` through `packageManager`; if `npm --version` differs, run `npm install --global npm@11.9.0` before the clean install. On Windows PowerShell, use `npm.cmd ci`. Then run the release gates on macOS/Linux:
+The repository and CI pin `npm@11.9.0` through `packageManager`; if `npm --version` differs, run `npm install --global npm@11.9.0` before the clean install. On Windows PowerShell, use `npm.cmd ci`.
 
-```bash
-npm run check
-npm run verify:release
-```
+For everyday development, run `npm run check` (`npm.cmd run check` in PowerShell). It covers ESLint, module boundaries and cycles, generated file consistency, the asset fingerprint and versioned references, performance budgets, and smoke tests including RSS. After editing frontend assets or branding, run `npm run assets:sync` before checking.
 
-Or from Windows PowerShell:
+For a release, use `npm.cmd run verify:release` on Windows **instead of repeating `check`**. It runs `check`, the static build, the dependency audit (requires npm registry access), and strict browser checks in parallel. All seven pixel baselines are required. The release command forces `VISUAL_STRICT=1` and `VISUAL_SKIP_DIFF=0`. Do not point the output directory at the baselines or refresh them just to clear a failure.
 
-```powershell
-npm.cmd run check
-npm.cmd run verify:release
-```
-
-`check` 依次执行 ESLint、生产模块边界/循环依赖检查、生成文件一致性检查、性能契约和 smoke suite。`verify:release` 并行执行 `check`、正式静态构建、依赖审计和严格的真实浏览器与本机像素 baseline 回归；高危依赖或缺失任何已声明场景的 baseline 都会失败。依赖审计需要访问 npm registry。Pull request CI 同样检查构建和依赖，并在 Linux Chrome 中执行不依赖平台字体像素的结构契约。
+CI checks and builds on Node 22.13.0 and Node 24, audits on Node 24, and tests structure and interactions in Linux Chrome without comparing Windows font pixels.
 
 `notion:live-check` is optional and requires real `NOTION_TOKEN` and `NOTION_DATABASE_ID` values.
 

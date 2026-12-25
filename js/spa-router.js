@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v822-98bf5a56c610"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v823-e9d6b61966a3"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -487,6 +487,14 @@
     return activePageUrl;
   }
 
+  // During a traversal the old page is still mounted, but the browser already
+  // points at the destination. Only the displayed entry can accept local edits.
+  function getActiveHistoryEntry() {
+    const index = currentHistoryIndex() ?? activeHistoryIndex;
+    if (index !== activeHistoryIndex || activePageUrl !== resolveUrl(window.location.href).href) return null;
+    return `${index}:${activePageUrl}`;
+  }
+
   function isHashOnlyHistoryChange(previousUrl, nextUrl) {
     const previous = resolveUrl(previousUrl);
     const next = resolveUrl(nextUrl);
@@ -808,6 +816,7 @@
         writeHistory(previousPageUrl);
       }
       activePageUrl = previousPageUrl;
+      if (!pushState) activeHistoryIndex = previousIndex;
       pageSwapPendingCommit = false;
 
       try {
@@ -969,10 +978,11 @@
         content.querySelector?.("#postContent")?.setAttribute("data-mobile-entry", "");
       }
       const restoration = !pushState ? getMobileRestoration() : null;
-      PageRuntime.initializePage(targetPageId, { restoration, resumeListing, listingError });
-      // Page initialization can replace a noncanonical listing URL.
-      syncCurrentUrl();
+      // The new listing owns this entry before it normalizes the URL in init.
+      activePageUrl = targetUrl.href;
       if (!pushState && Number.isSafeInteger(targetIndex)) activeHistoryIndex = targetIndex;
+      PageRuntime.initializePage(targetPageId, { restoration, resumeListing, listingError });
+      syncCurrentUrl();
       pageSwapPendingCommit = false;
       window.NavigationFeedback?.clear?.();
 
@@ -1221,6 +1231,6 @@
 
   window.SPARouter = {
     navigate, cancelPendingNavigation, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory,
-    returnToListing, getMobileRestoration,
+    returnToListing, getMobileRestoration, getActiveHistoryEntry,
   };
 })();

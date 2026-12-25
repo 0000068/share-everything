@@ -26,7 +26,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { computeExpectedAssetVersion } from "./lib/asset-fingerprint.mjs";
+import { assertAssetVersionsCurrent } from "./lib/asset-stamp.mjs";
+import { runVisualReleaseChecks } from "./smoke-check/visual-release.mjs";
 import { VISUAL_SCENARIO_NAMES } from "./lib/visual-scenarios.mjs";
 
 const smokeRequire = createRequire(import.meta.url);
@@ -84,6 +85,9 @@ import {
   "scripts/architecture-check.mjs",
   "scripts/inject-site-meta.mjs",
   "scripts/lib/asset-fingerprint.mjs",
+  "scripts/lib/asset-stamp.mjs",
+  "scripts/smoke-check/post-service-regressions.mjs",
+  "scripts/smoke-check/visual-release.mjs",
   "scripts/lib/html-escape.mjs",
   "scripts/lib/is-main.mjs",
   "scripts/lib/html-rewriter.mjs",
@@ -149,7 +153,7 @@ assert.ok(packageVersionMatch, "package.json version should be a full semver ver
 const [, releaseMajor, releaseMinor] = packageVersionMatch;
 const assetReleaseSuffix = `v${releaseMajor}${releaseMinor}`;
 const configuredSiteOrigin = normalizeConfiguredSiteOrigin(siteConfig.siteUrl);
-const featuredCategoryName = siteConfig.categoryNavigation.featured.name;
+const featuredCategoryName = siteConfig.categoryNavigation?.featured?.name;
 const vercelJson = read("vercel.json");
 const envExample = read(".env.example");
 const webManifestJson = read("manifest.webmanifest");
@@ -246,7 +250,7 @@ const {
 const apiPostHandler = loadCommonJsModule("api/post.js", [], {
   __parse5ForSmokeCheck: parse5ForSmokeCheck,
 });
-const apiRobotsHandler = loadCommonJsModule("api/robots.js");
+const apiRobotsHandler = loadCommonJsModule("api/robots.js", [], { process: { env: {} } });
 const apiPostsDataHandler = loadCommonJsModule("api/posts-data.js");
 const apiPostDataHandler = loadCommonJsModule("api/post-data.js");
 const {
@@ -276,11 +280,7 @@ assert.ok(
   `asset version should include the package release suffix and deterministic 12-hex fingerprint for ${packageMetadata.version}`,
 );
 const smokeRootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-assert.equal(
-  assetVersionValue,
-  computeExpectedAssetVersion(smokeRootDir, assetVersionValue),
-  "ASSET_VERSION fingerprint should match all shipped JS, CSS, assets, and manifest content",
-);
+assertAssetVersionsCurrent(smokeRootDir);
 const assetVersion = `v=${assetVersionValue}`;
 const defaultShareImagePath = SHARED_DEFAULT_SHARE_IMAGE_PATH;
 function collectVersionedStaticAssetVersions(htmlSource) {
@@ -304,7 +304,7 @@ assert.equal(
   configuredSiteName,
   "server site-name helper should read site.config.json",
 );
-expectIncludes(serverNotionClientJs, "readConfiguredSiteOrigin(SITE_CONFIG)", "server site origin fallback should read site.config.json");
+assert.equal(serverNotionConfigHelpers.resolveSiteOrigin(siteConfig, {}), configuredSiteOrigin);
 expectIncludes(serverNotionConfigJs, "function getSiteName", "server configuration should expose the configured site name");
 runServerModuleChecks({
   assert,
@@ -523,8 +523,6 @@ const pageModulePreloadPaths = {
     "common.js",
     "notion-content-utils.js",
     "notion-content-url.js",
-    "notion-article-renderer.js",
-    "notion-content.js",
     "notion-api.js",
     "bookmark.js",
     "post-page.js",
@@ -565,14 +563,14 @@ expectedAppDynamicImports.forEach((src) => {
   assert.ok(dynamicImportSet.has(src), `app.js should lazy-load ${src} through a page loader`);
 });
 expectIncludes(appJs, 'window.PageLoaders = pageLoaders', "app.js should expose page loaders so spa-router can lazy-load on navigation");
-expectIncludes(appJs, "async function loadBlogDataChain", "app.js should keep the blog listing dependency chain explicit");
-expectIncludes(appJs, "async function loadPostRenderingChain", "app.js should use a sequential loading helper to guarantee UMD dependency order");
+expectIncludes(appJs, "async function loadPublicContentClients", "listing and post hydration should share lightweight clients");
 expectIncludes(appJs, "await primeBlogInitialData(context).catch(() => null)", "app.js should finish starting blog data before the listing chain can issue a fallback request");
 const blogLoaderSource = appJs.match(/blog:\s*async \(context = \{\}\) => \{([\s\S]*?)\n\s*\},\n\s*post:/)?.[1] || "";
-assert.match(blogLoaderSource, /await loadBlogDataChain\(\)/, "blog route should load only the lightweight listing chain");
-assert.doesNotMatch(blogLoaderSource, /loadPostRenderingChain/, "blog route should not load article rendering modules");
+assert.match(blogLoaderSource, /await loadPublicContentClients\(\)/, "blog route should load only the lightweight listing chain");
+assert.doesNotMatch(blogLoaderSource, /loadPostRenderer/, "blog route should not load article rendering modules");
 const postLoaderSource = appJs.match(/post:\s*async \(\) => \{([\s\S]*?)\n\s*\},\n\s*\};/)?.[1] || "";
-assert.match(postLoaderSource, /await loadPostRenderingChain\(\)/, "post route should retain the complete article rendering chain");
+assert.match(postLoaderSource, /await loadPublicContentClients\(\)/, "SSR posts still need bookmark and data clients");
+assert.doesNotMatch(postLoaderSource, /loadPostRenderer/, "SSR must not eagerly load the article renderer");
 expectIncludes(appJs, "const ASSET_VERSION =", "app.js should declare a single asset version constant for dynamic imports");
 expectIncludes(appJs, "async function bootInitialPage", "app.js should keep initial page boot sequencing explicit");
 expectIncludes(appJs, "markInitialPageLoadFailure", "app.js should record initial page module load failures");
@@ -615,13 +613,10 @@ expectNotIncludes(blogHtml, 'style="font-size: 0.85rem;"', "blog.html should not
 expectNotIncludes(blogPageJs, 'style="font-size: 0.85rem;"', "blog page renderer should not duplicate empty-state hint typography inline");
 expectIncludes(blogPageJs, "PRIORITY_COVER_IMAGE_COUNT = 1", "blog cards should assign high fetchpriority to at most one valid LCP cover candidate");
 expectIncludes(blogPageJs, "EAGER_COVER_IMAGE_COUNT = 3", "blog cards should eager-load the first desktop row of visible cover images");
-expectIncludes(blogPageJs, "findIndex((post) => resolveSafeCoverImage(post))", "blog cards should select the first real cover rather than prioritizing placeholders");
-expectIncludes(blogPageJs, "highPriority: index === priorityCoverIndex", "blog cards should give high fetchpriority to exactly one real cover candidate");
 expectIncludes(blogPageJs, "mobileDeviceQuery.matches", "blog cards should gate mobile image policy through the shared mobile query");
 expectIncludes(blogPageJs, "resolveSafeCoverImage(post)", "blog cards should use display-safe cover URLs instead of share-image fallbacks");
 expectIncludes(blogPageJs, 'loading="${coverLoading}"', "blog cards should keep lazy loading off the first visible covers");
 expectIncludes(blogPageJs, 'fetchpriority="${coverFetchPriority}"', "blog cards should assign browser fetch priority to cover images");
-expectIncludes(blogPageJs, "preloadCoverImages(data.results)", "blog cards should preload the first visible cover images after list data arrives");
 expectIncludes(blogPageJs, 'data-blog-cover-preload', "blog cards should mark temporary cover preload links for cleanup");
 expectIncludes(blogPageJs, 'window.addEventListener?.("bookmarks:updated", handleBookmarksUpdated)', "blog page should listen for cross-tab bookmark updates");
 expectNotIncludes(blogPageJs, "@canonical-source", "blog page should not keep dead local copies of shared helper fallbacks");
@@ -721,7 +716,7 @@ expectIncludes(packageJson, '"verify:release": "node scripts/release-check.mjs"'
 expectIncludes(packageJson, '"license": "MIT"', "package metadata should match the published README license");
 expectIncludes(releaseCheckJs, "Promise.all([", "release check should run smoke and strict visual checks in parallel");
 expectIncludes(releaseCheckJs, 'runNpmScript("check", {}, stopSiblingsAfterFailure)', "release check should keep the smoke suite in the strict gate");
-expectIncludes(releaseCheckJs, 'runNpmScript("visual:check", { VISUAL_STRICT: "1" }, stopSiblingsAfterFailure)', "release check should run visual regression in strict mode");
+await runVisualReleaseChecks();
 expectIncludes(releaseCheckJs, "stopSiblingsAfterFailure", "release check should stop the sibling task after an early failure");
 expectIncludes(releaseCheckJs, 'stopRunningChildren("SIGTERM")', "release check should terminate sibling tasks with SIGTERM after a failed child");
 expectIncludes(releaseCheckJs, "firstFailureResult || results.find", "release check should report the original failing child instead of a sibling killed during cleanup");
@@ -1820,28 +1815,16 @@ assert.equal(
   "Schema-aware title",
   "page mapping should honor the resolved schema when Notion properties are renamed",
 );
-const mappedPageWithSearchText = notionContentHelpers.mapNotionPage({
+const mappedSearchPage = notionContentHelpers.mapNotionPage({
   id: "post-search",
   properties: {
     Title: { id: "title", name: "Title", type: "title", title: [{ plain_text: "Searchable title" }] },
     Summary: { id: "excerpt", name: "Summary", type: "rich_text", rich_text: [{ plain_text: "Searchable excerpt" }] },
     Tags: { id: "tags", name: "Tags", type: "multi_select", multi_select: [{ name: "Searchable tag" }] },
   },
-}, {
-  includeSearchText: true,
 });
-assert.ok(
-  mappedPageWithSearchText._searchText.includes("searchable title"),
-  "page mapping should still precompute derived search text for server filtering",
-);
-assert.ok(
-  !Object.prototype.propertyIsEnumerable.call(mappedPageWithSearchText, "_searchText"),
-  "page mapping should keep derived search text out of public JSON payloads",
-);
-assert.ok(
-  !JSON.stringify(mappedPageWithSearchText).includes("_searchText"),
-  "page mapping should not serialize derived search text in public responses",
-);
+assert.equal(notionContentHelpers.buildPostSearchText(mappedSearchPage), "searchable title searchable excerpt searchable tag");
+assert.equal(Object.hasOwn(mappedSearchPage, "_searchText"), false, "mapping must not precompute or expose search text");
 const sharedArticleStructuredData = notionContentHelpers.buildArticleStructuredData({
   id: "post-1",
   title: "Structured article",

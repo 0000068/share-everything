@@ -154,7 +154,7 @@ async function checkLinkedWorkspace(assert) {
   const linkedAsset = path.join(site, "js", "linked");
   const linkType = process.platform === "win32" ? "junction" : "dir";
   try {
-    for (const relative of ["scripts/local-server.mjs", "scripts/build-static.mjs", "scripts/lib/dotenv.mjs",
+    for (const relative of ["scripts/local-server.mjs", "scripts/lib/dotenv.mjs",
       "scripts/lib/asset-fingerprint.mjs", "scripts/lib/is-main.mjs", "scripts/fixtures/visual-api-fixtures.mjs"]) {
       const dest = path.join(site, relative);
       await fs.mkdir(path.dirname(dest), { recursive: true });

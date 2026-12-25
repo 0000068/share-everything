@@ -3,7 +3,7 @@
   const canonical = document.querySelector?.('link[rel="canonical"]')?.href;
   const configuredOrigin = new URL(canonical || window.location.href, window.location.origin).origin;
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v822-98bf5a56c610"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v823-e9d6b61966a3"),
     configuredOrigin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =

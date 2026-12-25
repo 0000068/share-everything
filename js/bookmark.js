@@ -258,9 +258,9 @@
     return now - refreshedAt >= BOOKMARK_METADATA_FRESHNESS_MS;
   }
 
-  function getDisplayEntries() {
-    return readBookmarks().map((bookmark) => {
-      const currentSummary = getCurrentPostSummary(bookmark.id);
+  function getDisplayEntries(entries = readBookmarks()) {
+    return entries.map((bookmark) => {
+      const currentSummary = getFresherPostSummarySnapshot(bookmark)?.summary;
       if (currentSummary) {
         return mergeVolatileCoverMetadata(bookmark, currentSummary);
       }
@@ -337,10 +337,12 @@
 
   const permanentlyFailedHydrationIds = new Set();
 
-  function hasStaleMetadata() {
-    return readBookmarks().some((entry) => (
-      !permanentlyFailedHydrationIds.has(entry.id) && needsMetadataHydration(entry)
-    ));
+  function shouldHydrate(entry, ids) {
+    return (!ids || ids.has(entry.id)) && !permanentlyFailedHydrationIds.has(entry.id) && needsMetadataHydration(entry);
+  }
+
+  function hasStaleMetadata(ids) {
+    return readBookmarks().some(entry => shouldHydrate(entry, ids));
   }
 
   const hasLegacyMetadata = hasStaleMetadata;
@@ -458,87 +460,87 @@
     return id ? toggleMembership(id, findBookmarkSource, displayed) : null;
   }
 
-  async function hydrateMissingMetadata({ signal } = {}) {
+  async function hydrateMissingMetadata({ signal, ids, prewarm = true } = {}) {
     if (signal?.aborted) return false;
     if (metadataHydrationTask && !metadataHydrationTask.signal?.aborted) {
       return metadataHydrationTask.promise;
     }
-
-    const getPost = window.NotionAPI?.getPost;
-    const getPostSummary = window.NotionAPI?.getPostSummary;
-    if (typeof getPost !== "function" && typeof getPostSummary !== "function") {
-      return false;
-    }
-
+    const api = window.NotionAPI;
+    if (!api) return false;
     const bookmarks = getAll();
-    const pendingHydration = bookmarks.filter((entry) => (
-      !permanentlyFailedHydrationIds.has(entry.id) && needsMetadataHydration(entry)
-    ));
-    if (pendingHydration.length === 0) {
-      return false;
-    }
+    const pending = bookmarks.filter(entry => shouldHydrate(entry, ids));
+    if (!pending.length) return false;
 
     const task = { signal };
     task.promise = (async () => {
-      const hydratedById = new Map();
+      const ready = new Map();
+      let changed = false;
 
-      for (const bookmark of pendingHydration) {
-        if (signal?.aborted) return false;
-        const freshSummary = getFresherPostSummarySnapshot(bookmark);
-        let source = freshSummary?.summary || null;
-        let refreshedAt = freshSummary?.timestamp || Date.now();
-        if (!source && typeof getPost === "function") {
+      function collect(bookmark, source, refreshedAt) {
+        const entry = createBookmarkEntry({
+          ...bookmark, ...source, metadataVersion: BOOKMARK_METADATA_HYDRATION_GENERATION,
+        }, { timestamp: bookmark.timestamp, metadataRefreshedAt: refreshedAt });
+        if (entry) ready.set(bookmark.id, entry);
+      }
+
+      function useSummary(bookmark) {
+        const snapshot = getFresherPostSummarySnapshot(bookmark);
+        if (!snapshot) return false;
+        collect(bookmark, snapshot.summary, snapshot.timestamp);
+        return true;
+      }
+
+      function flush() {
+        if (signal?.aborted || !ready.size) return;
+        // Re-read membership and timestamps at each commit: another tab can
+        // remove, re-add or refresh an entry while a request is in flight.
+        bookmarksCache = null;
+        for (const entry of readBookmarks()) {
+          const hydrated = ready.get(entry.id);
+          if (!hydrated || validRefreshTime(entry.metadataRefreshedAt) > hydrated.metadataRefreshedAt) continue;
           try {
-            source = await getPost.call(window.NotionAPI, bookmark.id, { signal });
-            refreshedAt = Date.now();
+            localStorage.setItem(META + entry.id, JSON.stringify({ ...hydrated, timestamp: entry.timestamp }));
+            changed = true;
           } catch (error) {
-            if (signal?.aborted) return false;
-            if (error?.status === 404 || error?.status === 400) {
-              permanentlyFailedHydrationIds.add(bookmark.id);
-            }
-            source = null;
+            console.debug("Failed to refresh bookmark metadata:", error);
           }
         }
-
-        if (!source) {
-          continue;
-        }
-
-        const hydratedBookmark = createBookmarkEntry({
-          ...bookmark,
-          ...source,
-          metadataVersion: BOOKMARK_METADATA_HYDRATION_GENERATION,
-        }, {
-          timestamp: bookmark.timestamp,
-          metadataRefreshedAt: refreshedAt,
-        });
-
-        if (!hydratedBookmark) {
-          continue;
-        }
-
-        hydratedById.set(hydratedBookmark.id, hydratedBookmark);
+        bookmarksCache = null;
+        ready.clear();
       }
 
-      if (signal?.aborted || hydratedById.size === 0) {
-        return false;
-      }
-
-      bookmarksCache = null;
-      const currentBookmarks = getAll();
-      let didApplyUpdate = false;
-      for (const entry of currentBookmarks) {
-        const hydrated = hydratedById.get(entry.id);
-        if (!hydrated || validRefreshTime(entry.metadataRefreshedAt) > hydrated.metadataRefreshedAt) continue;
+      let missing = pending.filter(entry => !useSummary(entry));
+      flush();
+      // One ordinary, unfiltered first page can replace several full article
+      // requests. Never send the private search or the list of bookmark IDs.
+      if (prewarm && missing.length > 1 && api.queryPosts && !api.hasCachedPosts?.()) {
         try {
-          localStorage.setItem(META + entry.id, JSON.stringify({ ...hydrated, timestamp: entry.timestamp }));
-          didApplyUpdate = true;
-        } catch (error) {
-          console.debug("Failed to refresh bookmark metadata:", error);
+          await api.queryPosts({}, { signal });
+        } catch {
+          // A failed listing is not a 404 for any bookmark. Let bounded
+          // retries use individual reads rather than fan out right now.
+          return changed;
         }
+        if (signal?.aborted) return false;
+        missing = missing.filter(entry => !useSummary(entry));
+        flush();
       }
-      bookmarksCache = null;
-      return didApplyUpdate || JSON.stringify(bookmarks) !== JSON.stringify(readBookmarks());
+      for (const bookmark of missing) {
+        if (signal?.aborted) return false;
+        if (!api.getPost) break;
+        try {
+          const source = await api.getPost(bookmark.id, { signal });
+          if (signal?.aborted) return false;
+          if (source) collect(bookmark, source, Date.now());
+        } catch (error) {
+          if (signal?.aborted) return false;
+          if (error?.status === 404 || error?.status === 400) permanentlyFailedHydrationIds.add(bookmark.id);
+          if (error?.status === 429) break;
+        }
+        if (ready.size >= 3) flush();
+      }
+      flush();
+      return changed || JSON.stringify(bookmarks) !== JSON.stringify(readBookmarks());
     })().finally(() => {
       if (metadataHydrationTask === task) metadataHydrationTask = null;
     });

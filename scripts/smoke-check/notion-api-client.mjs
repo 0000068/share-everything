@@ -19,6 +19,19 @@ const listingContentGlobals = Object.freeze({
   NotionContentUtils: notionContentUtilsHelpers,
   SiteUtils: siteUtilsHarness.window.SiteUtils,
 });
+for (const featuredName of ["推荐", "全部", "收藏", "Q&A"]) {
+  const dataset = { featuredName, featuredTitle: "New & Featured", featuredEmoji: "🌱" };
+  const client = loadBrowserScript("js/notion-api.js", {
+    window: { ...listingContentGlobals, location: new URL("https://fork.example/blog.html") },
+    document: { documentElement: { dataset } },
+    fetch: async () => { throw new TypeError("offline"); },
+  }).window.NotionAPI;
+  const initial = () => Array.from(client.getCategories(), ({ view, name, label, emoji }) => [view, name, label, emoji]);
+  const expected = [["all", "全部", "全部", "📋"], ["category", featuredName, dataset.featuredTitle, dataset.featuredEmoji]];
+  assert.deepEqual(initial(), expected, "show configured tabs before the first API response");
+  await assert.rejects(client.queryPosts({}), /offline/);
+  assert.deepEqual(initial(), expected, "a network failure must not reset the configured tab");
+}
 const categoryUrls = [];
 const categoryClient = loadBrowserScript("js/notion-api.js", {
   window: { ...listingContentGlobals, location: new URL("https://fork.example/blog.html") },

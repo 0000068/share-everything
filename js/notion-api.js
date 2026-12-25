@@ -54,7 +54,7 @@
 
   const listingContent = createListingContentFacade();
   const ALL_CATEGORY = listingContent.ALL_CATEGORY;
-  const REMOTE_BLOG_CATEGORIES = listingContent.getRemoteBlogCategories();
+  const REMOTE_BLOG_CATEGORIES = listingContent.getRemoteBlogCategories(globalThis.document?.documentElement?.dataset);
   const fallbackCategoryColor = listingContent.DEFAULT_CATEGORY_COLOR;
   let categoryNavigationCache = normalizeCategoryList(REMOTE_BLOG_CATEGORIES);
   const categoryPresentationCache = new Map();
@@ -793,7 +793,7 @@
     };
   }
 
-  function hasCachedPosts(requestUrl) {
+  function hasCachedPosts(requestUrl = CONFIG.postsEndpoint) {
     const suffix = typeof requestUrl === "string" && requestUrl.startsWith(CONFIG.postsEndpoint)
       ? requestUrl.slice(CONFIG.postsEndpoint.length)
       : null;

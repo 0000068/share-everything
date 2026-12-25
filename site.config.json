@@ -1,5 +1,9 @@
 {
   "siteUrl": "https://www.0000068.xyz",
+  "templateSource": {
+    "repository": "0000068/share-everything",
+    "siteUrl": "https://www.0000068.xyz"
+  },
   "siteName": "Share Everything",
   "shortName": "Share",
   "subtitle": "探索、记录、分享",

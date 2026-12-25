@@ -48,7 +48,7 @@ export function runServerModuleChecks(context) {
   expectIncludes(serverCategoryNavigationJs, "function readCategorySelectOptions", "category-navigation.js should own Notion select option extraction");
 
   assert.equal(
-    serverNotionConfigHelpers.normalizeSiteOrigin("https://user:pass@example.com/blog/?preview=1#top"),
+    serverNotionConfigHelpers.normalizeSiteOrigin("https://example.com/blog/?preview=1#top"),
     "https://example.com",
     "notion-config.js should normalize configured site URLs before server use",
   );
@@ -97,18 +97,11 @@ export function runServerModuleChecks(context) {
   }
   assert.notEqual(...externalSources, "external image paths must keep each deployment's own signature");
 
-  const nonVercelGuard = context.withEnvOverrides
-    ? context.withEnvOverrides({ VERCEL: null }, () => context.loadCommonJsModule("server/request-guard.js"))
-    : null;
-  if (nonVercelGuard) {
-    assert.equal(
-      nonVercelGuard.readClientKey({
-        headers: { "x-forwarded-for": "198.51.100.99" },
-        socket: { remoteAddress: "127.0.0.1" },
-      }),
-      "127.0.0.1",
-      "readClientKey should prefer req.socket.remoteAddress outside Vercel to prevent X-Forwarded-For spoofing",
-    );
+  for (const [env, expected] of [[{}, "127.0.0.1"], [{ VERCEL: "1" }, "198.51.100.99"]]) {
+    const guard = loadCommonJsModule("server/request-guard.js", [], { process: { env } });
+    assert.equal(guard.readClientKey({
+      headers: { "x-forwarded-for": "198.51.100.99" }, socket: { remoteAddress: "127.0.0.1" },
+    }), expected, "the client key must use the correct trust boundary");
   }
   const ttlSlot = serverCacheStoreHelpers.createTtlSlot();
   ttlSlot.set(0, Date.now() + 1_000);

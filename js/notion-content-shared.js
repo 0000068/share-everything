@@ -13,7 +13,7 @@
   // Single source of truth for the OpenGraph share image path. Bump the v= query
   // string to cache-bust; consumers (HTML files via inject-site-meta.mjs, SSR
   // helpers, and runtime JS) read this constant instead of hardcoding the path.
-  const DEFAULT_SHARE_IMAGE_PATH = "/og-image.jpg?v=20261225-v822-98bf5a56c610";
+  const DEFAULT_SHARE_IMAGE_PATH = "/og-image.jpg?v=20261225-v823-e9d6b61966a3";
   const FEATURED_CATEGORY_DEFINITIONS = Object.freeze([
     Object.freeze({
       name: "\u7cbe\u9009",
@@ -69,8 +69,13 @@
     + '<polyline points="12 6 12 12 16 14"></polyline>'
     + "</svg>";
 
-  function getRemoteBlogCategories() {
-    return REMOTE_BLOG_CATEGORIES.slice();
+  function getRemoteBlogCategories({ featuredName, featuredTitle, featuredEmoji } = {}) {
+    if (!featuredName) return REMOTE_BLOG_CATEGORIES.slice();
+    return [REMOTE_BLOG_CATEGORIES[0], {
+      view: "category", name: featuredName, label: featuredTitle || featuredName,
+      emoji: featuredEmoji || REMOTE_BLOG_CATEGORIES[1].emoji,
+      color: REMOTE_BLOG_CATEGORIES[1].color,
+    }];
   }
 
   function getBookmarkOnlyCategories() {

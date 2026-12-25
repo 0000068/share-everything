@@ -2,6 +2,15 @@
 
 All notable changes to this project are tracked here.
 
+## 8.23.0 - 2026-12-25
+
+- Prevent delayed searches, pagination corrections and article recovery from rewriting the destination during Back or Forward navigation. Keep the existing layouts, transitions and mobile scroll restoration.
+- Reuse server-rendered articles and JSON-LD without loading the full article renderer. Load it only for client recovery.
+- Refresh stale bookmarks only on the current page, using cached summaries before individual article reads. Reuse cover calculations and select appropriate image sizes on landscape phones.
+- Compute search text on demand, reuse category metadata and serve robots.txt without loading the article service.
+- Simplify setup for Vercel template copies. Validate production settings before building, use the stable project domain when the copy can be identified and show the configured featured category before the first response.
+- Check versioned asset references as well as the fingerprint. Protect visual baselines from output collisions and require pixel comparisons in release checks.
+
 ## 8.22.0 - 2026-12-25
 
 - On phones, return to the original listing entry and restore the page and category strip offsets. Forward resumes the article at its previous reading position.

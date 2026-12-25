@@ -112,13 +112,13 @@ export async function prepareImagesBatch(inputPaths, options = {}) {
 }
 
 if (isMain(import.meta)) {
-  await loadDotEnvFile(path.join(rootDir, ".env.local"));
-  await loadDotEnvFile(path.join(rootDir, ".env"));
   const inputs = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   if (inputs.length === 0) {
     console.error("Usage: node scripts/publisher/image-prep.mjs <image1> [image2 ...]");
     process.exit(1);
   }
+  await loadDotEnvFile(path.join(rootDir, ".env.local"));
+  await loadDotEnvFile(path.join(rootDir, ".env"));
   const results = await prepareImagesBatch(inputs, {
     publicOrigin: process.env.R2_PUBLIC_ORIGIN || "",
   });

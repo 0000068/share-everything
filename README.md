@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://www.0000068.xyz">🌐 在线演示</a> ·
   <a href="#效果预览">🖼️ 效果预览</a> ·
-  <a href="#快速开始">🚀 3 分钟部署</a> ·
+  <a href="#快速开始">🚀 三步部署</a> ·
   <a href="#进阶自定义">🎨 进阶自定义</a> ·
   <a href="#本地开发与二次开发">🛠️ 本地开发</a> ·
   <a href="#架构与安全">📐 架构与安全</a>
@@ -50,7 +50,7 @@
 
 大多数博客系统要么依赖厚重的前端框架，要么需要自己维护 Markdown 仓库或数据库。**Share Everything** 只保留最直接的写作体验：
 
-- ✏️ **Notion 即后台**：在 Notion 数据库里写完文章，立刻在博客上线，支持段落、标题、列表、代码块、引用、Callout、Toggle、Todo、表格、图片、书签、原生 MathML 公式以及 YouTube / Bilibili / Vimeo / CodePen / Figma / Loom 嵌入
+- ✏️ **Notion 即后台**：在 Notion 数据库中写作，站点在缓存刷新后自动同步，支持段落、标题、列表、代码块、引用、Callout、Toggle、Todo、表格、图片、书签、原生 MathML 公式以及 YouTube / Bilibili / Vimeo / CodePen / Figma / Loom 嵌入
 - ⚡ **零前端框架**：没有 React / Vue / Next.js，纯 HTML + CSS + JS + 本地系统字体栈，首页与列表页为静态外壳，`/posts/:id` 文章页由服务端 SSR 渲染并配合轻量 SPA 预取
 - 🖼️ **开箱即用的图片优化**：卡片封面走 `/api/cover` 自动生成 `320 / 640 / 960` 多档 WebP 缩略图，文章外链图片走 `/api/image` 签名代理与边缘缓存
 - 📱 **移动端优先阅读**：宽屏自动调节粒子密度，`<=768px`、省流量或系统开启「减少动态效果」时自动关闭粒子动画
@@ -62,12 +62,50 @@
 
 ## 快速开始
 
-> **3 分钟部署自己的博客，无需在本地安装 Node.js**，按下面 3 步即可直接上线。
+只需要 Notion、GitHub 和 Vercel 账号。可以直接使用 Vercel 提供的域名，**不用安装 Node.js、修改代码、购买域名或配置 Cloudflare / R2**。
 
-### 第 1 步：准备 Notion 文章数据库（1 分钟）
+### 第 1 步：建一个只放公开文章的 Notion 数据库
 
-- **方式 A（推荐，10 秒导入模板）**：下载仓库内置模板 [docs/notion-blog-template.csv](docs/notion-blog-template.csv) → 在 Notion 左侧边栏点击 **Import → CSV** 导入即可直接生成完整数据库与 2 篇示例文章；导入后只需确认 `Category` 列类型为 **Select**、`Tags` 为 **Multi-select**、`Date` 为 **Date**。
-- **方式 B（手动新建）**：在 Notion 中新建一个**专门存放公开博客文章**的数据库（Table / Database）。最小可用结构只需要保留默认的 **`Name`（Title）** 列就能直接运行；推荐按需补充下面这些列（内容列支持中英文别名）：
+新建一个单数据源的数据库，保留默认标题列即可。每一行是一篇文章，打开这一行，在页面里写正文。
+
+> **请把草稿放在另一个数据库。** 属于这个数据库、未归档且未移入回收站的页面默认全部公开。`Status`、`Published` 和视图筛选都不能隐藏草稿。无需在 Notion 打开「发布到 Web」。
+
+### 第 2 步：连接只读 Integration
+
+1. 在 [Notion Integrations](https://www.notion.so/profile/integrations) 创建 **Internal** 集成，选择同一工作区，只授予 **Read content**，复制集成密钥。
+2. 回到数据库，点击右上角 **`···` → Connections（连接）**，添加刚创建的集成。仅创建集成不会自动获得访问权限。
+3. 在数据库页面点 **Share → Copy link**，复制数据库链接，不要复制某篇文章的链接。
+
+### 第 3 步：部署到 Vercel
+
+点击本页顶部的 **Deploy with Vercel**，或 Fork 后在 [Vercel](https://vercel.com) 导入仓库。只需填写两项环境变量，然后点击 **Deploy**：
+
+| 环境变量 | 填什么 |
+| --- | --- |
+| `NOTION_TOKEN` | 集成密钥，不是 Client ID。只填在服务端环境变量里，不要提交到仓库。 |
+| `NOTION_DATABASE_ID` | 直接粘贴完整 Notion 数据库链接即可，包括 `?v=` 也可以。也支持 32 位十六进制 ID 或带连字符的 UUID。 |
+
+**部署后检查**：打开自己域名下的 `/api/posts-data`，应返回 HTTP 200 和包含 `results` 的 JSON。空库返回空列表是正常的；有文章时从总览打开一篇 `/posts/:id`，查看页面源代码应能看到正文。再核对首页源码中的 `canonical` 和 `/robots.txt` 中的 `Sitemap` 是否指向自己的正式域名。
+
+Vercel 生产构建会离线检查必填项和格式，不能代替权限验证。如果页面框架正常但列表失败，先核对数据库链接和第 2 步的连接，再按需运行本地 `npm run notion:live-check`。
+
+---
+
+## 进阶自定义
+
+以下均为可选项，日常直接在 Notion 编辑即可，不需要给站点写权限。
+
+### 品牌与域名
+
+默认情况下，Vercel 能识别 Git 仓库和正式域名时，保留模板网址的新副本会自动使用 `VERCEL_PROJECT_PRODUCTION_URL`，不会把临时预览网址写进分享链接。原仓库和已经改过 `siteUrl` 的站点继续使用自己的配置。若平台没有提供这些信息，构建会保留配置文件中的域名，请手动指定 `SITE_URL`。
+
+- **只改线上域名**：在 Vercel 设置 `SITE_URL=https://your-domain.example` 并重新部署。它的优先级最高，适用于静态页面、文章 SSR、分享卡片、RSS、robots 和 sitemap。
+- **改站名和域名，不装本地工具**：在自己的仓库选择 **Actions → Rebrand Site → Run workflow**。检查生成的 PR 后合并；如果 Actions 没有创建 PR 的权限，可按日志中的链接手动创建。
+- **本地修改**：运行 `npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example" --featured "推荐"`，或者编辑 [site.config.json](site.config.json) 后运行 `npm run assets:sync`。不要把 `templateSource` 当成自己的站点配置来修改。
+
+### 可选的 Notion 列
+
+也可通过 **Import → CSV** 导入 [docs/notion-blog-template.csv](docs/notion-blog-template.csv)。CSV 只提供两行示例属性，不含页面正文。导入后检查列类型，尤其是分类、标签和日期。
 
 | 用途 | 自动识别的列名（任选其一） | 属性类型 | 是否必须 | 说明 |
 | --- | --- | --- | :---: | --- |
@@ -80,46 +118,7 @@
 | 发布来源 | `SourceId` / `Source ID` | Rich text | 可选 | 本地发布器用它核对远端文章，普通手写文章可留空；它不是唯一性约束 |
 | 封面 | 页面顶部 **Add cover** | Page cover | 可选 | 直接用 Notion 页面自带封面，无需建列 |
 
-> **⚠️ 公开策略提醒**：该数据库中的**所有页面都会直接对外公开**，站点不会读取 `Status` / `Published` 字段做过滤。草稿请单独放在另一个 Notion 数据库中，定稿后再移入本数据库。
-
-### 第 2 步：获取 `NOTION_TOKEN` 与 `NOTION_DATABASE_ID`（1 分钟）
-
-1. **创建 Integration 拿到 `NOTION_TOKEN`**：
-   - 打开 [Notion Integrations](https://www.notion.so/profile/integrations) → 点击 **New integration** → 类型选 **Internal** → 权限勾选 **`Read content`** → 保存并复制以 `ntn_` 或 `secret_` 开头的密钥作为 **`NOTION_TOKEN`**。
-2. **绑定数据库（最容易漏的一步！）**：
-   - 回到你的博客数据库页面 → 点击右上角 **`···`** → **`Connections`（连接）** → 搜索并勾选刚才创建的 Integration。
-   - *如果不做这一步，部署后接口会因无权访问数据库而返回错误（公网接口统一隐藏内部细节并返回 `500`；在本地开发时临时开启 `EXPOSE_PUBLIC_ERROR_DETAILS=true` 可查看上游原始错误摘要）。*
-3. **提取 `NOTION_DATABASE_ID`**：
-   - 在数据库页面点击右上角 **`Share` → `Copy link`**（或直接看浏览器地址栏），链接格式如下：
-     ```text
-     https://www.notion.so/你的工作区/a1b2c3d4e5f67890a1b2c3d4e5f67890?v=xxxxxxxx
-                                      └────────── 这 32 位就是 DATABASE_ID ──────────┘
-     ```
-   - 将完整的 Notion **Copy link** 粘贴到 `NOTION_DATABASE_ID` 即可，也可填写 32 位十六进制数据库 ID 或带连字符的 UUID。读端、发布命令与诊断会忽略 `?v=` 视图参数。
-
-### 第 3 步：一键部署到 Vercel（1 分钟）
-
-点击页面顶部的 **Deploy with Vercel** 按钮（或手动 Fork 本仓库后在 [Vercel](https://vercel.com) 导入），在环境变量页面填入刚刚拿到的 **2 个必填项**：
-
-| 环境变量 | 说明 |
-| --- | --- |
-| `NOTION_TOKEN` | 第 2 步复制的 Integration Token |
-| `NOTION_DATABASE_ID` | 数据库的完整 Notion 链接或数据库 ID |
-
-点击 **Deploy** 即可部署。正文和封面代理使用本站相对地址。公开发布前请用下一步设置自己的主域，使 canonical、分享卡片和 sitemap 指向你的站点。
-
-> **改回自己的品牌与域名（3 种方式任选其一）**：
-> - **方式 A（零本地环境，推荐）**：在 Fork 的 **Actions → Rebrand Site → Run workflow** 填写名称与域名。工作流验证并推送独立分支，随后创建 PR。若仓库关闭了 Actions 建 PR 权限，可用日志中的链接手动建 PR。检查通过后合并并部署。
-> - **方式 B（仅改线上域名）**：在 Vercel 环境变量中增加 `SITE_URL=https://your-domain.example`，重新部署后首页、列表、文章 SSR、分享卡片、`robots.txt` 与 `sitemap.xml` 都使用该域名；
-> - **方式 C（本地命令行）**：运行 `npm run site:rebrand -- --name "My Blog" --url "https://your-domain.example"`（或手动修改 [site.config.json](site.config.json) 后执行 `npm run assets:sync`），提交推送即可同步更新所有静态页（`index.html` / `blog.html`）、`manifest.webmanifest`、文章 SSR 与 sitemap。
-
----
-
-## 进阶自定义
-
-以下配置全部可选；不改也能直接使用。
-
-### 1. 分类导航与配色
+### 分类导航与配色
 
 `site.config.json` 的 `subtitle` 用于首页分享描述，`shortName` 用于 PWA 短名称。`titles.home`、`titles.blog`、`titles.post`、`titles.article` 支持 `{siteName}` 与 `{title}`。`theme_color` 和 `background_color` 接受六位十六进制颜色。`pageSize`（1–100，默认 9）同时作用于列表和本地收藏。通过改名命令更换站名时会重新生成短名称，也可在配置中指定 `shortName` 后运行 `npm run assets:sync`。
 
@@ -127,7 +126,7 @@
 
 订阅地址为 `/rss.xml`。阅读器可以从首页、列表和文章页面自动发现订阅。订阅提供最近 30 篇公开文章的标题、摘要与永久链接。
 
-顶部筛选栏会自动读取 Notion 数据库的 `Category`（Select）选项，无需改代码：`全部` 与 `精选` 固定存在，其余分类自动同步。真实分类可以命名为「全部」或「收藏」，筛选器会为同名分类生成 `view=category` 链接。既有分类地址和 `#bookmarks` 收藏地址继续可用。如果想微调分类排序、显示名、Emoji 或卡片渐变配色，编辑 [site.config.json](site.config.json) 中的 `categoryNavigation` 即可：
+顶部筛选栏会自动读取 Notion 数据库的 `Category`（Select）选项，无需改代码：始终显示 `全部` 和你配置的精选分类（默认 `精选`），其余分类自动同步。真实分类可以命名为「全部」或「收藏」，筛选器会为同名分类生成 `view=category` 链接。既有分类地址和 `#bookmarks` 收藏地址继续可用。如果想微调分类排序、显示名、Emoji 或卡片渐变配色，编辑 [site.config.json](site.config.json) 中的 `categoryNavigation`，再运行 `npm run assets:sync`：
 
 <details>
 <summary>展开查看 <code>site.config.json</code> 分类定制示例</summary>
@@ -164,7 +163,7 @@
 
 </details>
 
-### 2. 自定义 Notion 列名与高级环境变量
+### 自定义 Notion 列名与高级环境变量
 
 如果不想按默认列名建表，或者想微调缓存 TTL、超时预算、图片代理限流与独立 HMAC 签名密钥，可在 Vercel 或本地 `.env` 中覆盖。**以下 20+ 项均有开箱即用的安全默认值，新手无需改动：**
 
@@ -176,8 +175,8 @@
 | 变量名 | 必填 | 默认值 | 说明 |
 | --- | :---: | --- | --- |
 | `NOTION_TOKEN` | ✅ | — | Notion Integration Token |
-| `NOTION_DATABASE_ID` | ✅ | — | Notion 公开博客数据库 ID |
-| `SITE_URL` | ❌ | `site.config.json` | 站点根 URL；环境变量优先 |
+| `NOTION_DATABASE_ID` | ✅ | — | Notion 公开博客数据库链接或 ID |
+| `SITE_URL` | ❌ | 已配置的 `siteUrl` 或模板副本的 Vercel 正式域名 | 显式指定的网站根 URL 优先 |
 | `IMAGE_PROXY_SIGNING_SECRET` | 推荐 | 由 `NOTION_TOKEN` 派生 | 图片代理 HMAC 独立密钥（至少 32 UTF-8 字节；轮换 Notion Token 时不使旧书签封面失效） |
 | `IMAGE_PROXY_SIGNING_SECRET_PREVIOUS` | ❌ | — | 密钥轮换过渡期保留的上一把密钥（至少 32 字节；旧缓存失效后删除） |
 | `NOTION_TITLE_PROPERTY_NAMES` | ❌ | `Name,Title,标题` | 自定义标题列候选名（英文逗号分隔） |
@@ -215,8 +214,8 @@
 NOTION_TOKEN=ntn_xxxxxxxxxxxxxxxxxxxx
 NOTION_DATABASE_ID=你的32位数据库ID
 
-# 可选（示例为默认值）
-SITE_URL=https://your-domain.example
+# 可选：需要覆盖默认域名时才设置
+# SITE_URL=https://your-domain.example
 IMAGE_PROXY_TIMEOUT_MS=10000
 IMAGE_PROXY_MAX_BYTES=8388608
 IMAGE_PROXY_MAX_REDIRECTS=4
@@ -281,7 +280,7 @@ npm.cmd run assets:sync
 npm.cmd run check
 ```
 
-- `npm test` 与 `npm.cmd run check` 等价，依次执行 ESLint（0 warnings）、50 模块架构边界/循环依赖检查、生成 CSS 与静态元数据一致性检查、关键资源性能预算契约以及完整无浏览器 smoke suite。
+- `npm test` 与 `npm.cmd run check` 等价，依次执行 ESLint（0 warnings）、50 模块架构边界/循环依赖检查、生成 CSS 与静态元数据检查、资源指纹和引用一致性检查、关键资源性能预算及无浏览器测试（含 RSS）。
 - 单独复核真实浏览器视觉回归：
 
 ```powershell
@@ -294,7 +293,7 @@ npm.cmd run visual:check
 npm.cmd run verify:release
 ```
 
-该命令会并行运行完整快速门禁和 `VISUAL_STRICT=1` 像素级视觉回归（含 `build` 白名单静态输出与高危依赖审计；严格模式下缺失任一场景 baseline 即失败）。GitHub Actions 在 Node 22.13.0 边界与 Node 24 上运行快速门禁和高危依赖公告审计，并在 Linux Chrome 中执行 `VISUAL_STRICT=1 + VISUAL_SKIP_DIFF=1` 的跨平台结构契约检查。
+该命令已包含 `check`，并行执行静态构建、高危依赖审计和 Windows 严格视觉回归（`VISUAL_STRICT=1`、`VISUAL_SKIP_DIFF=0`）。7 个场景均须有基线，每张差异不得超过 0.50%。截图默认写入独立临时目录，不能把 `VISUAL_OUTPUT_DIR` 指向基线目录。GitHub Actions 在 Node 22.13.0 与 24 上运行 `check` 和构建，仅 Node 24 执行审计。Linux Chrome 单独验证结构与交互，不比较跨平台字体像素。
 
 > 静态产物由 `vercel.json` 通过 `npm run build` 按白名单输出至 `dist/`（仅含公开 HTML / manifest / 图标 / JS / CSS / assets，不发布 `server/`、`scripts/` 与私有 `post.html` 模板；`api/post.js` 显式携带 `post.html` 用于 SSR）。回滚请优先恢复已验证的 Vercel deployment 或使用回退提交，避免强制覆盖 `main`。更多开发规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { readFile, realpath } from "node:fs/promises";
-import { isPublicAsset, publicRootFiles, publicDirectories } from "./build-static.mjs";
+import { isPublicAsset, publicRootFiles, publicDirectories } from "./lib/asset-fingerprint.mjs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

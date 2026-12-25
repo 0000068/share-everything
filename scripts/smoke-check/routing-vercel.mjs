@@ -158,7 +158,7 @@ expectIncludes(
 assert.equal(sitemapQueryCalls[1].signal.aborted, false, "a completed sitemap query should not be marked aborted");
 assert.equal(successfulSitemapRequest.listenerCount("aborted"), 0, "successful sitemap completion should remove the request listener");
 assert.equal(successfulSitemapResponse.listenerCount("close"), 0, "successful sitemap completion should remove the response listener");
-expectIncludes(apiRobotsJs, "getSiteOrigin", "dynamic robots should use the configured site origin");
+expectNotIncludes(apiRobotsJs, "notion-server", "robots must not load article rendering or query services");
 expectIncludes(apiRobotsJs, "Sitemap:", "dynamic robots should emit a sitemap directive");
 expectIncludes(vercelJson, '"/posts/:id"', "Vercel should rewrite canonical article routes");
 expectIncludes(vercelJson, '"/robots.txt"', "Vercel should serve a dynamic robots.txt");
@@ -225,6 +225,11 @@ expectIncludes(
   `Sitemap: ${configuredSiteOrigin}/sitemap.xml`,
   "dynamic robots sitemap URL should follow site.config.json",
 );
+
+const customRobotsResponse = createApiResponseRecorder();
+const customRobots = loadCommonJsModule("api/robots.js", [], { process: { env: { SITE_URL: "https://custom.example" } } });
+await customRobots({ method: "GET", headers: { host: "untrusted.example" } }, customRobotsResponse);
+expectIncludes(customRobotsResponse.textBody, "Sitemap: https://custom.example/sitemap.xml", "robots should honor SITE_URL, not Host");
 
 const robotsPostResponse = createApiResponseRecorder();
 await apiRobotsHandler({ method: "POST", headers: {} }, robotsPostResponse);

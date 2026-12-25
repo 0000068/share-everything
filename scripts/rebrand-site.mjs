@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import siteConfig from "../server/notion-config.js";
 import { isMain } from "./lib/is-main.mjs";
 
 const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -15,25 +16,7 @@ function isSamePath(left, right) {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-export function normalizeSiteOrigin(rawUrl) {
-  const trimmed = String(rawUrl || "").trim();
-  if (!trimmed) {
-    throw new Error("siteUrl must be a non-empty http:// or https:// URL");
-  }
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error("Invalid siteUrl: expected an http:// or https:// URL");
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error(`siteUrl must use http:// or https:// (got ${parsed.protocol})`);
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error("siteUrl must not include embedded credentials");
-  }
-  return parsed.origin;
-}
+export const { normalizeSiteOrigin } = siteConfig;
 
 export function normalizeBrandLabel(rawValue, { fieldName, maxLength }) {
   const cleaned = String(rawValue || "").trim();
@@ -71,6 +54,7 @@ export function buildRebrandedConfig(currentConfig, {
   }
   if (String(siteUrl).trim()) {
     nextConfig.siteUrl = normalizeSiteOrigin(siteUrl);
+    if (nextConfig.siteUrl !== previous.siteUrl) delete nextConfig.templateSource;
   }
 
   const trimmedFeatured = String(featuredCategory || "").trim();

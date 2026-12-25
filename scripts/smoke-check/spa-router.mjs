@@ -82,13 +82,16 @@ function getPageId(url) {
 
 function createHarness(loadBrowserScript, {
   appAssetVersion = "test-runtime",
+  clearTimeout = nativeClearTimeout,
   fetch,
+  focusSpaContent,
   initialHref = "https://example.com/",
   initializePage = () => {},
   pageLoader,
   routeDocument = createRouteDocument(),
   siteUtils,
   setTimeout,
+  updateSeoMeta,
 } = {}) {
   const content = createContentElement();
   const location = new URL(initialHref);
@@ -184,6 +187,8 @@ function createHarness(loadBrowserScript, {
     window: {
       AppAssetVersion: appAssetVersion,
       SiteUtils: siteUtils,
+      focusSpaContent,
+      updateSeoMeta,
       HashChangeEvent: class {
         constructor(type, fields) { Object.assign(this, { type }, fields); }
       },
@@ -221,7 +226,7 @@ function createHarness(loadBrowserScript, {
       },
       scrollTo() {},
       setTimeout: timer,
-      clearTimeout: nativeClearTimeout,
+      clearTimeout,
     },
     document,
     fetch,
@@ -237,7 +242,7 @@ function createHarness(loadBrowserScript, {
       },
       console: { ...console, error() {} },
       setTimeout: timer,
-      clearTimeout: nativeClearTimeout,
+      clearTimeout,
     },
   });
   return {

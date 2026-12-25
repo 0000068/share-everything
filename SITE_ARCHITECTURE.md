@@ -1,4 +1,4 @@
-> Version: v8.22
+> Version: v8.23
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -9,9 +9,9 @@ Share Everything is a small static-first site with Notion as the content source,
 
 `/` and `/blog.html` are static HTML shells; the browser loads listing data through `/api/posts-data`. Only canonical `/posts/:id` article routes are server-rendered HTML. SPA navigation reuses those same route contracts rather than turning the home or listing shell into SSR pages.
 
-It is not a React, Next.js, Vue, Cloudflare Workers, or Cloudflare Pages app. Cloudflare handles DNS. The optional local publisher can store WebP objects on Cloudflare R2; the deployed site does not need write credentials.
+It is not a React, Next.js, Vue, Cloudflare Workers, or Cloudflare Pages app. The original deployment uses Cloudflare for DNS; forks can use the Vercel domain alone. The optional local publisher can store WebP objects on Cloudflare R2; the deployed site does not need write credentials.
 
-The static build publishes an explicit allowlist into `dist`; repository source is not the static web root. Vercel still builds `api/` as functions, including traced `server/` dependencies, and `api/post.js` explicitly includes the private root `post.html` template. Build configuration follows [Vercel outputDirectory](https://vercel.com/docs/project-configuration/vercel-json#outputdirectory).
+The static build verifies both the normalized fingerprint and each generator-managed version reference before replacing `dist`. It publishes an explicit allowlist; repository source is not the static web root. Vercel still builds `api/` as functions, including traced `server/` dependencies, and `api/post.js` explicitly includes the private root `post.html` template. Build configuration follows [Vercel outputDirectory](https://vercel.com/docs/project-configuration/vercel-json#outputdirectory).
 
 Startup recovery is owned by the independent classic `js/boot-guard.js`, loaded before the module entry. It observes module-graph errors and slow startup and provides a document reload without relying on failed foundations. Runtime completion removes the guard's timer, error observer and notice. SPA navigation rejects abandoned HTML entries; fragment positioning is repeated after asynchronous article rendering and finite entry motion, with stale navigation/user scroll checks.
 
@@ -50,6 +50,14 @@ The list JSON, article JSON and article HTML handlers have separate per-client, 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.23 Highlights
+
+- The router exposes the displayed history entry so delayed work cannot replace a new destination during traversal. Mobile scroll restoration and desktop transitions retain the v8.22 behavior.
+- Successful SSR needs only the article controller and lightweight clients. Recovery imports the two rendering modules in order and checks for cancellation before writing the article.
+- Bookmark refresh follows local filtering and pagination. The server reuses category metadata and caches search text only after a search. The listing reuses cover descriptors across card markup and preloads.
+- Static and server-rendered routes share the production origin policy. A Vercel production build validates the required Notion settings offline. Initial category labels come from the same configuration as the server.
+- Builds reject stale asset references before removing existing output. Release checks isolate screenshot output from baselines and enforce strict pixel comparisons.
 
 ### Version v8.22 Highlights
 
@@ -768,7 +776,7 @@ Client-side `notion-api.js` keeps a short bounded in-memory post-list response c
 
 ## 8. Frontend Runtime
 
-All three HTML entries load `app.js` as the shared `data-spa-runtime` module. Blog additionally loads the dependency-free `blog-bootstrap.js` entry first so `/api/posts-data` can overlap the lightweight listing-module download. Each page's modulepreload marker range contains the shared static imports plus only that page's dynamic chain; the blog range deliberately excludes the article shell and block renderer.
+All three HTML entries load `app.js` as the shared `data-spa-runtime` module. Blog additionally loads the dependency-free `blog-bootstrap.js` entry first so `/api/posts-data` can overlap the lightweight listing-module download. Each page's modulepreload marker range contains the shared static imports plus only that page's dynamic chain; neither listings nor successful SSR pages preload the article shell or block renderer.
 
 Page-specific scripts are then loaded as needed:
 
@@ -800,7 +808,6 @@ Shared static runtime
   notion-content-shared.js -> window.NotionContentShared
   runtime-core.js          -> window.PageRuntime
   site-utils.js            -> window.SiteUtils
-  common.js                -> window.ParticlesRuntime
   ui-effects.js
   seo-meta.js              -> window.updateSeoMeta
   spa-router.js            -> window.SPARouter
@@ -816,10 +823,15 @@ Blog listing chain
 Canonical article chain
   notion-content-utils.js
   notion-content-url.js
+  notion-api.js + bookmark.js
+  post-page.js               -> reuse matching SSR article and JSON-LD
+
+Only for article redraw after a detail read
   notion-article-renderer.js -> window.NotionArticleRenderer
   notion-content.js          -> window.NotionContent
-  notion-api.js + bookmark.js
-  post-page.js
+
+Particles (on demand)
+  common.js                  -> window.ParticlesRuntime
 ```
 
 Page modules are imported after their explicit foundations. `notion-api.js` and `blog-page.js` build listing-only facades from `NotionContentShared`, `NotionContentUtils`, and `NotionContentUrl`; their initialization does not require `window.NotionContent`. `NotionAPI.renderBlocks()` and `renderPostArticle()` preserve the public API but resolve the full renderer only when an article route actually calls them.
@@ -831,9 +843,11 @@ escaping, and search-text helpers in both browser and CommonJS runtimes.
 `spa-router.js` is imported after runtime helpers because it initializes link interception
 immediately on load and depends on preceding globals.
 
-`spa-router.js` keeps canonical URLs in the address bar, but can load `/api/post?id=...` as a compatibility fallback when a server returns `404` for `/posts/:id`. Wide layouts retain the 150ms exit cue unless motion is reduced. Network transport and page preparation have independent deadlines. A network failure keeps the current document interactive and offers a retry. For indexed back/forward navigations the router returns to the previous entry. Retry traverses back to the target while the history branch is intact. If a local navigation replaced that branch, retry opens the original URL and fragment in a new entry. A missing/mismatched `data-spa-runtime` version, malformed document, or loader/init preparation failure uses one deduplicated `location.assign` to obtain an atomic deployment instead of mixing asset generations. Page loaders receive the complete target URL and signal. Same-path hash-only changes remain native; `blog-page.js` owns the `hashchange` flow for `/blog.html#bookmarks`. Same-version target modulepreloads are adopted before page loader execution; warmup requires parsed same-origin URLs and skips the active page.
+`spa-router.js` keeps canonical URLs in the address bar, but can load `/api/post?id=...` as a compatibility fallback when a server returns `404` for `/posts/:id`. Wide layouts retain the 150ms exit cue unless motion is reduced. Network transport and page preparation have independent deadlines. A network failure keeps the current document interactive and offers a retry. For indexed back/forward navigations the router returns to the previous entry. Retry traverses back to the target while the history branch is intact. If a local navigation replaced that branch, retry opens the original URL and fragment in a new entry. A missing/mismatched `data-spa-runtime` version, malformed document, or loader/init preparation failure uses one deduplicated `location.assign` to obtain an atomic deployment instead of mixing asset generations. Page loaders receive the complete target URL and signal. Native article anchors stay native. `blog-page.js` tracks the active history index and URL across `popstate` and `hashchange`; a pending search, stale pagination correction or SEO update cannot write into the destination while the old grid is still mounted. Same-version target modulepreloads are adopted before page loader execution; warmup requires parsed same-origin URLs and skips the active page.
 
 On mobile touch layouts, `spa-router.js` keeps at most 16 in-memory history positions for the current document. It takes over scroll restoration for SPA entries before pushing history so that a pending return does not scroll the outgoing page. Native article anchors keep browser handling. When a traversal changes both the listing query and the bookmark fragment, the router notifies the listing even if the browser sends only `popstate`. A new history branch drops the discarded forward positions. A narrow desktop window alone does not opt into mobile history handling.
+
+Bookmark search and pagination run locally before cover overlays and metadata refresh. Only visible IDs participate in the batch and bounded retries. Complete current summaries are used first; multiple misses can share one unfiltered first-page read before sequential detail fallback. No private search text or ID list is sent to the list API. Changing the visible set aborts obsolete work; each commit re-reads membership and timestamps.
 
 `notion-content-shared.js` owns shared category constants, default category colors, cover gradients, listing/article metadata icons, and category fallback helpers.
 
@@ -869,7 +883,7 @@ actual behavior:
 - `server/notion-client.js` owns Notion HTTP requests, request timeouts, token/database id lookup, site-origin fallback, and wrapped Notion error metadata.
 - `server/notion-schema.js` owns Notion content property candidate overrides, schema resolution, list sorting, and category prefilters.
 - `server/public-policy.js` owns the database-wide public access policy and page-public assertions.
-- `server/post-service.js` owns public post listing, filtering, pagination, search, metadata loading, detail loading, and post payload construction.
+- `server/post-service.js` owns public post listing, filtering, pagination, search, metadata loading, detail loading, and post payload construction. Search text is computed lazily per summary in a WeakMap. Parsed category options and lookups follow the lifetime of the resolved metadata snapshot.
 - `server/block-service.js` owns recursive block fetching with pagination, child-fetch concurrency limits, and a per-post total block budget.
 - `server/cache-store.js` owns reusable TTL slots, LRU TTL caches, and bounded single-flight loading with subscriber cancellation and optional error cooldowns. Article and category requests use the same implementation.
 - `server/render-service.js` owns SSR post HTML rendering, canonical post URLs, and article structured data preparation.
@@ -935,9 +949,9 @@ Required:
 | Variable | Description |
 |---|---|
 | `NOTION_TOKEN` | Notion integration token |
-| `NOTION_DATABASE_ID` | Public content database ID |
+| `NOTION_DATABASE_ID` | Public database ID, UUID, or full Notion database link |
 
-Recommended:
+Optional override:
 
 | Variable | Description |
 |---|---|
@@ -981,9 +995,9 @@ The server exposes the entire configured Notion database. This is the deliberate
 
 The content schema resolver only requires a Notion title property, with `Name`, `Title`, and `标题` detected by default. Category, tags, excerpt, date, and reading-time properties are optional enhancements and can be renamed through the `NOTION_*_PROPERTY_NAMES` environment variables.
 
-Category navigation is Notion-driven. The server reads the resolved `Category` / `分类` select property from database metadata and builds navigation from its select options, then merges any category values found in post summaries. `全部` and the configured featured category, defaulting to `精选`, are pinned. `site.config.json` can override category presentation: featured category name, sort priority, display labels, emoji, card colors, and cover gradients. Browser code consumes the `categories` array returned by `/api/posts-data`; it no longer treats `js/notion-content.js` as the category source except for the initial `全部` / `精选` fallback before the first API response.
+Category navigation is Notion-driven. The server reads the resolved `Category` / `分类` select property from database metadata and builds navigation from its select options, then merges any category values found in post summaries. `全部` and the configured featured category, defaulting to `精选`, are pinned. `site.config.json` can override category presentation: featured category name, sort priority, display labels, emoji, card colors, and cover gradients. Before `/api/posts-data` supplies `categories`, the browser reads the configured featured name, label and emoji from the root of any initial document, including home and SSR entry points.
 
-`site.config.json` is the single checked-in production-origin fallback used for SEO in SSR, RSS, sitemap and robots output. The metadata generator and smoke checks keep the static canonical and Open Graph URLs aligned with that config. Browser image and cover proxy URLs are relative to the current deployment.
+Static deployment metadata, SSR, RSS, sitemap and robots share `resolveSiteOrigin`. `SITE_URL` takes priority over `site.config.json.siteUrl`. Only a Vercel Git project different from `templateSource.repository` that retains `templateSource.siteUrl` can automatically substitute a validated `VERCEL_PROJECT_PRODUCTION_URL`. Neither request headers nor `VERCEL_URL` supply canonical origins. Source sync is independent of deployment overrides. A Vercel production build checks the token, database ID/link and explicit origin offline before replacing `dist`; `notion:live-check` remains optional for credentials, permissions and schema. Browser image and cover proxy URLs are relative to the current deployment.
 
 ## 13. Git Naming Rules
 
@@ -995,7 +1009,7 @@ Category navigation is Notion-driven. The server reads the resolved `Category` /
 
 ## 14. Checks
 
-`npm.cmd run check` runs ESLint, `scripts/architecture-check.mjs`, generated mobile CSS verification, static metadata verification, and the smoke suite. GitHub Actions executes that gate on the exact Node 22.13.0 lower boundary and Node 24, audits the dependency tree for high-severity advisories, then runs a strict Linux Chrome browser contract with `VISUAL_SKIP_DIFF=1` so platform-neutral layout/behavior is protected without comparing Windows font pixels. `npm.cmd run verify:release` keeps the full Windows pixel baseline as the local release contract and fails closed if any of the seven scenarios lacks a baseline. Shared harness utilities and heavier domain checks live in focused modules under `scripts/smoke-check/`:
+`npm.cmd run check` runs ESLint, `scripts/architecture-check.mjs`, generated mobile CSS verification, static metadata verification, and the smoke suite. GitHub Actions executes that gate on the exact Node 22.13.0 lower boundary and Node 24, audits the dependency tree for high-severity advisories on Node 24, then runs a strict Linux Chrome browser contract with `VISUAL_SKIP_DIFF=1` so platform-neutral layout/behavior is protected without comparing Windows font pixels. `npm.cmd run verify:release` forces `VISUAL_STRICT=1` and `VISUAL_SKIP_DIFF=0` for Windows release checks and fails closed if any of the seven scenarios lacks a baseline. Each capture has a separate temporary output by default; explicit output must not overlap the baseline directory. Shared harness utilities and heavier domain checks live in focused modules under `scripts/smoke-check/`:
 
 - `harness.mjs` for VM/module loading helpers, fake DOM primitives, and common assertions.
 - `api-contracts.mjs` for final API handler payload contracts such as `/api/posts-data` category presentation metadata.

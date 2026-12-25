@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../lib/is-main.mjs";
 import { buildStaticSite, isPublicAsset } from "../build-static.mjs";
-import { computeExpectedAssetVersion, replaceAssetVersionTokens } from "../lib/asset-fingerprint.mjs";
+import { stampAssetVersion } from "../stamp-asset-version.mjs";
 import { readShortSiteName } from "../lib/site-brand.mjs";
 import { checkSiteBrand } from "./site-brand.mjs";
 import { createJsonResponse, FakeElement, loadBrowserScript, loadCommonJsModule, read, withEnvOverrides } from "./harness.mjs";
@@ -330,7 +330,7 @@ function checkFragmentResolution() {
   }
 }
 
-function checkBrandAndDeployment() {
+async function checkBrandAndDeployment() {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "share-reliability-"));
   try {
     for (const file of ["index.html", "blog.html", "post.html", "manifest.webmanifest", "site.config.json", "favicon.png", "og-image.jpg"]) {
@@ -339,9 +339,12 @@ function checkBrandAndDeployment() {
     for (const directory of ["js", "css", "assets"]) fs.cpSync(path.join(root, directory), path.join(fixture, directory), { recursive: true });
     const config = JSON.parse(read("site.config.json"));
     for (const siteName of ["Share Everything", "审计品牌", 'A&B <博客> "分享"', "😀".repeat(13)]) {
-      fs.writeFileSync(path.join(fixture, "site.config.json"), JSON.stringify({ ...config, siteName, shortName: undefined }));
+      const fixtureConfig = { ...config, siteName };
+      delete fixtureConfig.shortName;
+      fs.writeFileSync(path.join(fixture, "site.config.json"), JSON.stringify(fixtureConfig));
       execFileSync(process.execPath, [path.join(root, "scripts/inject-site-meta.mjs")], { cwd: fixture, stdio: "pipe", timeout: 10_000 });
       checkSiteBrand({
+        config: fixtureConfig,
         siteName,
         indexHtml: fs.readFileSync(path.join(fixture, "index.html"), "utf8"),
         blogHtml: fs.readFileSync(path.join(fixture, "blog.html"), "utf8"),
@@ -350,8 +353,7 @@ function checkBrandAndDeployment() {
       });
     }
     assert.equal(readShortSiteName("😀".repeat(13)), "😀".repeat(12), "short name must not split surrogate pairs");
-    const appFile = path.join(fixture, "js/app.js");
-    fs.writeFileSync(appFile, replaceAssetVersionTokens(fs.readFileSync(appFile, "utf8"), computeExpectedAssetVersion(fixture)));
+    await stampAssetVersion(fixture);
     fs.mkdirSync(path.join(fixture, "dist"));
     fs.writeFileSync(path.join(fixture, "dist", "stale-secret.txt"), "fixture");
     fs.mkdirSync(path.join(fixture, "server"));
@@ -393,7 +395,7 @@ export async function runReliabilityRegressionChecks() {
   checkContentSemantics();
   checkIndependentBootRecovery();
   checkFragmentResolution();
-  checkBrandAndDeployment();
+  await checkBrandAndDeployment();
   console.log("Reliability regressions passed (native cancellation, query sharing, navigation, math, metadata, branding, static output).");
 }
 

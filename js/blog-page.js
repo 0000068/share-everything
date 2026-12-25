@@ -49,7 +49,8 @@
   const buildSharedPostSearchText = LISTING_CONTENT.buildPostSearchText;
   const HISTORY_MODE_REPLACE = "replace";
   const HISTORY_MODE_PUSH = "push";
-  const COVER_IMAGE_SIZES = "(max-width: 768px) 50vw, (max-width: 900px) 100vw, (max-width: 1200px) 50vw, 400px";
+  // The compact grid, including wide phones in landscape, caps two columns at (480 - 16) / 2.
+  const COVER_IMAGE_SIZES = "(max-width: 512px) calc(50vw - 24px), (max-width: 768px) 232px, (max-width: 960px) and (max-height: 500px) and (any-pointer: coarse) 232px, (max-width: 900px) 100vw, (max-width: 1200px) 50vw, 400px";
   const PUBLIC_CATEGORY_QUERY_MAX_LENGTH = 128;
   const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 256;
   const BOOKMARK_METADATA_RETRY_DELAYS = [5_000, 10_000, 20_000, 40_000, 60_000];
@@ -57,12 +58,8 @@
   const normalizeListingSearch = (value) => window.SiteUtils.normalizeListingQuery(value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
   const normalizeListingPage = window.SiteUtils.normalizePageNumber;
 
-  function buildBookmarkPageData({ bookmarkManager, search, page, pageSize, onBeforeRead } = {}) {
-    onBeforeRead?.();
-    const readEntries = typeof bookmarkManager.getDisplayEntries === "function"
-      ? bookmarkManager.getDisplayEntries
-      : bookmarkManager.getAll;
-    let bookmarks = readEntries.call(bookmarkManager);
+  function buildBookmarkPageData({ bookmarkManager, search, page, pageSize }) {
+    let bookmarks = bookmarkManager.getAll();
     if (search) {
       const query = normalizeBookmarkSearchQuery(search);
       bookmarks = bookmarks.filter((post) => buildSharedPostSearchText(post).includes(query));
@@ -71,7 +68,9 @@
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const currentPage = Math.max(1, Math.min(page, totalPages));
     const start = (currentPage - 1) * pageSize;
-    return { results: bookmarks.slice(start, start + pageSize), total, totalPages, currentPage };
+    const visible = bookmarks.slice(start, start + pageSize);
+    const results = bookmarkManager.getDisplayEntries?.(visible) || visible;
+    return { results, total, totalPages, currentPage };
   }
 
   function initBlogPage({ restoration, resumeListing, listingError } = {}) {
@@ -128,6 +127,7 @@
     let revealFrame = null;
     let cleanupCardReveal = null;
     let statusAnnouncementHandle = null;
+    let visibleBookmarkIds = new Set();
     let metadataHydrationController = null;
     let metadataHydrationRetryTimer = null;
     let metadataHydrationRetryAttempt = 0;
@@ -136,8 +136,10 @@
     let isDisposed = false;
     let isHandlingBookmarkToggle = false;
     let activeRenderController = null;
+    let interruptedRender = false;
+    const listingPath = window.location.pathname;
+    let listingEntry = getListingEntry();
     let didNormalizeRoute = false;
-    const preloadedCoverImages = new Set();
     const preloadedCoverLinks = new Set();
     let categories = hasRemoteSource ? notionApi.getCategories() : BOOKMARK_ONLY_CATEGORIES;
     let validCategories = new Set([...categories.map(cat => categoryKey(cat.name, cat.view)), BOOKMARK_CATEGORY]);
@@ -284,11 +286,19 @@
     const isPublicPageOutOfRangeError = (error) => error?.code === "public_page_out_of_range";
     const isBookmarkView = () => currentCategory === BOOKMARK_CATEGORY;
 
+    function getListingEntry() {
+      if (window.location.pathname !== listingPath) return null;
+      return window.SPARouter?.getActiveHistoryEntry ? window.SPARouter.getActiveHistoryEntry() : window.location.href;
+    }
+
+    function ownsListingEntry() {
+      return !isDisposed && listingEntry !== null && listingEntry === getListingEntry();
+    }
+
     function isSameBlogListingPath(url) {
       try {
         const target = new URL(url, window.location.href);
-        const current = new URL(window.location.href);
-        return target.origin === current.origin && target.pathname === current.pathname;
+        return target.origin === window.location.origin && target.pathname === listingPath;
       } catch {
         return false;
       }
@@ -306,9 +316,13 @@
       };
     }
 
-    function applyListingState({ category, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH, restore = null) {
+    function clearPendingSearch() {
       clearTimeout(searchDebounce);
       searchDebounce = null;
+    }
+
+    function applyListingState({ category, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH, restore = null) {
+      clearPendingSearch();
       clearBookmarkRemovalTimer();
       const rawCategory = category === ALL_CATEGORY || category === BOOKMARK_CATEGORY ? category : normalizeListingCategory(category) || defaultCategory;
       const nextCategory = hasRemoteSource || validCategories.has(rawCategory) ? rawCategory : defaultCategory;
@@ -323,9 +337,9 @@
       if (historyMode) syncListingUrl(historyMode);
       updatePageUI();
       renderFilters(restore);
-      if (!didChange) return false;
+      if (!didChange && !interruptedRender) return false;
       renderPosts({ restore });
-      if (!restore) window.scrollTo({ top: 0, behavior: "auto" });
+      if (didChange && !restore) window.scrollTo({ top: 0, behavior: "auto" });
       return true;
     }
 
@@ -334,7 +348,7 @@
         ? bookmarkManager.hasStaleMetadata
         : bookmarkManager.hasLegacyMetadata;
       if (typeof check !== "function") return false;
-      try { return Boolean(check.call(bookmarkManager)); } catch { return false; }
+      try { return Boolean(check.call(bookmarkManager, visibleBookmarkIds)); } catch { return false; }
     }
 
     function clearBookmarkMetadataHydrationRetry() {
@@ -365,8 +379,13 @@
       }, delay);
     }
 
-    function scheduleBookmarkMetadataHydration({ resetRetryDelay = false } = {}) {
-      if (isDisposed || !isBookmarkView()) return;
+    function scheduleBookmarkMetadataHydration({ posts, resetRetryDelay = false } = {}) {
+      if (!isBookmarkView() || !ownsListingEntry()) return;
+      if (posts && (visibleBookmarkIds.size !== posts.length || posts.some(post => !visibleBookmarkIds.has(post.id)))) {
+        cancelBookmarkMetadataHydration();
+        visibleBookmarkIds = new Set(posts.map(post => post.id));
+      }
+      if (!visibleBookmarkIds.size) return;
       if (resetRetryDelay) {
         clearBookmarkMetadataHydrationRetry();
         metadataHydrationRetryAttempt = 0;
@@ -381,9 +400,12 @@
 
       metadataHydrationController = new AbortController();
       const { signal } = metadataHydrationController;
+      const options = { signal, ids: visibleBookmarkIds, prewarm: metadataHydrationRetryAttempt === 0 };
       Promise.resolve()
-        .then(() => !signal.aborted && bookmarkManager.hydrateMissingMetadata({ signal }))
-        .then((didHydrate) => { if (didHydrate && !signal.aborted) renderPosts(); })
+        .then(() => !signal.aborted && bookmarkManager.hydrateMissingMetadata(options))
+        .then((didHydrate) => {
+          if (didHydrate && !signal.aborted && bookmarkRemovalTimer === null) renderPosts();
+        })
         .catch(() => {})
         .finally(() => {
           if (signal.aborted) return;
@@ -444,71 +466,64 @@
 
     function resolveSafeCoverImage(post) {
       const candidate = post?.coverImage;
-      return LISTING_CONTENT.resolveCoverImageUrl(candidate, window.location.origin, {
-        signature: post?.coverImageSignature,
-      }) || siteUtils.resolveCoverImageUrl?.(candidate, {
-        signature: post?.coverImageSignature,
-      }) || siteUtils.sanitizeImageUrl?.(candidate) || null;
+      if (!candidate) return null;
+      const options = { signature: post.coverImageSignature };
+      const href = LISTING_CONTENT.resolveCoverImageUrl(candidate, window.location.origin, options);
+      if (!href) return null;
+      return { href, srcSet: LISTING_CONTENT.buildCoverImageSrcSet(candidate, window.location.origin, options) };
     }
 
-    function resolveSafeCoverImageSrcSet(post) {
-      const candidate = post?.coverImage;
-      const opts = { signature: post?.coverImageSignature };
-      return LISTING_CONTENT.buildCoverImageSrcSet(candidate, window.location.origin, opts)
-        || siteUtils.buildCoverImageSrcSet?.(candidate, opts) || "";
+    function prepareCoverImages(posts) {
+      const limit = window.navigator?.connection?.saveData ? PRIORITY_COVER_IMAGE_COUNT : EAGER_COVER_IMAGE_COUNT;
+      const preloads = new Map();
+      let count = 0;
+      const covers = posts.map(post => {
+        const cover = resolveSafeCoverImage(post);
+        if (!cover) return null;
+        cover.eager = count < limit;
+        cover.priority = count < PRIORITY_COVER_IMAGE_COUNT ? "high" : "auto";
+        count++;
+        // Eager loading counts cards; a duplicate URL needs only one preload.
+        if (preloads.size < limit && !preloads.has(cover.href)) preloads.set(cover.href, cover);
+        return cover;
+      });
+      preloadCoverImages(preloads);
+      return covers;
     }
 
-    function getEagerCoverCount() {
-      return window.navigator?.connection?.saveData ? PRIORITY_COVER_IMAGE_COUNT : EAGER_COVER_IMAGE_COUNT;
-    }
-
-    function preloadCoverImages(posts = []) {
-      const specs = [];
-      const seen = new Set();
-      const limit = getEagerCoverCount();
-      for (const post of Array.isArray(posts) ? posts : []) {
-        if (specs.length >= limit) break;
-        const href = resolveSafeCoverImage(post);
-        if (!href || seen.has(href)) continue;
-        seen.add(href);
-        specs.push({
-          href,
-          srcSet: resolveSafeCoverImageSrcSet(post),
-          priority: specs.length < PRIORITY_COVER_IMAGE_COUNT ? "high" : "auto",
-        });
-      }
-
+    function preloadCoverImages(specs) {
       const existing = new Map();
       const nodes = new Set(preloadedCoverLinks);
       document.head?.querySelectorAll?.('link[data-blog-cover-preload="true"]').forEach((n) => nodes.add(n));
       nodes.forEach((link) => {
         const href = link?.getAttribute?.("href") || link?.href || "";
-        if (href && seen.has(href) && !existing.has(href)) existing.set(href, link);
+        if (specs.has(href) && !existing.has(href)) existing.set(href, link);
         else link.remove?.();
       });
       preloadedCoverLinks.clear();
-      preloadedCoverImages.clear();
 
-      for (const spec of specs) {
-        preloadedCoverImages.add(spec.href);
+      for (const spec of specs.values()) {
         const reused = existing.get(spec.href);
-        if (reused) { preloadedCoverLinks.add(reused); continue; }
-        const link = document.createElement("link");
-        link.rel = "preload";
-        link.as = "image";
-        link.href = spec.href;
-        if (spec.srcSet) {
-          link.imageSrcset = spec.srcSet;
-          link.imageSizes = COVER_IMAGE_SIZES;
-          link.setAttribute("imagesrcset", spec.srcSet);
-          link.setAttribute("imagesizes", COVER_IMAGE_SIZES);
+        const link = reused || document.createElement("link");
+        if (!reused) {
+          link.rel = "preload";
+          link.as = "image";
+          link.href = spec.href;
+          if (spec.srcSet) {
+            link.imageSrcset = spec.srcSet;
+            link.imageSizes = COVER_IMAGE_SIZES;
+            link.setAttribute("imagesrcset", spec.srcSet);
+            link.setAttribute("imagesizes", COVER_IMAGE_SIZES);
+          }
+          link.dataset.blogCoverPreload = "true";
+          link.setAttribute("data-blog-cover-preload", "true");
         }
-        link.fetchPriority = spec.priority;
-        link.setAttribute("fetchpriority", spec.priority);
-        link.dataset.blogCoverPreload = "true";
-        link.setAttribute("data-blog-cover-preload", "true");
+        if (!reused || link.fetchPriority !== spec.priority) {
+          link.fetchPriority = spec.priority;
+          link.setAttribute("fetchpriority", spec.priority);
+        }
         preloadedCoverLinks.add(link);
-        document.head?.appendChild(link);
+        if (!reused) document.head?.appendChild(link);
       }
     }
 
@@ -522,7 +537,6 @@
         link.remove?.();
       });
       preloadedCoverLinks.clear();
-      preloadedCoverImages.clear();
     }
 
     function showEmptyState(options = {}) {
@@ -554,6 +568,7 @@
     }
 
     function updatePageUI() {
+      if (!ownsListingEntry()) return;
       const displayCategory = isBookmarkView() ? LISTING_CONTENT.BOOKMARK_CATEGORY : currentCategory === ALL_CATEGORY ? "总览" : currentCategory;
       const titleEl = document.querySelector(".page-title");
       if (titleEl) titleEl.textContent = displayCategory;
@@ -663,7 +678,7 @@
 
     function buildListingUrl() {
       if (isBookmarkView()) {
-        return buildBookmarkListingUrl({ pathname: window.location.pathname, search: currentSearch, page: currentPage });
+        return buildBookmarkListingUrl({ pathname: listingPath, search: currentSearch, page: currentPage });
       }
       const nextParams = new URLSearchParams();
       if (currentCategory !== ALL_CATEGORY) {
@@ -673,29 +688,25 @@
       if (currentSearch) nextParams.set("search", currentSearch);
       if (currentPage > 1) nextParams.set("page", String(currentPage));
       const qs = nextParams.toString();
-      return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+      return qs ? `${listingPath}?${qs}` : listingPath;
     }
 
     function syncListingUrl(historyMode = HISTORY_MODE_REPLACE) {
-      if (historyMode === HISTORY_MODE_PUSH) window.SPARouter?.cancelPendingNavigation?.();
+      const push = historyMode === HISTORY_MODE_PUSH;
+      if (isDisposed || (!push && !ownsListingEntry())) return;
+      if (push) window.SPARouter?.cancelPendingNavigation?.();
       const nextUrl = buildListingUrl();
       const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentUrl) {
-        const push = historyMode === HISTORY_MODE_PUSH;
+      if (nextUrl !== currentUrl || !ownsListingEntry()) {
         if (window.SPARouter?.writeHistory) window.SPARouter.writeHistory(nextUrl, push);
         else history[push ? "pushState" : "replaceState"](history.state, "", nextUrl);
       }
       window.SPARouter?.syncCurrentUrl?.(window.location.href);
+      listingEntry = getListingEntry();
       siteUtils.rememberBlogReturnUrl?.(window.location.href);
     }
 
-    function renderCard(post, options = {}) {
-      const shouldLoadCoverEagerly = typeof options === "boolean"
-        ? options
-        : Boolean(options?.eager);
-      const shouldPrioritizeCover = typeof options === "boolean"
-        ? options
-        : Boolean(options?.highPriority);
+    function renderCard(post, cover) {
       const esc = escapeText;
       // Defense-in-depth: category colors may come from site config via the API.
       const catColor = post.categoryColor || getCategoryColor(post.category);
@@ -709,8 +720,8 @@
         typeof siteUtils.sanitizeCoverBackground === "function"
           ? siteUtils.sanitizeCoverBackground(post.coverGradient, DEFAULT_COVER_GRADIENT)
           : DEFAULT_COVER_GRADIENT;
-      const safeCoverImage = resolveSafeCoverImage(post);
-      const safeCoverImageSrcSet = resolveSafeCoverImageSrcSet(post);
+      const safeCoverImage = cover?.href;
+      const safeCoverImageSrcSet = cover?.srcSet;
       const coverSrcSetAttributes = safeCoverImageSrcSet
         ? ` srcset="${esc(safeCoverImageSrcSet)}" sizes="${COVER_IMAGE_SIZES}"`
         : "";
@@ -718,8 +729,8 @@
         typeof siteUtils.buildPostPath === "function"
           ? siteUtils.buildPostPath(post.id)
           : `/posts/${encodeURIComponent(post.id)}`;
-      const coverLoading = shouldLoadCoverEagerly ? "eager" : "lazy";
-      const coverFetchPriority = shouldPrioritizeCover ? "high" : "auto";
+      const coverLoading = cover?.eager ? "eager" : "lazy";
+      const coverFetchPriority = cover?.priority;
       const serializedTags = esc(JSON.stringify(Array.isArray(post.tags) ? post.tags : []));
       const bookmarkTitle = bookmarked ? "取消收藏" : "收藏";
       const bookmarkAriaLabel = `${bookmarkTitle}文章：${post.title || "Untitled"}`;
@@ -865,11 +876,13 @@
         return notionApi.queryPosts({ category: currentCategory === ALL_CATEGORY ? LISTING_CONTENT.ALL_CATEGORY : currentCategory,
           ...(currentCategory === LISTING_CONTENT.ALL_CATEGORY ? { categoryView: "category" } : {}), search: currentSearch, page: currentPage }, { signal });
       }
-      return buildBookmarkPageData({ bookmarkManager, search: currentSearch, page: currentPage, pageSize, onBeforeRead: scheduleBookmarkMetadataHydration });
+      return buildBookmarkPageData({ bookmarkManager, search: currentSearch, page: currentPage, pageSize });
     }
 
     async function renderPosts({ didRetryOutOfRange = false, restore = null, resume = false, initialError } = {}) {
       if (isDisposed) return;
+      if (!ownsListingEntry()) { interruptedRender = true; return; }
+      interruptedRender = false;
       if (!isBookmarkView()) cancelBookmarkMetadataHydration();
       activeRenderController?.abort();
       const renderController = new AbortController();
@@ -883,7 +896,8 @@
         if (initialError) throw initialError;
         const data = await loadCurrentPageData(renderController.signal);
 
-        if (isDisposed || renderController.signal.aborted || currentToken !== renderToken) return;
+        if (renderController.signal.aborted || currentToken !== renderToken || !ownsListingEntry()) return;
+        if (isBookmarkView()) scheduleBookmarkMetadataHydration({ posts: data.results });
         if (updateRemoteCategories(data.categories)) {
           renderFilters(restore);
         }
@@ -900,21 +914,8 @@
         }
 
         emptyEl.style.display = "none";
-        preloadCoverImages(data.results);
-        const priorityCoverIndex = data.results.findIndex((post) => resolveSafeCoverImage(post));
-        const eagerCoverLimit = getEagerCoverCount();
-        const eagerCoverIndexes = new Set();
-        data.results.forEach((post, index) => {
-          if (eagerCoverIndexes.size < eagerCoverLimit && resolveSafeCoverImage(post)) {
-            eagerCoverIndexes.add(index);
-          }
-        });
-        gridEl.innerHTML = data.results
-          .map((post, index) => renderCard(post, {
-            eager: eagerCoverIndexes.has(index),
-            highPriority: index === priorityCoverIndex,
-          }))
-          .join("");
+        const covers = prepareCoverImages(data.results);
+        gridEl.innerHTML = data.results.map((post, index) => renderCard(post, covers[index])).join("");
         syncRenderedCoverImages();
         renderPagination(data);
         setGridBusy(false);
@@ -925,10 +926,10 @@
         restore?.apply();
       } catch (error) {
         if (
-          isDisposed ||
           renderController.signal.aborted ||
           error?.name === "AbortError" ||
-          currentToken !== renderToken
+          currentToken !== renderToken ||
+          !ownsListingEntry()
         ) return;
 
         if (isPublicPageOutOfRangeError(error) && currentPage > 1 && !didRetryOutOfRange) {
@@ -961,14 +962,14 @@
       } finally {
         if (activeRenderController === renderController) {
           activeRenderController = null;
-          if (didCompleteInitialRender && !isDisposed) window.loadPageParticles?.();
+          if (!ownsListingEntry()) interruptedRender = true;
+          else if (didCompleteInitialRender) window.loadPageParticles?.();
         }
       }
     }
 
     function commitPendingSearch() {
-      clearTimeout(searchDebounce);
-      searchDebounce = null;
+      clearPendingSearch();
       const next = normalizeListingSearch(searchInput.value);
       if (next === currentSearch) return false;
       currentSearch = next;
@@ -991,9 +992,10 @@
     }
 
     function handleSearchInput() {
-      clearTimeout(searchDebounce);
+      clearPendingSearch();
+      if (!ownsListingEntry()) return;
       searchDebounce = setTimeout(() => {
-        if (!commitPendingSearch()) return;
+        if (!ownsListingEntry() || !commitPendingSearch()) return;
         syncListingUrl(HISTORY_MODE_REPLACE);
         updatePageUI();
         renderPosts();
@@ -1130,16 +1132,32 @@
       renderPosts({ restore: window.SPARouter?.getMobileRestoration?.() });
     }
 
-    function handleHashChange(event) {
-      if (window.location.pathname !== "/blog.html" || (event?.newURL && event.newURL !== window.location.href)) return;
-      const next = readListingStateFromUrl(window.location.href, true);
-      if (next.category !== BOOKMARK_CATEGORY) {
-        if (!isBookmarkView()) return;
-        if (!hasRemoteSource) { syncListingUrl(); return; }
+    function handleListingHistory(event) {
+      if (isDisposed || (event?.newURL && event.newURL !== window.location.href)) return;
+      const entry = getListingEntry();
+      if (entry === listingEntry) return; // A traversal can also emit hashchange.
+      listingEntry = entry;
+      clearPendingSearch();
+      searchInput.value = currentSearch;
+      if (activeRenderController) {
+        activeRenderController.abort();
+        activeRenderController = null;
+        interruptedRender = true;
       }
-      // Normalize mixed query/bookmark URLs, but preserve unrelated page anchors.
-      const preserveAnchor = next.category !== BOOKMARK_CATEGORY && window.location.hash;
-      applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE, window.SPARouter?.getMobileRestoration?.());
+      // Keep the old grid painted while the router prepares the destination.
+      // If navigation fails or is reversed, resume only work that was interrupted.
+      if (entry === null) return;
+      const restore = window.SPARouter?.getMobileRestoration?.();
+      const next = readListingStateFromUrl(window.location.href, true);
+      if (next.category === BOOKMARK_CATEGORY || isBookmarkView()) {
+        if (!hasRemoteSource && next.category !== BOOKMARK_CATEGORY) syncListingUrl();
+        else {
+          // Normalize mixed query/bookmark URLs, but preserve unrelated anchors.
+          const preserveAnchor = next.category !== BOOKMARK_CATEGORY && window.location.hash;
+          applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE, restore);
+        }
+      }
+      if (interruptedRender) renderPosts({ restore });
     }
 
     if (didNormalizeRoute) {
@@ -1162,7 +1180,8 @@
     topActionsEl?.addEventListener("click", handleTopActionsClick);
     window.addEventListener?.("bookmarks:updated", handleBookmarksUpdated);
     window.addEventListener?.("online", handleOnline);
-    window.addEventListener("hashchange", handleHashChange);
+    window.addEventListener("popstate", handleListingHistory);
+    window.addEventListener("hashchange", handleListingHistory);
 
     renderPosts({ restore: restoration, resume: resumeListing, initialError: listingError });
 
@@ -1171,8 +1190,7 @@
       renderToken += 1;
       activeRenderController?.abort();
       activeRenderController = null;
-      clearTimeout(searchDebounce);
-      searchDebounce = null;
+      clearPendingSearch();
       clearBookmarkRemovalTimer();
       cancelBookmarkMetadataHydration();
       filtersEl.removeEventListener("click", handleFilterClick);
@@ -1185,7 +1203,8 @@
       topActionsEl?.removeEventListener("click", handleTopActionsClick);
       window.removeEventListener?.("bookmarks:updated", handleBookmarksUpdated);
       window.removeEventListener?.("online", handleOnline);
-      window.removeEventListener("hashchange", handleHashChange);
+      window.removeEventListener("popstate", handleListingHistory);
+      window.removeEventListener("hashchange", handleListingHistory);
       cleanupPreloadedCoverLinks();
       clearStatusAnnouncement();
       setGridBusy(false);

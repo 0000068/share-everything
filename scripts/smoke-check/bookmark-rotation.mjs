@@ -561,6 +561,8 @@ async function runBookmarkRotationChecks() {
     "older cached summaries must not trigger no-op hydration writes or re-render loops",
   );
   assert.equal(olderSummaryGetPostCalls, 0);
+  assert.equal(olderSummaryHarness.window.BookmarkManager.getDisplayEntries()[0].coverImageSignature, currentSignature,
+    "an older summary must not replace a rotated cover signature on screen");
 }
 
 export { runBookmarkRotationChecks };

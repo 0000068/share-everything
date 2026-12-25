@@ -10,14 +10,14 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { diffPng } from "./lib/pixel-diff.mjs";
 import { runNamedCleanupTasks } from "./lib/cleanup-tasks.mjs";
+import { isMain } from "./lib/is-main.mjs";
 import { VISUAL_SCENARIOS } from "./lib/visual-scenarios.mjs";
 import { VISUAL_BLOCK_FAILURE_ID, VISUAL_MISSING_ID, VISUAL_POST_ID } from "./fixtures/visual-api-fixtures.mjs";
 
 const rootDir = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const host = "127.0.0.1";
-const outputDir = path.resolve(
-  process.env.VISUAL_OUTPUT_DIR || path.join(os.tmpdir(), "share-everything-visual-regression"),
-);
+const baselineDir = path.join(rootDir, "scripts/visual-baselines");
+let outputDir;
 const mobileUserAgent = [
   "Mozilla/5.0 (Linux; Android 13; Pixel 7)",
   "AppleWebKit/537.36 (KHTML, like Gecko)",
@@ -590,28 +590,27 @@ function isVisualRegressionFailure(error) {
   );
 }
 
-function isStrictVisualMode() {
-  return process.env.VISUAL_STRICT === "1";
+function isStrictVisualMode(env = process.env) {
+  return env.VISUAL_STRICT === "1";
 }
 
-function shouldSkipVisualDiff() {
-  return process.env.VISUAL_SKIP_DIFF === "1";
+function shouldSkipVisualDiff(env = process.env) {
+  return env.VISUAL_SKIP_DIFF === "1";
+}
+
+function getBaselinePath(directory, name, required) {
+  const file = path.join(directory, `${name}.png`);
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+  const message = `Missing visual baseline: ${file}. Run npm run visual:approve only after reviewing the captured screenshots.`;
+  if (required) throw markVisualRegressionFailure(new Error(message));
+  console.warn(message);
+  return null;
 }
 
 function compareWithBaseline(name, bytes) {
-  if (shouldSkipVisualDiff()) {
-    return null;
-  }
-
-  const baselinePath = path.join(rootDir, "scripts/visual-baselines", `${name}.png`);
-  if (!fs.existsSync(baselinePath)) {
-    const message = `Missing visual baseline: ${baselinePath}. Run npm run visual:approve only after reviewing the captured screenshots.`;
-    if (isStrictVisualMode()) {
-      throw markVisualRegressionFailure(new Error(message));
-    }
-    console.warn(message);
-    return null;
-  }
+  if (shouldSkipVisualDiff()) return null;
+  const baselinePath = getBaselinePath(baselineDir, name, isStrictVisualMode());
+  if (!baselinePath) return null;
 
   const baselineBytes = fs.readFileSync(baselinePath);
   const diff = diffPng(bytes, baselineBytes, { threshold: 0.05 });
@@ -1810,6 +1809,26 @@ async function checkBookmarkAcrossTabs(client, debugPort, origin) {
   } finally { peer.close(); }
 }
 
+async function checkArticleRuntime(client, mode) {
+  const state = await evaluate(client, `(() => {
+    const nodes = document.querySelectorAll('script[data-structured-data="post-article"]');
+    const canonical = document.querySelector('link[rel="canonical"]').href;
+    const article = nodes.length ? JSON.parse(nodes[0].textContent) : null;
+    const paths = performance.getEntriesByType("resource").map(entry => new URL(entry.name).pathname);
+    return {
+      articles: nodes.length,
+      valid: !article || (article.url === canonical && article.mainEntityOfPage === canonical && new URL(canonical).pathname === location.pathname),
+      renderer: !!window.NotionArticleRenderer, blocks: !!window.NotionContent,
+      modules: paths.filter(path => ["/js/notion-article-renderer.js", "/js/notion-content.js"].includes(path)).length,
+      details: paths.filter(path => path === "/api/post-data").length,
+    };
+  })()`);
+  const recovery = mode === "recovered";
+  // Recovery uses an intercepted fetch, so no real detail request should appear.
+  assert.deepEqual(state, { articles: mode === "missing" ? 0 : 1, valid: true,
+    renderer: recovery, blocks: recovery, modules: recovery ? 2 : 0, details: 0 }, `article runtime: ${mode}`);
+}
+
 async function checkMobileReturn(client, origin) {
   await client.command("Page.bringToFront");
   await configureViewport(client, { width: 390, height: 600, mobile: true });
@@ -1846,6 +1865,7 @@ async function checkMobileReturn(client, origin) {
   await waitForBrowserState(client, postReady);
   assert.equal(await evaluate(client, "scrollY"), 0);
   assert.equal(await motion("#postContent"), reduced ? "none" : "mobile-read");
+  await checkArticleRuntime(client, "spa");
   const articleY = await evaluate(client, `(() => {
     const now = Date.now;
     Date.now = () => now() + 25000; // Expire list JSON, not the cached HTML shell.
@@ -1874,6 +1894,7 @@ async function checkMobileReturn(client, origin) {
   await waitForBrowserState(client, postReady);
   assert.equal(await evaluate(client, "scrollY"), articleY, "Forward should resume reading without replaying the entry");
   assert.equal(await motion("#postContent"), "none");
+  await checkArticleRuntime(client, "forward");
   await evaluate(client, "history.back()");
   await waitForBrowserState(client, listReady);
   assert.deepEqual(await evaluate(client, listState), list);
@@ -1931,6 +1952,7 @@ async function checkRecoveredPost(client, origin) {
       article: getComputedStyle(document.querySelector("#postContent")).display !== "none",
     })`);
     assert.deepEqual(state, { status: 502, empty: "none", staleError: false, back: true, article: true });
+    await checkArticleRuntime(client, "recovered");
   } finally {
     await client.command("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
@@ -1974,6 +1996,8 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
       assert.match(result.src, /^\/api\/image\?/);
       assert.equal(result.canonical, canonical);
       assert.equal(result.og, canonical);
+      await waitForBrowserState(client, 'document.getElementById("fabBookmark").style.display === "flex"');
+      await checkArticleRuntime(client, "direct");
       assert.equal(result.article.url, canonical);
       assert.equal(result.article.mainEntityOfPage, canonical);
       assert.equal(new URL(result.article.publisher.logo.url).origin, new URL(canonical).origin);
@@ -2010,6 +2034,10 @@ async function checkSsrBrowserContracts(debugPort, firstOrigin) {
       assert.equal(state.kind, kind);
       assert.ok(state.visible);
       assert.equal(state.robots.includes("noindex"), status === 404);
+      if (status === 404) {
+        await waitForBrowserState(client, 'document.getElementById("postStatus").textContent.trim()');
+        await checkArticleRuntime(client, "missing");
+      }
       const json = await fetch(`${firstOrigin}/api/post-data?id=${id}`);
       assert.equal(json.status, status);
       assert.equal(json.headers.get("cache-control"), "no-store");
@@ -2067,13 +2095,51 @@ async function runScenario({ debugPort, appOrigin, scenario }) {
   }
 }
 
-async function main() {
-  fs.mkdirSync(outputDir, { recursive: true });
-  for (const scenario of scenarios) {
-    fs.rmSync(path.join(outputDir, `${scenario.name}.png`), { force: true });
-    fs.rmSync(path.join(outputDir, `${scenario.name}.diff.png`), { force: true });
+// Resolve links in the existing prefix before creating any missing output directories.
+function resolveVisualDirectory(directory) {
+  const target = path.resolve(directory);
+  let existing = target;
+  while (path.dirname(existing) !== existing && !fs.lstatSync(existing, { throwIfNoEntry: false })) {
+    existing = path.dirname(existing);
   }
-  fs.rmSync(path.join(outputDir, "report.json"), { force: true });
+  return path.join(fs.realpathSync.native(existing), path.relative(existing, target));
+}
+
+function containsDirectory(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+export async function prepareVisualOutput({ baselineDir, env, tempDir }) {
+  const requested = env.VISUAL_OUTPUT_DIR;
+  const directory = resolveVisualDirectory(requested || tempDir);
+  const baselines = resolveVisualDirectory(baselineDir);
+  const statOptions = { bigint: true, throwIfNoEntry: false };
+  const target = fs.statSync(directory, statOptions);
+  const source = fs.statSync(baselines, statOptions);
+  if (containsDirectory(baselines, directory) || (requested && containsDirectory(directory, baselines))
+    || (source && target && source.dev === target.dev && source.ino === target.ino)) {
+    throw new Error("VISUAL_OUTPUT_DIR must be separate from the visual baseline directory");
+  }
+  if (isStrictVisualMode(env) && !shouldSkipVisualDiff(env)) {
+    for (const { name } of scenarios) getBaselinePath(baselines, name, true);
+  }
+  if (!requested) return fs.promises.mkdtemp(path.join(directory, "share-everything-visual-regression-"));
+
+  // Approve/generate consume captures directly from their own explicit directories.
+  const files = ["report.json", ...scenarios.flatMap(({ name }) => [`${name}.png`, `${name}.diff.png`])]
+    .map(file => path.join(directory, file));
+  for (const file of files) {
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (entry && (!entry.isFile() || entry.nlink !== 1)) throw new Error(`Unsafe visual output file: ${file}`);
+  }
+  fs.mkdirSync(directory, { recursive: true });
+  for (const file of files) fs.rmSync(file, { force: true });
+  return directory;
+}
+
+async function main() {
+  outputDir = await prepareVisualOutput({ baselineDir, env: process.env, tempDir: os.tmpdir() });
 
   const appPort = await getFreePort();
   const debugPort = await getFreePort();
@@ -2137,6 +2203,8 @@ async function main() {
       appOrigin,
       generatedAt: new Date().toISOString(),
       mode,
+      strict: isStrictVisualMode(),
+      skipDiff: shouldSkipVisualDiff(),
       results,
       browserContracts,
     }, null, 2));
@@ -2178,4 +2246,4 @@ async function main() {
   if (cleanupError) throw cleanupError;
 }
 
-await main();
+if (isMain(import.meta)) await main();

@@ -1059,7 +1059,7 @@
     }).join("");
   }
 
-  function mapNotionPage(page, { includeSearchText = false, schema = null } = {}) {
+  function mapNotionPage(page, { schema = null } = {}) {
     const titleProperty = getPageProperty(page, schema?.title, DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES.title);
     const excerptProperty = getPageProperty(page, schema?.excerpt, DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES.excerpt);
     const readTimeProperty = getPageProperty(page, schema?.readTime, DEFAULT_NOTION_CONTENT_PROPERTY_CANDIDATES.readTime);
@@ -1073,7 +1073,7 @@
     const excerpt = richTextToPlain(excerptProperty?.rich_text);
     const readTime = richTextToPlain(readTimeProperty?.rich_text);
     const tags = normalizePostTags(tagsProperty?.multi_select?.map((tag) => tag?.name));
-    const mappedPage = {
+    return {
       id: page.id,
       title,
       excerpt,
@@ -1087,16 +1087,6 @@
       coverGradient: gradientForCategory(category),
       tags,
     };
-
-    if (includeSearchText) {
-      Object.defineProperty(mappedPage, "_searchText", {
-        value: buildPostSearchText({ title, excerpt, tags }),
-        enumerable: false,
-        configurable: true,
-      });
-    }
-
-    return mappedPage;
   }
 
   function mapNotionBlock(block, options = {}) {

@@ -148,6 +148,67 @@ async function checkBookmarkModuleComposition() {
   assert.equal(JSON.stringify(persisted.categoryColor), JSON.stringify(completePost.categoryColor));
 }
 
+async function checkVisibleBookmarkRefresh() {
+  const ids = Array.from({ length: 6 }, (_, i) => String(i + 1).repeat(32));
+  const entries = ids.map((id, i) => ({ id, title: "Old " + i, timestamp: 100 - i }));
+  const item = id => ({ ...post, id, title: "New " + id });
+  const localStorage = createStorageMock({ bookmarked_posts: JSON.stringify(entries) });
+  const calls = [];
+  const { BookmarkManager: manager, NotionAPI: api } = createContentBrowser({
+    localStorage,
+    fetch: async url => {
+      calls.push(url);
+      if (url.startsWith("/api/posts-data")) {
+        const hits = url.includes("category=") ? [ids[0]] : ids.slice(1, 3);
+        return createJsonResponse({ results: hits.map(item), currentPage: 1, totalPages: 3, total: 6 });
+      }
+      // Both cache hits and list hits are committed before waiting on the slow detail.
+      assert.deepEqual(Array.from(manager.getAll().slice(0, 3), row => row.title), ids.slice(0, 3).map(id => item(id).title));
+      return createJsonResponse(item(ids[3]));
+    },
+  });
+  await api.queryPosts({ category: "AI" });
+  calls.length = 0;
+  const visible = new Set(ids.slice(0, 4));
+  assert.equal(await manager.hydrateMissingMetadata({ ids: visible }), true);
+  assert.deepEqual(calls, ["/api/posts-data", `/api/post-data?id=${ids[3]}`]);
+  assert.equal(manager.hasStaleMetadata(visible), false);
+  assert.equal(manager.hasStaleMetadata(), true);
+  assert.equal(manager.getAll()[4].title, "Old 4");
+  assert.deepEqual(Array.from(manager.getAll(), entry => entry.timestamp), entries.map(entry => entry.timestamp));
+  assert.equal(await manager.hydrateMissingMetadata({ ids: visible }), false);
+  assert.equal(calls.length, 2);
+
+  for (const mode of ["abort", "offline", "remove"]) {
+    const storage = createStorageMock({ bookmarked_posts: JSON.stringify(entries) });
+    const controller = new AbortController();
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const requests = [];
+    const tab = createContentBrowser({ localStorage: storage, fetch: (url, { signal }) => {
+      requests.push(url);
+      started.resolve(signal);
+      return response.promise;
+    } }).BookmarkManager;
+    const task = tab.hydrateMissingMetadata({ ids: visible, signal: controller.signal });
+    const requestSignal = await started.promise;
+    if (mode === "abort") controller.abort();
+    if (mode === "remove") storage.removeItem("migrated_bookmarked_post:" + ids[0]);
+    if (mode === "offline") response.reject(new TypeError("offline"));
+    else response.resolve(createJsonResponse({ results: ids.map(item), totalPages: 1, currentPage: 1, total: ids.length }));
+    assert.equal(await task, mode === "remove");
+    assert.deepEqual(requests, ["/api/posts-data"]);
+    if (mode === "abort") assert.equal(requestSignal.aborted, true);
+    if (mode === "remove") {
+      assert.equal(tab.isBookmarked(ids[0]), false);
+      assert.equal(storage.getItem("bookmarked_post_metadata:" + ids[0]), null);
+    } else {
+      assert.equal(tab.hasStaleMetadata(visible), true);
+      assert.equal(tab.getAll()[0].title, "Old 0");
+    }
+  }
+}
+
 async function checkCategoryIdentifiers() {
   const names = ["C".repeat(48) + "first", "C".repeat(48) + "second", "L".repeat(128)];
   const browser = createContentBrowser({
@@ -218,7 +279,6 @@ function checkArticleHydration(html) {
   const serverArticle = JSON.parse(scripts.find(([, attrs]) => attrs.includes('data-structured-data="post-article"'))[2]);
   assert.ok(initialJson, "SSR must emit hydration data");
   const browser = createContentBrowser({
-    fullArticle: true,
     fetch: () => { assert.fail("SSR hydration must not refetch article JSON"); },
   });
   const elements = new Map(["postSkeleton", "postContent", "postEmpty", "postArticle", "fabBookmark", "initialPostData"]
@@ -232,13 +292,14 @@ function checkArticleHydration(html) {
   browser.location = new URL(`https://example.com/posts/${postId}`);
   browser.requestAnimationFrame = () => 0;
   let page;
-  let clientArticle;
+  let clientArticle = serverArticle;
+  browser.loadPostRenderer = () => assert.fail("SSR hydration must not request rendering modules");
   browser.PageRuntime = { register: (_, value) => { page = value; } };
-  browser.StructuredData = { set: (_, value) => { clientArticle = value; }, clear() {} };
+  browser.StructuredData = { set: (_, value) => { clientArticle = value; }, clear() { clientArticle = null; } };
   vm.runInContext(read("js/post-page.js"), browser);
   const dispose = page.init();
   assert.equal(content.innerHTML, "Article SSR sentinel", "hydration must retain the original SSR content");
-  assert.equal(clientArticle?.datePublished, serverArticle.datePublished);
+  assert.equal(clientArticle, serverArticle, "SSR JSON-LD must not be replaced during hydration");
   assert.equal(clientArticle?.dateModified, post.updatedAt, "client startup must preserve the server's modification date");
   assert.equal(clientArticle?.articleSection, post.categoryLabel, "hydration must retain the display category");
   elements.get("fabBookmark").dispatch("click");
@@ -247,6 +308,58 @@ function checkArticleHydration(html) {
   assert.equal(saved.categoryLabel, post.categoryLabel);
   assert.equal(JSON.stringify(saved.categoryColor), JSON.stringify(post.categoryColor));
   dispose();
+}
+
+async function checkClientArticleRecovery() {
+  for (const mode of ["missing-body", "wrong-id", "cancel", "traversal"]) {
+    const calls = [];
+    const browser = createContentBrowser({ fetch: async url => {
+      calls.push(url);
+      return createJsonResponse(post);
+    } });
+    const elements = Object.fromEntries(["postSkeleton", "postContent", "postEmpty", "postArticle", "initialPostData"]
+      .map(id => [id, new FakeElement()]));
+    const content = elements.postContent;
+    content.childElementCount = mode === "missing-body" ? 0 : 1;
+    content.innerHTML = content.childElementCount ? "wrong article" : "";
+    elements.initialPostData.textContent = JSON.stringify({ id: mode === "missing-body" ? postId : "a".repeat(32) });
+    browser.document.getElementById = id => elements[id] || null;
+    browser.HTMLScriptElement = FakeElement;
+    browser.location = new URL(`https://example.com/posts/${postId}`);
+    browser.requestAnimationFrame = callback => callback();
+    const loading = Promise.withResolvers();
+    const loaded = Promise.withResolvers();
+    browser.loadPostRenderer = async () => {
+      loading.resolve();
+      await loaded.promise;
+      for (const file of ["js/notion-article-renderer.js", "js/notion-content.js"]) vm.runInContext(read(file), browser);
+    };
+    let page;
+    const writes = [];
+    browser.StructuredData = { set: (key, data) => writes.push([key, data.url]) };
+    browser.PageRuntime = { register: (_, value) => { page = value; } };
+    vm.runInContext(read("js/post-page.js"), browser);
+    const dispose = page.init();
+    await loading.promise;
+    assert.deepEqual(calls, [`/api/post-data?id=${postId}`]);
+    const articleUrl = browser.location.href;
+    if (mode === "cancel") dispose();
+    if (mode === "traversal") {
+      browser.location.href = "https://example.com/blog.html";
+      browser.SPARouter = { getActiveHistoryEntry: () => null, syncCurrentUrl: () => assert.fail("obsolete URL write") };
+      browser.history = { replaceState: () => assert.fail("obsolete history write") };
+    }
+    loaded.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    if (mode === "cancel") {
+      assert.equal(content.innerHTML, "wrong article");
+      assert.deepEqual(writes, [], "stale module completion must not write metadata");
+    } else {
+      assert.match(content.innerHTML, /Integration article/);
+      assert.deepEqual(writes, [["post-article", articleUrl]]);
+      dispose();
+    }
+  }
 }
 
 async function checkRewrittenArticleRoutes() {
@@ -760,6 +873,8 @@ export async function runIntegrationRegressionChecks() {
   assert.equal(browser.NotionAPI.getPostSummary(postId), null, "future memory and session copies must both expire");
   assert.equal(cache.getItem(key), null);
   await checkBookmarkModuleComposition();
+  await checkVisibleBookmarkRefresh();
+  await checkClientArticleRecovery();
   await checkCategoryIdentifiers();
   checkTablesAndPublicPolicy();
   await checkRewrittenArticleRoutes();

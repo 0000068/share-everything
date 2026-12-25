@@ -1,20 +1,14 @@
 const { parseDatabaseId } = require("./notion-id");
 const {
-  SAFE_FALLBACK_SITE_ORIGIN,
   normalizePositiveNumber,
-  normalizeSiteOrigin,
-  readConfiguredSiteOrigin,
+  resolveSiteOrigin,
   readSiteConfig,
 } = require("./notion-config");
 
 const NOTION_BASE = "https://api.notion.com/v1";
 const NOTION_VERSION = "2022-06-28";
 const SITE_CONFIG = readSiteConfig();
-const CONFIGURED_SITE_ORIGIN = readConfiguredSiteOrigin(SITE_CONFIG);
-const DEFAULT_SITE_ORIGIN = normalizeSiteOrigin(
-  process.env.SITE_URL,
-  CONFIGURED_SITE_ORIGIN || SAFE_FALLBACK_SITE_ORIGIN,
-);
+const DEFAULT_SITE_ORIGIN = resolveSiteOrigin(SITE_CONFIG);
 const NOTION_REQUEST_TIMEOUT_MS = normalizePositiveNumber(process.env.NOTION_REQUEST_TIMEOUT_MS, 12_000);
 const MAX_NOTION_OPERATION_TIMEOUT_MS = 30_000;
 const NOTION_OPERATION_TIMEOUT_MS = Math.min(
@@ -23,7 +17,7 @@ const NOTION_OPERATION_TIMEOUT_MS = Math.min(
 );
 
 function getNotionToken() {
-  const token = process.env.NOTION_TOKEN;
+  const token = process.env.NOTION_TOKEN?.trim();
   if (!token) {
     throw createNotionRequestError("NOTION_TOKEN is not configured", {
       status: 500,
@@ -295,7 +289,6 @@ async function requestNotionJson(path, init = {}) {
 }
 
 module.exports = {
-  CONFIGURED_SITE_ORIGIN,
   DEFAULT_SITE_ORIGIN,
   MAX_NOTION_OPERATION_TIMEOUT_MS,
   NOTION_BASE,

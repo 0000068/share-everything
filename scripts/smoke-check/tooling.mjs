@@ -10,6 +10,9 @@ import {
   readAssetVersion,
   replaceAssetVersionTokens,
 } from "../lib/asset-fingerprint.mjs";
+import { assertAssetVersionsCurrent } from "../lib/asset-stamp.mjs";
+import { stampAssetVersion } from "../stamp-asset-version.mjs";
+import { buildStaticSite, isPublicAsset } from "../build-static.mjs";
 import { buildMobileFallbacks } from "../build-mobile-fallbacks.mjs";
 import { diffPng } from "../lib/pixel-diff.mjs";
 import sharp from "sharp";
@@ -18,14 +21,42 @@ function toObject(entries) {
   return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
 }
 
-function checkLinkedBuild(assert) {
+async function checkStaleReferences(assert, { site, file, read }) {
+  const version = readAssetVersion(site);
+  for (const targets of [
+    ["css/style.css"],
+    ["js/nested/lazy.JS"],
+    ["manifest.webmanifest"],
+    ["assets/fixture.SVG", "index.html", "blog.html", "post.html"],
+  ]) {
+    const originals = targets.map(read);
+    const stale = originals.map(source => source.replace(`?v=${version}`, "?v=20261218-v821-11111111aaaa"));
+    targets.forEach((target, i) => {
+      assert.notEqual(stale[i], originals[i], `${target} must contain a stamped asset URL`);
+      fs.writeFileSync(file(target), stale[i]);
+    });
+    assert.equal(computeExpectedAssetVersion(site), version, "only normalized keys changed");
+    const reportsAllFiles = error => error.message.includes("npm run assets:sync")
+      && targets.every(target => error.message.includes(target));
+    assert.throws(() => assertAssetVersionsCurrent(site), reportsAllFiles);
+    assert.throws(() => buildStaticSite(site), reportsAllFiles);
+    assert.equal(read("dist/index.html"), "stale", "a failed build must retain the previous dist");
+    assert.deepEqual(targets.map(read), stale, "checks and builds must never repair the source");
+    const { changedFiles } = await stampAssetVersion(site);
+    assert.deepEqual(new Set(changedFiles), new Set(targets));
+    assert.deepEqual(targets.map(read), originals);
+  }
+  assert.deepEqual((await stampAssetVersion(site)).changedFiles, [], "a second sync must not write any files");
+}
+
+export async function checkLinkedBuild(assert) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "share-linked-build-"));
   const site = path.join(temp, "site");
   const alias = path.join(temp, "linked site");
   const file = name => path.join(site, name);
   const read = name => fs.readFileSync(file(name), "utf8");
   const run = (script, ...args) => execFileSync(process.execPath, [path.join(alias, "scripts", script), ...args], {
-    cwd: alias, env: { ...process.env, SITE_URL: "    " }, encoding: "utf8", stdio: "pipe", timeout: 20_000,
+    cwd: alias, env: { ...process.env, VERCEL: "", SITE_URL: "    " }, encoding: "utf8", stdio: "pipe", timeout: 20_000,
   });
   try {
     for (const name of [
@@ -41,16 +72,47 @@ function checkLinkedBuild(assert) {
       siteName: "Old", siteUrl: "https://linked.example.invalid",
       categoryNavigation: { featured: { name: "Old", label: "A & B" }, order: ["Old"] },
     }));
-    fs.writeFileSync(file("css/style.css"), "@media (hover: none) and (pointer: coarse) { a { color: red; } }\n");
+    fs.writeFileSync(file("css/style.css"), [
+      "@media (hover: none) and (pointer: coarse) { a { color: red; } }",
+      '.home { background: url("/assets/mobile-home-starry-bg.svg?v=20260101-v1"); }',
+      "",
+    ].join("\n"));
+    fs.mkdirSync(file("js/nested"), { recursive: true });
+    fs.writeFileSync(file("js/nested/lazy.JS"), 'import "../theme.js?v=20260101-v1";\n');
+    fs.writeFileSync(file("assets/fixture.SVG"), `<svg><image href="${title}"/></svg>`);
+    const binary = Buffer.concat([Buffer.from([0xff, 0]), Buffer.from(`"${title}"`)]);
+    fs.writeFileSync(file("assets/fixture.woff2"), binary);
     assert.throws(() => run("build-mobile-fallbacks.mjs", "--check"), /fallbacks are out of sync/);
     assert.match(run("smoke-check/rss.mjs"), /RSS smoke passed/);
     assert.throws(() => run("rebrand-site.mjs", "--name", "--dry-run"), /requires a value/);
     assert.equal(JSON.parse(read("site.config.json")).siteName, "Old");
     run("rebrand-site.mjs", "--name", title, "--featured", "收藏");
+    const excluded = ["js/.hidden.js", "css/.private/style.css", "assets/unpublished.js"];
+    fs.mkdirSync(file("css/.private"), { recursive: true });
+    for (const target of excluded) {
+      assert.equal(isPublicAsset(target), false);
+      fs.writeFileSync(file(target), `"${title}"`);
+    }
     assert.match(run("stamp-asset-version.mjs"), /already current/);
     fs.mkdirSync(file("dist"));
     fs.writeFileSync(file("dist/index.html"), "stale");
+    assert.throws(() => execFileSync(process.execPath, [file("scripts/build-static.mjs")], {
+      cwd: site, stdio: "pipe", timeout: 10_000,
+      env: { VERCEL: "1", VERCEL_ENV: "production", NOTION_TOKEN: "synthetic-token", NOTION_DATABASE_ID: "bad-id" },
+    }), error => /NOTION_DATABASE_ID/.test(error.stderr) && !/synthetic-token|bad-id/.test(error.stderr));
+    assert.equal(read("dist/index.html"), "stale", "production preflight must precede output replacement");
+    await checkStaleReferences(assert, { site, file, read });
+    fs.appendFileSync(file("assets/fixture.woff2"), Buffer.from([1]));
+    assert.throws(() => assertAssetVersionsCurrent(site), /Asset fingerprint is stale/);
+    assert.throws(() => buildStaticSite(site), /Asset fingerprint is stale/);
+    assert.equal(read("dist/index.html"), "stale");
+    fs.writeFileSync(file("assets/fixture.woff2"), binary);
     assert.match(run("build-static.mjs"), /Built \d+ public files/);
+    for (const target of excluded) {
+      assert.equal(read(target), `"${title}"`);
+      assert.equal(fs.existsSync(file(`dist/${target}`)), false);
+    }
+    assert.deepEqual(fs.readFileSync(file("dist/assets/fixture.woff2")), binary);
     run("inject-site-meta.mjs", "--deploy", "--check");
     const index = read("dist/index.html");
     assert.ok(index.includes('href="https://linked.example.invalid/"'));
@@ -59,13 +121,18 @@ function checkLinkedBuild(assert) {
     assert.ok(index.includes('aria-label="A &amp; B"') && index.includes(">A &amp; B</span>"));
     assert.ok(index.includes(`category=${encodeURIComponent("收藏")}&amp;view=category`));
     assert.equal(JSON.parse(read("dist/manifest.webmanifest")).name, title);
+    fs.symlinkSync(file("js"), file("assets/linked"), "junction");
+    assert.throws(() => computeExpectedAssetVersion(site), /symlink/);
+    await assert.rejects(stampAssetVersion(site), /symlink/);
+    assert.throws(() => buildStaticSite(site), /symlink/);
+    assert.equal(read("dist/index.html"), index);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
 export async function runToolingChecks({ assert }) {
-  checkLinkedBuild(assert);
+  await checkLinkedBuild(assert);
   const cleanupCalls = [];
   await assert.rejects(
     runNamedCleanupTasks([

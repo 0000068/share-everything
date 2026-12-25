@@ -13,6 +13,7 @@ import {
 } from "./lib/html-rewriter.mjs";
 
 const localRequire = createRequire(import.meta.url);
+const { resolveSiteOrigin } = localRequire("../server/notion-config.js");
 const { normalizeCategoryNavigationConfig } = localRequire("../server/category-navigation.js");
 const { getSitePresentation, formatSiteTitle } = localRequire("../js/notion-content-shared.js");
 
@@ -43,8 +44,6 @@ const pageModulePreloadPaths = {
     "common.js",
     "notion-content-utils.js",
     "notion-content-url.js",
-    "notion-article-renderer.js",
-    "notion-content.js",
     "notion-api.js",
     "bookmark.js",
     "post-page.js",
@@ -56,19 +55,6 @@ const checkOnly = process.argv.includes("--check");
 const deploy = process.argv.includes("--deploy");
 const manifestPath = "/manifest.webmanifest";
 
-
-function normalizeSiteOrigin(value) {
-  const url = new URL(String(value || "").trim());
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("site.config.json siteUrl must use http or https");
-  }
-  url.username = "";
-  url.password = "";
-  url.pathname = "/";
-  url.search = "";
-  url.hash = "";
-  return url.href.replace(/\/+$/, "");
-}
 
 function readAssetVersion(appSource) {
   const match = String(appSource || "").match(/const\s+ASSET_VERSION\s*=\s*"([^"]+)";/);
@@ -285,13 +271,17 @@ function updateMetaName(doc, ranges, name, content) {
   replaceNode(ranges, node, renderVoidTag(node));
 }
 
-function updatePageMeta(doc, ranges, { canonicalUrl, ogImageUrl, page, brand, faviconPath }) {
+function updatePageMeta(doc, ranges, { canonicalUrl, ogImageUrl, page, brand, navigation, faviconPath }) {
   const siteName = brand.name;
   const title = formatSiteTitle(brand.titles[page.kind], { siteName, title: page.label });
   const ogTitle = page.kind === "post" ? siteName : title;
   const description = page.heroTitle ? [siteName, brand.subtitle].filter(Boolean).join(" — ") : null;
   const root = requireNode(findElement(doc, node => node.tagName === "html"), "html");
   setAttribute(root, "data-page-size", String(brand.pageSize));
+  // The initial document's root survives SPA swaps, so every entry needs these.
+  setAttribute(root, "data-featured-name", navigation.featuredName);
+  setAttribute(root, "data-featured-title", navigation.featuredLabel);
+  setAttribute(root, "data-featured-emoji", navigation.featuredEmoji);
   setAttribute(root, "data-blog-title", brand.titles.blog);
   setAttribute(root, "data-article-title", brand.titles.article);
   replaceStartTag(ranges, root);
@@ -365,7 +355,8 @@ function updateFeaturedCta(doc, ranges, { featuredName, featuredLabel }) {
 
 const config = JSON.parse(await readFile("site.config.json", "utf8"));
 const appSource = await readFile("js/app.js", "utf8");
-const siteOrigin = normalizeSiteOrigin((deploy && process.env.SITE_URL?.trim()) || config.siteUrl);
+// Source sync and source checks must be reproducible regardless of shell overrides.
+const siteOrigin = resolveSiteOrigin(config, deploy ? process.env : {}, { strict: true });
 const brand = getSitePresentation(config);
 const navigation = normalizeCategoryNavigationConfig(config.categoryNavigation);
 const assetVersion = readAssetVersion(appSource);
@@ -381,7 +372,7 @@ for (const page of pages) {
   const ogImageUrl = `${siteOrigin}${ogImagePath}`;
   const doc = parseHtml(source);
   const ranges = [];
-  updatePageMeta(doc, ranges, { canonicalUrl, ogImageUrl, page, brand, faviconPath });
+  updatePageMeta(doc, ranges, { canonicalUrl, ogImageUrl, page, brand, navigation, faviconPath });
   updateModulePreloads(source, ranges, assetVersion, page.file);
   if (page.file === "index.html") {
     updateFeaturedCta(doc, ranges, navigation);

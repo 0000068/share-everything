@@ -13,6 +13,7 @@ function content(node) {
 
 export function checkSiteBrand({ config = {}, siteName, indexHtml, blogHtml, postHtml, manifest }) {
   const brand = shared.getSitePresentation({ ...config, siteName });
+  const { featuredName, featuredLabel, featuredEmoji } = navigation.normalizeCategoryNavigationConfig(config.categoryNavigation);
   const titleFor = (key, title = "") => shared.formatSiteTitle(brand.titles[key], { siteName, title });
   for (const [page, html, title, ogTitle] of [
     ["index", indexHtml, titleFor("home"), titleFor("home")],
@@ -27,9 +28,14 @@ export function checkSiteBrand({ config = {}, siteName, indexHtml, blogHtml, pos
       assert.equal(content(findMetaByName(doc, name)), siteName, `${page} ${name}`);
     }
     assert.equal(content(findMetaByName(doc, "theme-color")), brand.themeColor);
+    if (config.categoryNavigation) {
+      const root = findElement(doc, node => node.tagName === "html");
+      for (const [key, value] of [["name", featuredName], ["title", featuredLabel], ["emoji", featuredEmoji]]) {
+        assert.equal(root.attrs.find(attr => attr.name === `data-featured-${key}`)?.value, value, `${page} featured ${key}`);
+      }
+    }
     if (page === "index") {
       if (config.categoryNavigation) {
-        const { featuredName, featuredLabel } = navigation.normalizeCategoryNavigationConfig(config.categoryNavigation);
         const link = findElement(doc, node => node.attrs?.some(attr => attr.name === "data-featured-link"));
         const href = new URL(link.attrs.find(attr => attr.name === "href").value, "https://fixture.invalid");
         assert.equal(href.searchParams.get("category"), featuredName);

@@ -37,34 +37,52 @@ const listingContentGlobals = Object.freeze({
   },
 });
 
-// Exercise the router and listing listeners together: history writes alone do not fire hashchange.
-for (const mobile of [false, true]) {
-  let htmlFetches = 0;
-  const route = createSpaRouterHarness(loadBrowserScript, {
-    initialHref: "https://example.com/blog.html#bookmarks",
-    siteUtils: { ...siteUtilsHarness.window.SiteUtils, isMobileDeviceViewport: () => mobile },
-    fetch: async () => { htmlFetches++; throw new Error("unexpected document fetch"); },
-  });
-  const { window: browser } = route.harness;
+function createRoutedListing({ initialHref, mobile, fetch, queryPosts = async () => ({ results: [], currentPage: 1 }) }) {
+  const clock = createFakeClock();
   const elements = Object.fromEntries(["blogFilters", "blogSearch", "blogGrid", "emptyState", "pagination"].map(id => [id, new FakeElement()]));
   const title = new FakeElement();
-  let blog;
+  const seo = [], focus = [], remembered = [];
+  let blog, cleanup;
+  const route = createSpaRouterHarness(loadBrowserScript, {
+    initialHref, fetch,
+    siteUtils: {
+      ...siteUtilsHarness.window.SiteUtils,
+      isMobileDeviceViewport: () => mobile,
+      isCompactLayout: () => mobile,
+      rememberBlogReturnUrl: url => remembered.push(url),
+    },
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    updateSeoMeta: meta => seo.push(meta),
+    focusSpaContent: ({ root }) => focus.push([root.dataset.pendingFocus, route.location.href]),
+    initializePage(id, options) { if (id === "blog") cleanup = blog.init(options); },
+  });
+  const { window: browser } = route.harness;
+  browser.PageRuntime.cleanupCurrentPage = () => { cleanup?.(); cleanup = null; };
   loadBrowserScript("js/blog-page.js", {
     window: {
       ...listingContentGlobals,
       ...browser,
       PageRuntime: { register: (_id, page) => { blog = page; } },
-      NotionAPI: {
-        getCategories: () => [],
-        queryPosts: async () => ({ results: [], currentPage: 1 }),
-      },
+      NotionAPI: { getCategories: () => [], queryPosts },
     },
     document: {
       getElementById: id => elements[id],
       querySelector: selector => selector === ".page-title" ? title : null,
     },
+    globals: { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
   });
-  const cleanup = blog.init();
+  return { route, browser, clock, elements, title, seo, focus, remembered };
+}
+
+// Exercise the router and listing listeners together: history writes alone do not fire hashchange.
+for (const mobile of [false, true]) {
+  let htmlFetches = 0;
+  const { route, browser, elements, title, seo } = createRoutedListing({
+    initialHref: "https://example.com/blog.html#bookmarks", mobile,
+    fetch: async () => { htmlFetches++; throw new Error("unexpected document fetch"); },
+  });
+  browser.PageRuntime.initializePage("blog");
   await browser.SPARouter.navigate("/blog.html");
   assert.equal(title.textContent, "总览");
   assert.equal(route.location.hash, "");
@@ -79,18 +97,143 @@ for (const mobile of [false, true]) {
   assert.equal(route.location.search, "", "native bookmark fragments must replace public queries");
   assert.equal(elements.blogSearch.value, "next");
   route.traverse(-1);
-  // Changing both the query and the hash can deliver only popstate on phones.
-  if (!mobile) route.dispatchWindowEvent("hashchange");
+  // Traversals between query and bookmark views must work with popstate alone.
   assert.equal(title.textContent, "Tech");
   assert.equal(elements.blogSearch.value, "");
   assert.equal(route.location.search, "?category=Tech");
-  if (mobile) {
-    route.traverse(1);
-    assert.equal(title.textContent, "收藏");
-    assert.equal(elements.blogSearch.value, "next");
-  }
+  route.traverse(1);
+  assert.equal(title.textContent, "收藏");
+  assert.equal(elements.blogSearch.value, "next");
+  const updates = seo.length;
+  route.dispatchWindowEvent("hashchange");
+  assert.equal(seo.length, updates, "a following native hashchange must not reapply the same entry");
   assert.equal(htmlFetches, 0, "bookmark traversal and hashchange must not race a full page swap");
-  cleanup();
+  browser.PageRuntime.cleanupCurrentPage();
+}
+
+// The address changes before a slow Back/Forward can replace the outgoing DOM.
+// Use the real router + listing and advance just the virtual debounce/exit timers.
+async function checkListingTraversal({ mobile = true, delta = -1, target = "/", latePage, outcome = "commit" } = {}) {
+  const source = `https://example.com/blog.html?category=Tech${latePage ? "&page=2" : ""}`;
+  const destination = new URL(target, source).href;
+  const html = Promise.withResolvers();
+  const pageTwo = Promise.withResolvers();
+  const requests = [], queries = [];
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const { route, browser, clock, elements, title, seo, focus, remembered } = createRoutedListing({
+    initialHref: delta < 0 ? destination : source, mobile,
+    fetch(_url, { signal }) { requests.push(signal); return html.promise; },
+    async queryPosts({ page, search }, { signal }) {
+      queries.push({ page, search, signal });
+      if (page === 2 && queries.length === 1) return pageTwo.promise;
+      return { results: [], currentPage: page };
+    },
+  });
+  if (delta < 0) {
+    browser.SPARouter.writeHistory(source, true);
+    browser.SPARouter.syncCurrentUrl();
+  } else {
+    // Seed a Forward entry before mounting the listing, without warming its HTML.
+    browser.history.pushState({ spaIndex: 1 }, "", destination);
+    route.traverse(-1);
+  }
+  browser.PageRuntime.initializePage("blog");
+  await flush();
+  const entries = [...route.historyEntries];
+  const type = value => { elements.blogSearch.value = value; elements.blogSearch.dispatch("input"); };
+  type("late");
+  clock.advanceBy(299);
+  route.traverse(delta);
+  assert.equal(route.location.href, destination);
+  const rejectPage = () => pageTwo.reject(Object.assign(new Error("missing"), { status: 404, code: "public_page_out_of_range" }));
+  if (latePage === "404") rejectPage();
+  if (latePage === "clamp") pageTwo.resolve({ results: [], currentPage: 1 });
+  clock.advanceBy(301);
+  await flush();
+  assert.deepEqual(route.historyEntries, entries, "neither a debounce nor a stale page correction may modify either entry");
+  assert.equal(route.location.href, destination);
+  assert.deepEqual(remembered, [source]);
+  assert.equal(seo.length, 1, "the outgoing page must not rewrite SEO during traversal");
+  assert.equal(queries[0].signal.aborted, Boolean(latePage), "abort only unfinished work");
+  assert.deepEqual(focus, [], "retain focus until the new DOM is ready");
+  if (destination !== source) {
+    assert.equal(queries.length, 1, "no speculative first-page retry or stale search while the destination loads");
+    assert.equal(requests.length, 1);
+    assert.equal(route.content.innerHTML, "Original page");
+    assert.equal(route.content.style.pointerEvents, mobile ? "" : "none");
+    if (outcome === "reverse") route.traverse(-delta);
+    const ok = outcome !== "failure";
+    html.resolve({ ok, status: ok ? 200 : 503, text: async () => "<html></html>" });
+    await flush();
+    if (!ok) {
+      assert.deepEqual(route.pendingTraversals, [-delta]);
+      route.traverse(route.pendingTraversals.shift());
+    }
+    if (outcome === "reverse") assert.equal(requests[0].aborted, true);
+  } else {
+    assert.equal(requests.length, 0, "identical URLs in distinct entries reuse the mounted page");
+  }
+  if (latePage === "after-return") rejectPage();
+  await flush();
+  assert.deepEqual(route.historyEntries, entries);
+  assert.deepEqual(route.assignedUrls, []);
+  if (outcome === "commit" && destination !== source) {
+    assert.equal(route.location.href, destination);
+    assert.deepEqual(focus, [[target === "/" ? "index" : "blog", destination]]);
+    assert.equal(seo.at(-1).canonicalUrl, destination);
+    if (target !== "/") assert.equal(title.textContent, "AI");
+  } else {
+    assert.deepEqual(focus, []);
+    assert.equal(route.location.href, source);
+    assert.equal(elements.blogSearch.value, "", "do not resurrect an uncommitted search on rollback");
+    assert.equal(elements.blogGrid.getAttribute("aria-busy"), "false");
+    assert.deepEqual(queries.map(query => query.page), latePage ? [2, 2] : [1], "resume only the interrupted listing request");
+    type("fresh");
+    clock.advanceBy(300);
+    await flush();
+    const updated = "https://example.com/blog.html?category=Tech&search=fresh";
+    assert.equal(route.location.href, updated);
+    assert.equal(queries.at(-1).search, "fresh");
+    assert.equal(seo.at(-1).canonicalUrl, updated);
+    assert.equal(remembered.at(-1), updated);
+    const activeIndex = destination === source || delta > 0 ? 0 : 1;
+    assert.equal(browser.history.state.spaIndex, activeIndex);
+    entries[activeIndex] = updated;
+    assert.deepEqual(route.historyEntries, entries);
+  }
+  browser.PageRuntime.cleanupCurrentPage();
+}
+
+for (const mobile of [false, true]) {
+  await checkListingTraversal({ mobile });
+  await checkListingTraversal({ mobile, delta: 1, target: "/blog.html?category=AI", latePage: "clamp" });
+}
+await checkListingTraversal({ latePage: "404" });
+await checkListingTraversal({ target: "/blog.html?category=AI", outcome: "failure", latePage: "404" });
+await checkListingTraversal({ delta: 1, outcome: "failure" });
+await checkListingTraversal({ outcome: "reverse", latePage: "after-return" });
+await checkListingTraversal({ target: "", latePage: "after-return" });
+
+// An explicit filter tap, unlike a stale timer, may supersede pending mobile Back.
+{
+  const html = Promise.withResolvers();
+  let request;
+  const { browser, route, elements, title, focus } = createRoutedListing({
+    initialHref: "https://example.com/", mobile: true,
+    fetch(_url, { signal }) { request = signal; return html.promise; },
+  });
+  browser.SPARouter.writeHistory("/blog.html?category=Tech", true);
+  browser.SPARouter.syncCurrentUrl();
+  browser.PageRuntime.initializePage("blog");
+  route.traverse(-1);
+  elements.blogFilters.dispatch("click", { target: { closest: () => ({ dataset: { category: "AI" } }) } });
+  assert.equal(request.aborted, true);
+  html.resolve({ ok: true, text: async () => "<html></html>" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(route.historyEntries, ["https://example.com/", "https://example.com/blog.html?category=AI"]);
+  assert.equal(title.textContent, "AI");
+  assert.deepEqual(focus, []);
+  browser.PageRuntime.cleanupCurrentPage();
 }
 
 const blogPageSource = readFileSync(new URL("../../js/blog-page.js", import.meta.url), "utf8");
@@ -1031,6 +1174,88 @@ assert.equal(
   0,
   "blog page should remove cover preload links when the page runtime is disposed",
 );
+// Mount the real listing over bootstrap preloads, including a placeholder,
+// an unsafe source, a repeated signed URL and a previously proxied cover.
+for (const saveData of [false, true]) {
+  const signature = "a".repeat(43);
+  const first = { title: "First", coverImage: "https://cdn.example.com/first.jpg#ignored", coverImageSignature: signature };
+  const second = { title: "Second", coverImage: `/api/image?src=https%3A%2F%2Fcdn.example.com%2Fsecond.jpg&sig=${signature}` };
+  let results = [
+    { title: "No image" }, { title: "Invalid", coverImage: "javascript:invalid" },
+    first, { ...first, title: "Repeated" }, second,
+    { title: "Unsigned", coverImage: "https://cdn.example.com/plain.jpg" },
+  ].map((post, index) => ({ ...post, id: String(index) }));
+  const browser = { location: new URL("https://example.com/blog.html"), navigator: { connection: { saveData } } };
+  const bootstrap = loadBrowserScript("js/blog-bootstrap.js", {
+    window: browser,
+    document: { head: paginationHead },
+    fetch: async () => ({ ok: true, json: async () => ({ results, currentPage: 1 }) }),
+  });
+  const controller = new AbortController();
+  const initial = bootstrap.window.BlogBootstrap.ensure(browser.location.href, { signal: controller.signal });
+  await initial.promise;
+  const prewarmed = [...paginationPreloadNodes];
+  assert.equal(prewarmed.length, saveData ? 1 : 3);
+  const resolved = [], srcSets = [];
+  const elements = Object.fromEntries(["blogFilters", "blogSearch", "blogGrid", "emptyState", "pagination"].map(id => [id, new FakeElement()]));
+  let blog;
+  loadBrowserScript("js/blog-page.js", {
+    window: {
+      ...listingContentGlobals, ...browser,
+      NotionContentUrl: {
+        ...notionContentUrlHelpers,
+        resolveCoverImageUrl(...args) { resolved.push(args[0]); return notionContentUrlHelpers.resolveCoverImageUrl(...args); },
+        buildCoverImageSrcSet(...args) { srcSets.push(args[0]); return notionContentUrlHelpers.buildCoverImageSrcSet(...args); },
+      },
+      PageRuntime: { register: (_id, page) => { blog = page; } },
+      NotionAPI: {
+        getCategories: () => [],
+        async queryPosts() {
+          if (initial.consumed) return { results, currentPage: 1 };
+          initial.consumed = true;
+          return initial.promise;
+        },
+      },
+    },
+    document: { head: paginationHead, getElementById: id => elements[id] },
+  });
+  const cleanup = blog.init();
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  assert.deepEqual(resolved, results.slice(1).map(post => post.coverImage), "resolve each nonempty cover just once per render");
+  assert.deepEqual(srcSets, results.slice(2).map(post => post.coverImage), "only valid covers need a srcset lookup");
+  assert.equal(paginationPreloadNodes.length, prewarmed.length);
+  prewarmed.forEach((link, index) => assert.equal(paginationPreloadNodes[index], link, "reuse the consumed bootstrap link itself"));
+  const images = elements.blogGrid.innerHTML.match(/<img\b[^>]*>/g) || [];
+  assert.equal(images.length, 4);
+  assert.match(images[0], /alt="First".*loading="eager".*fetchpriority="high"/);
+  assert.ok(images.slice(1).every(image => image.includes('fetchpriority="auto"')));
+  assert.equal(images.filter(image => image.includes('loading="eager"')).length, saveData ? 1 : 3);
+  assert.doesNotMatch(images.at(-1), /srcset|api\/cover/, "unsigned HTTPS covers stay direct");
+  const [link] = prewarmed;
+  const esc = notionContentUtilsHelpers.escapeHtml;
+  assert.ok(images[0].includes(`src="${esc(link.href)}" srcset="${esc(link.imageSrcset)}" sizes="${link.imageSizes}"`));
+  assert.equal(link.getAttribute("imagesizes"), link.imageSizes);
+  assert.equal(new URL(link.href, browser.location).searchParams.get("sig"), signature);
+  const landscape = link.imageSizes.split(", ").find(rule => Number(rule.match(/max-width: (\d+)px/)?.[1]) >= 844);
+  assert.equal(landscape, "(max-width: 960px) and (max-height: 500px) and (any-pointer: coarse) 232px");
+  const slot = parseInt(landscape.split(" ").at(-1), 10);
+  const widths = link.imageSrcset.split(", ").map(src => parseInt(src.split(" ").at(-1), 10));
+  assert.deepEqual([1, 2, 3].map(dpr => widths.find(width => width >= slot * dpr)), [320, 640, 960], "landscape DPR candidate thresholds");
+
+  const nextSignature = "b".repeat(43);
+  results = [results[4], { ...results[2], coverImageSignature: nextSignature }];
+  elements.blogFilters.dispatch("click", { target: { closest: () => ({ dataset: { view: "all" } }) } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(paginationPreloadNodes.length, saveData ? 1 : 2);
+  assert.equal(paginationPreloadNodes.includes(link), false, "a rotated signature must not retain the stale link");
+  if (!saveData) assert.equal(paginationPreloadNodes[0], prewarmed[1], "promote a reused secondary cover without recreating it");
+  assert.equal(paginationPreloadNodes[0].fetchPriority, "high");
+  assert.ok(elements.blogGrid.innerHTML.includes(`sig=${nextSignature}`));
+  cleanup();
+  assert.equal(paginationPreloadNodes.length, 0);
+}
+
 const legacyBookmarkRegisteredPages = new Map();
 const legacyBookmarkFiltersEl = new FakeElement();
 const legacyBookmarkSearchEl = new FakeElement();
@@ -1540,6 +1765,7 @@ const retryBookmarkEntry = {
 
 const lifetimeSignals = [];
 const lifetime = createBookmarkHydrationPageHarness({
+  getAll: () => [retryBookmarkEntry],
   hasStaleMetadata: () => true,
   hydrateMissingMetadata({ signal }) {
     lifetimeSignals.push(signal);
@@ -1556,6 +1782,38 @@ await flushBookmarkHydrationTasks();
 assert.equal(lifetimeSignals[1].aborted, false, "a new visit must not join a cancelled batch");
 lifetime.cleanup();
 assert.equal(lifetimeSignals[1].aborted, true, "page disposal must abort hydration");
+
+const batches = [];
+const scopedClock = createFakeClock();
+const scoped = createBookmarkHydrationPageHarness({
+  getAll: () => Array.from({ length: 30 }, (_, i) => ({ ...retryBookmarkEntry, id: String(i), title: `Item ${i}` })),
+  hasStaleMetadata: ids => !ids.has("29"),
+  hydrateMissingMetadata({ ids, signal }) {
+    batches.push({ ids: [...ids], signal });
+    return new Promise(() => {});
+  },
+}, scopedClock);
+await flushBookmarkHydrationTasks();
+assert.deepEqual(batches[0].ids, Array.from({ length: 9 }, (_, i) => String(i)));
+scoped.location.hash = "bookmarks?page=2";
+scoped.dispatch("hashchange");
+await flushBookmarkHydrationTasks();
+assert.equal(batches[0].signal.aborted, true);
+assert.deepEqual(batches[1].ids, Array.from({ length: 9 }, (_, i) => String(i + 9)));
+scoped.location.hash = "bookmarks?search=Item%2017";
+scoped.dispatch("hashchange");
+await flushBookmarkHydrationTasks();
+assert.equal(batches[1].signal.aborted, true);
+assert.deepEqual(batches[2].ids, ["17"]);
+scoped.location.hash = "bookmarks?search=Item%2029";
+scoped.dispatch("hashchange");
+await flushBookmarkHydrationTasks();
+scopedClock.advanceBy(60_000);
+scoped.dispatch("online");
+await flushBookmarkHydrationTasks();
+assert.equal(batches[2].signal.aborted, true);
+assert.equal(batches.length, 3, "invisible stale bookmarks must not trigger retries");
+scoped.cleanup();
 
 const quotaClock = createFakeClock();
 let quotaAttempts = 0;
@@ -1584,7 +1842,7 @@ const onlineRetryClock = createFakeClock();
 let onlineRetryIsStale = true;
 let onlineRetryCalls = 0;
 const onlineRetryHarness = createBookmarkHydrationPageHarness({
-  getDisplayEntries: () => [retryBookmarkEntry],
+  getAll: () => [retryBookmarkEntry],
   hasStaleMetadata: () => onlineRetryIsStale,
   async hydrateMissingMetadata() {
     onlineRetryCalls += 1;
@@ -1620,7 +1878,7 @@ const partialRetryClock = createFakeClock();
 let partialRetryIsStale = true;
 let partialRetryCalls = 0;
 const partialRetryHarness = createBookmarkHydrationPageHarness({
-  getDisplayEntries: () => [retryBookmarkEntry],
+  getAll: () => [retryBookmarkEntry],
   hasStaleMetadata: () => partialRetryIsStale,
   async hydrateMissingMetadata() {
     partialRetryCalls += 1;

@@ -1,11 +1,11 @@
-import "./notion-content-shared.js?v=20261225-v822-98bf5a56c610";
-import "./runtime-core.js?v=20261225-v822-98bf5a56c610";
-import "./site-utils.js?v=20261225-v822-98bf5a56c610";
-import "./ui-effects.js?v=20261225-v822-98bf5a56c610";
-import "./seo-meta.js?v=20261225-v822-98bf5a56c610";
-import "./spa-router.js?v=20261225-v822-98bf5a56c610";
+import "./notion-content-shared.js?v=20261225-v823-e9d6b61966a3";
+import "./runtime-core.js?v=20261225-v823-e9d6b61966a3";
+import "./site-utils.js?v=20261225-v823-e9d6b61966a3";
+import "./ui-effects.js?v=20261225-v823-e9d6b61966a3";
+import "./seo-meta.js?v=20261225-v823-e9d6b61966a3";
+import "./spa-router.js?v=20261225-v823-e9d6b61966a3";
 
-const ASSET_VERSION = "20261225-v822-98bf5a56c610";
+const ASSET_VERSION = "20261225-v823-e9d6b61966a3";
 const versioned = (path) => `${path}?v=${ASSET_VERSION}`;
 window.AppAssetVersion = ASSET_VERSION;
 
@@ -20,29 +20,21 @@ function primeBlogInitialData({ url = window.location.href, signal } = {}) {
   return task;
 }
 
-async function loadContentFoundations() {
+async function loadPublicContentClients() {
   await import(versioned("./notion-content-utils.js"));
   await import(versioned("./notion-content-url.js"));
-}
-
-async function loadPublicContentClients() {
   await Promise.all([
     import(versioned("./notion-api.js")),
     import(versioned("./bookmark.js")),
   ]);
 }
 
-async function loadBlogDataChain() {
-  await loadContentFoundations();
-  await loadPublicContentClients();
-}
-
-async function loadPostRenderingChain() {
-  await loadContentFoundations();
+// Normal SSR already includes the article and JSON-LD. Only client recovery
+// needs the full renderer, after the shared foundations have loaded.
+window.loadPostRenderer = async () => {
   await import(versioned("./notion-article-renderer.js"));
   await import(versioned("./notion-content.js"));
-  await loadPublicContentClients();
-}
+};
 
 let particlesRequested = false;
 function loadPageParticles() {
@@ -59,13 +51,13 @@ const pageLoaders = {
     // network response. This guarantees the list request has started before
     // the listing client can issue its normal fallback request.
     const initial = await primeBlogInitialData(context).catch(() => null);
-    await loadBlogDataChain();
+    await loadPublicContentClients();
     await import(versioned("./blog-page.js"));
     return { listing: initial?.promise };
   },
   post: async () => {
     loadPageParticles();
-    await loadPostRenderingChain();
+    await loadPublicContentClients();
     await import(versioned("./post-page.js"));
   },
 };
