@@ -83,6 +83,7 @@ function getPageId(url) {
 function createHarness(loadBrowserScript, {
   appAssetVersion = "test-runtime",
   clearTimeout = nativeClearTimeout,
+  documentElements = {},
   fetch,
   focusSpaContent,
   initialHref = "https://example.com/",
@@ -170,7 +171,7 @@ function createHarness(loadBrowserScript, {
       return String(tagName).toLowerCase() === "link" ? createLinkElement() : {};
     },
     getElementById(id) {
-      return id === "spa-content" ? content : null;
+      return id === "spa-content" ? content : (documentElements[id] || null);
     },
     querySelectorAll(selector) {
       if (selector === 'link[rel="modulepreload"][href]') {

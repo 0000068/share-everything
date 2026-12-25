@@ -1767,6 +1767,28 @@ async function checkListingInteractions(client, origin) {
     return getComputedStyle(active, "::after").content === "none"
       && Number(getComputedStyle(active).fontWeight) > Number(getComputedStyle(document.querySelector(".filter-btn:not(.active)")).fontWeight);
   })()`), "distinguish the selected mobile category by weight, not by an underline");
+  await evaluate(client, `(() => {
+    window.__listingSearchNode = document.getElementById("blogSearch");
+    window.__sameListingHtmlFetches = 0;
+    const prevFetch = window.fetch.bind(window);
+    window.fetch = (...args) => {
+      if (new URL(args[0], location.href).pathname.endsWith("/blog.html")) window.__sameListingHtmlFetches++;
+      return prevFetch(...args);
+    };
+    history.back();
+  })()`);
+  await waitForBrowserState(client, 'new URL(location.href).searchParams.get("category") === "engineering" && new URL(location.href).searchParams.get("search") === "changed"');
+  assert.deepEqual(await evaluate(client, `({
+    sameDom: document.getElementById("blogSearch") === window.__listingSearchNode,
+    searchValue: document.getElementById("blogSearch").value,
+    htmlFetches: window.__sameListingHtmlFetches,
+  })`), { sameDom: true, searchValue: "changed", htmlFetches: 0 }, "same-listing Back must reuse the mounted DOM without fetching blog.html");
+  await evaluate(client, "history.forward()");
+  await waitForBrowserState(client, 'new URL(location.href).searchParams.get("category") === "extra-9"');
+  assert.deepEqual(await evaluate(client, `({
+    sameDom: document.getElementById("blogSearch") === window.__listingSearchNode,
+    htmlFetches: window.__sameListingHtmlFetches,
+  })`), { sameDom: true, htmlFetches: 0 }, "same-listing Forward must reuse the mounted DOM without fetching blog.html");
   return targetCount;
 }
 

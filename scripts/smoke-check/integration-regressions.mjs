@@ -422,6 +422,51 @@ function checkConfiguredHomeLink() {
     assert.equal(location.searchParams.get("search"), "a".repeat(255));
   }
   cleanup?.();
+
+  // Preserve custom featured.label distinct from featured.name across initial load and SPA return.
+  for (const [name, label, expectViewCategory] of [
+    ["picks", "编辑精选", false],
+    ["全部", "精选合集", true],
+  ]) {
+    let customPageModule;
+    const tooltip = new FakeElement();
+    tooltip.textContent = label;
+    const customCta = new FakeElement();
+    customCta.setAttribute("href", `/blog.html?category=${encodeURIComponent(name)}${expectViewCategory ? "&view=category" : ""}`);
+    customCta.setAttribute("aria-label", label);
+    customCta.querySelector = (selector) => (
+      selector === "[data-featured-label]" || selector === ".btn-tooltip" ? tooltip : null
+    );
+    const customElements = {
+      heroSearchForm: new FakeElement(),
+      heroSearch: new FakeElement(),
+      ctaHome: new FakeElement(),
+      ctaStart: customCta,
+      ctaWiki: new FakeElement(),
+    };
+    const customLocation = new URL("https://example.com/");
+    loadBrowserScript("js/index-page.js", {
+      window: {
+        location: customLocation,
+        SPARouter: { navigate(url) { customLocation.href = new URL(url, customLocation).href; } },
+        SiteUtils: createContentBrowser().SiteUtils,
+        NotionContentShared: loadCommonJsModule("js/notion-content-shared.js"),
+        PageRuntime: { register(_id, value) { customPageModule = value; } },
+      },
+      document: {
+        documentElement: { dataset: { featuredName: name, featuredTitle: label, featuredEmoji: "🌟" } },
+        getElementById: (id) => customElements[id] || null,
+        querySelector: (selector) => selector === "[data-featured-link]" ? customCta : null,
+      },
+    });
+    const disposeCustom = customPageModule.init();
+    const ctaUrl = new URL(customCta.href, "https://example.com");
+    assert.equal(ctaUrl.searchParams.get("category"), name, `featured href must keep query name ${name}`);
+    assert.equal(ctaUrl.searchParams.get("view"), expectViewCategory ? "category" : null);
+    assert.equal(customCta.getAttribute("aria-label"), label, `featured aria-label must keep display label ${label}`);
+    assert.equal(tooltip.textContent, label, `featured tooltip must keep display label ${label}`);
+    disposeCustom?.();
+  }
 }
 
 async function checkRouterPageComposition() {

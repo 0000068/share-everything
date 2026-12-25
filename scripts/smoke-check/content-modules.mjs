@@ -563,4 +563,17 @@ export function runContentModuleChecks(context) {
   });
   expectIncludes(articleHtml, "post-header", "notion-article-renderer.js should render the article header shell");
   expectIncludes(articleHtml, "#Tag", "notion-article-renderer.js should render post tags in the article shell");
+
+  const originalUrlParse = URL.parse;
+  try {
+    URL.parse = undefined;
+    const sameOriginBlockHtml = notionContentHelpers.renderBlocks([
+      { type: "image", url: "https://blog.example.com/assets/pic.webp", caption: "Local", imageProxySignature: "a".repeat(43) },
+      { type: "image", url: "https://cdn.example.net/pic.webp", caption: "Remote", imageProxySignature: "b".repeat(43) },
+    ], { baseOrigin: "https://preview.example.com", siteOrigin: "https://blog.example.com" });
+    expectIncludes(sameOriginBlockHtml, 'src="https://blog.example.com/assets/pic.webp"', "same-site image must bypass proxy even without URL.parse");
+    expectIncludes(sameOriginBlockHtml, 'src="/api/image?src=https%3A%2F%2Fcdn.example.net%2Fpic.webp&amp;sig=', "remote image must still use signed proxy without URL.parse");
+  } finally {
+    URL.parse = originalUrlParse;
+  }
 }

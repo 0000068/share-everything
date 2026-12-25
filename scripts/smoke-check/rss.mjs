@@ -70,6 +70,39 @@ export async function checkRss() {
   assert.equal(unavailable.getHeader("retry-after"), "7");
   assert.equal(unavailable.getHeader("cache-control"), "no-store");
   assert.ok(!JSON.stringify(unavailable.jsonBody).includes("private upstream detail"));
+
+  let limitedCalls = 0;
+  const limitedRss = loadCommonJsModule("api/rss.js", [], {
+    process: { env: { NODE_ENV: "production", RSS_RATE_LIMIT_PER_MINUTE: "1" } },
+    console: { error() {}, warn() {} },
+    __moduleMocks: {
+      "../server/notion-server": {
+        buildPostUrl: id => origin + "/posts/" + id,
+        getSiteOrigin: () => origin,
+        getSiteName: () => "Fork & Co",
+        queryPublicPages() {
+          limitedCalls += 1;
+          return [];
+        },
+      },
+    },
+  });
+  for (const [ip, status] of [[31, 200], [31, 429], [32, 200]]) {
+    const res = createApiResponseRecorder();
+    await limitedRss({
+      method: "GET",
+      url: "/rss.xml",
+      query: {},
+      headers: {},
+      socket: { remoteAddress: `203.0.113.${ip}` },
+    }, res);
+    assert.equal(res.statusCode, status);
+    if (status === 429) {
+      assert.equal(res.getHeader("cache-control"), "no-store");
+      assert.ok(Number(res.getHeader("retry-after")) > 0);
+    }
+  }
+  assert.equal(limitedCalls, 2, "rate-limited RSS requests must not reach Notion");
 }
 
 if (isMain(import.meta)) {

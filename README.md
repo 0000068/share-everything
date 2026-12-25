@@ -199,12 +199,15 @@ Vercel 生产构建会离线检查必填项和格式，不能代替权限验证�
 | `IMAGE_PROXY_RATE_LIMIT_PER_MINUTE` | ❌ | `180` | 单实例单客户端每分钟未缓存原图代理限流 |
 | `IMAGE_PROXY_RATE_LIMIT_MAX_CLIENTS` | ❌ | `2048` | 限流表最大客户端追踪数 |
 | `IMAGE_PROXY_MAX_CONCURRENT_REQUESTS` | ❌ | `8` | 单实例原图代理最大并发 |
+| `IMAGE_PROXY_MAX_QUEUED_REQUESTS` | ❌ | `16` | 单实例原图代理可取消等待队列上限，`0` 禁止排队 |
 | `COVER_IMAGE_RATE_LIMIT_PER_MINUTE` | ❌ | `90` | 单实例单客户端每分钟未缓存封面转码限流 |
 | `COVER_IMAGE_MAX_CONCURRENT_REQUESTS` | ❌ | `3` | 单实例 Sharp 封面转码最大并发 |
 | `COVER_IMAGE_MAX_QUEUED_REQUESTS` | ❌ | `16` | 单实例封面可取消等待队列上限，`0` 禁止排队 |
 | `POSTS_DATA_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟列表 JSON API 限流 |
 | `POST_HTML_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章 SSR HTML 请求限流 |
 | `POST_DATA_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟文章详情 JSON API 限流 |
+| `RSS_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟 RSS 订阅接口限流 |
+| `SITEMAP_RATE_LIMIT_PER_MINUTE` | ❌ | `120` | 单实例单客户端每分钟 Sitemap 接口限流 |
 | `EXPOSE_PUBLIC_ERROR_DETAILS` | ❌ | `false` | 非生产且未部署至 Vercel 时可开启；公开响应会包含上游错误原文，调试结束后关闭 |
 
 #### `.env` 常用调优片段示例
@@ -336,11 +339,12 @@ Notion Database
 ├── api/                         Vercel Serverless 入口（posts-data / post-data / post / notion 兼容代理 / cover / image / robots / sitemap / rss）
 ├── server/                      服务端核心模块（Notion 客户端、Schema、缓存合并、SSR、共享 XML 转义与缓存策略、CSP、SSRF 与 HMAC 签名代理）
 ├── js/
+│   ├── theme.js                 深浅主题恢复、跨标签页同步与切换控件
 │   ├── boot-guard.js            独立启动守卫与故障恢复
 │   ├── app.js                   ES Module 入口与按需加载调度
 │   ├── runtime-core.js          页面生命周期、进度条与无障碍焦点管理
 │   ├── spa-router.js            轻量 SPA 路由、预取与过渡
-│   ├── index-page.js            首页搜索跳转、热区预取与提示气泡
+│   ├── index-page.js            首页搜索跳转与精选入口绑定
 │   ├── blog-bootstrap.js        列表关键请求与首屏封面预热
 │   ├── blog-page.js             列表页、分类筛选与搜索逻辑
 │   ├── post-page.js             文章页逻辑与锚点定位
@@ -354,7 +358,7 @@ Notion Database
 │   ├── site-utils.js            客户端路由、Hash 与设备判断工具
 │   ├── seo-meta.js              SPA 动态 SEO 元信息
 │   ├── common.js                自适应 Canvas 2D 粒子背景
-│   └── ui-effects.js            光标光效
+│   └── ui-effects.js            光标光效与列表卡片显现动效
 ├── css/                         全局样式（style.css）、列表样式（blog-page.css）、文章样式（post-page.css）
 ├── assets/                      静态视觉资源与移动端 fallback 背景
 ├── scripts/                     本地开发服务器、资源指纹同步、静态白名单构建、架构/Smoke/视觉回归门禁

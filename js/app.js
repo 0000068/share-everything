@@ -1,11 +1,11 @@
-import "./notion-content-shared.js?v=20261225-v823-e9d6b61966a3";
-import "./runtime-core.js?v=20261225-v823-e9d6b61966a3";
-import "./site-utils.js?v=20261225-v823-e9d6b61966a3";
-import "./ui-effects.js?v=20261225-v823-e9d6b61966a3";
-import "./seo-meta.js?v=20261225-v823-e9d6b61966a3";
-import "./spa-router.js?v=20261225-v823-e9d6b61966a3";
+import "./notion-content-shared.js?v=20261225-v824-74fbcade48b1";
+import "./runtime-core.js?v=20261225-v824-74fbcade48b1";
+import "./site-utils.js?v=20261225-v824-74fbcade48b1";
+import "./ui-effects.js?v=20261225-v824-74fbcade48b1";
+import "./seo-meta.js?v=20261225-v824-74fbcade48b1";
+import "./spa-router.js?v=20261225-v824-74fbcade48b1";
 
-const ASSET_VERSION = "20261225-v823-e9d6b61966a3";
+const ASSET_VERSION = "20261225-v824-74fbcade48b1";
 const versioned = (path) => `${path}?v=${ASSET_VERSION}`;
 window.AppAssetVersion = ASSET_VERSION;
 

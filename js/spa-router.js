@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v823-e9d6b61966a3"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261225-v824-74fbcade48b1"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -83,8 +83,39 @@
 
   const MAX_MOBILE_POSITIONS = 16;
   const mobilePositions = new Map();
+  const samePageHandlers = new Map();
   let listingBackRequested = false;
   let ownsScrollRestoration = false;
+
+  function setSamePageHandler(pageId, handler) {
+    if (!pageId) return;
+    if (typeof handler === "function") samePageHandlers.set(pageId, handler);
+    else samePageHandlers.delete(pageId);
+  }
+
+  function isNonBookmarkFragmentOnlyChange(previousUrl, nextUrl) {
+    const previous = resolveUrl(previousUrl);
+    const next = resolveUrl(nextUrl);
+    return (
+      previous.origin === next.origin
+      && previous.pathname === next.pathname
+      && previous.search === next.search
+      && previous.hash !== next.hash
+      && !siteUtils.isBookmarkListingHash?.(previous.hash)
+      && !siteUtils.isBookmarkListingHash?.(next.hash)
+    );
+  }
+
+  function getSamePageHandler(previousUrl, nextUrl) {
+    const previous = resolveUrl(previousUrl);
+    const next = resolveUrl(nextUrl);
+    if (previous.href === next.href) return null;
+    if (previous.origin !== next.origin || previous.pathname !== next.pathname) return null;
+    if (isNonBookmarkFragmentOnlyChange(previous.href, next.href)) return null;
+    const pageId = PageRuntime.getPageIdFromUrl(previous.href);
+    if (!pageId || pageId !== PageRuntime.getPageIdFromUrl(next.href)) return null;
+    return samePageHandlers.get(pageId) || null;
+  }
 
   function useNativeScrollRestoration() {
     if (ownsScrollRestoration && history.scrollRestoration === "manual") history.scrollRestoration = "auto";
@@ -771,6 +802,16 @@
     const currentRouteKey = getRouteKey(activePageUrl);
     const targetRouteKey = getRouteKey(targetUrl.href);
     const fragmentChange = isHashOnlyHistoryChange(activePageUrl, targetUrl.href);
+    const samePageHandler = pushState ? getSamePageHandler(activePageUrl, targetUrl.href) : null;
+    if (pushState && samePageHandler) {
+      cancelPendingNavigation();
+      window.NavigationFeedback?.clear?.();
+      writeHistory(targetUrl.href, true);
+      syncCurrentUrl(targetUrl.href);
+      if (samePageHandler({ url: targetUrl.href, pushState: true, restoration: null })) {
+        return;
+      }
+    }
     if (pushState && (targetRouteKey === currentRouteKey || fragmentChange)) {
       const oldURL = activePageUrl;
       cancelPendingNavigation();
@@ -1121,6 +1162,27 @@
       return;
     }
     if (!activeNavigationController) saveMobilePosition();
+    const samePageHandler = targetHref !== activePageUrl
+      ? getSamePageHandler(activePageUrl, targetHref)
+      : null;
+    if (samePageHandler) {
+      historyRevision++;
+      cancelPendingNavigation();
+      window.NavigationFeedback?.clear?.();
+      const index = currentHistoryIndex();
+      if (Number.isSafeInteger(index)) {
+        activeHistoryIndex = index;
+      } else {
+        // Native fragment links can create history entries without state.
+        activeHistoryIndex++;
+        writeHistory(targetHref);
+      }
+      syncCurrentUrl(targetHref);
+      const restoration = getMobileRestoration();
+      if (samePageHandler({ url: targetHref, pushState: false, restoration })) {
+        return;
+      }
+    }
     if (targetHref === activePageUrl || isHashOnlyHistoryChange(activePageUrl, targetHref)) {
       const oldURL = activePageUrl;
       const oldIndex = activeHistoryIndex;
@@ -1231,6 +1293,6 @@
 
   window.SPARouter = {
     navigate, cancelPendingNavigation, warmPage, scheduleIdleNavWarm, syncCurrentUrl, writeHistory,
-    returnToListing, getMobileRestoration, getActiveHistoryEntry,
+    returnToListing, getMobileRestoration, getActiveHistoryEntry, setSamePageHandler,
   };
 })();

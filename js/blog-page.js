@@ -337,7 +337,10 @@
       if (historyMode) syncListingUrl(historyMode);
       updatePageUI();
       renderFilters(restore);
-      if (!didChange && !interruptedRender) return false;
+      if (!didChange && !interruptedRender) {
+        restore?.apply?.();
+        return false;
+      }
       renderPosts({ restore });
       if (didChange && !restore) window.scrollTo({ top: 0, behavior: "auto" });
       return true;
@@ -567,9 +570,22 @@
       });
     }
 
+    function getCategoryDisplayLabel(category) {
+      if (category === BOOKMARK_CATEGORY) return LISTING_CONTENT.BOOKMARK_CATEGORY;
+      if (category === ALL_CATEGORY) return "总览";
+      const normalizedTarget = LISTING_CONTENT.normalizeSearchText(category);
+      const matched = categories.find((cat) => categoryKey(cat.name, cat.view) === category)
+        || categories.find((cat) => (
+          cat.view !== "all"
+          && cat.view !== "bookmarks"
+          && LISTING_CONTENT.normalizeSearchText(cat.name) === normalizedTarget
+        ));
+      return matched?.label || category;
+    }
+
     function updatePageUI() {
       if (!ownsListingEntry()) return;
-      const displayCategory = isBookmarkView() ? LISTING_CONTENT.BOOKMARK_CATEGORY : currentCategory === ALL_CATEGORY ? "总览" : currentCategory;
+      const displayCategory = getCategoryDisplayLabel(currentCategory);
       const titleEl = document.querySelector(".page-title");
       if (titleEl) titleEl.textContent = displayCategory;
 
@@ -581,7 +597,7 @@
           ? `搜索“${currentSearch}”的相关文章`
           : currentCategory === ALL_CATEGORY
             ? "探索所有文章，按分类浏览，搜索你感兴趣的内容。"
-            : `浏览「${currentCategory}」分类下的文章`;
+            : `浏览「${displayCategory}」分类下的文章`;
       const seoUrl = isLocalBookmarkView ? "/blog.html" : new URL(buildListingUrl(), window.location.origin).href;
       const seoRobots = isLocalBookmarkView ? "noindex, nofollow" : null;
       if (typeof window.updateSeoMeta === "function") {
@@ -900,6 +916,7 @@
         if (isBookmarkView()) scheduleBookmarkMetadataHydration({ posts: data.results });
         if (updateRemoteCategories(data.categories)) {
           renderFilters(restore);
+          updatePageUI();
         }
         if (currentPage !== data.currentPage) {
           currentPage = data.currentPage;
@@ -1132,6 +1149,38 @@
       renderPosts({ restore: window.SPARouter?.getMobileRestoration?.() });
     }
 
+    function handleListingRouteTransition({ url = window.location.href, restoration = null } = {}) {
+      if (isDisposed) return false;
+      const next = readListingStateFromUrl(url, true);
+      if (!next) return false;
+      listingEntry = getListingEntry();
+      clearPendingSearch();
+      clearBookmarkRemovalTimer();
+      if (activeRenderController) {
+        activeRenderController.abort();
+        activeRenderController = null;
+        interruptedRender = true;
+      }
+      if (!hasRemoteSource && next.category !== BOOKMARK_CATEGORY) {
+        syncListingUrl(HISTORY_MODE_REPLACE);
+        updatePageUI();
+        return true;
+      }
+      const targetUrl = new URL(url, window.location.href);
+      const preserveAnchor = next.category !== BOOKMARK_CATEGORY && Boolean(targetUrl.hash);
+      if (restoration) restoration.waitingFrom = window.scrollY;
+      const didApply = applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE, restoration);
+      if (!didApply && interruptedRender) {
+        renderPosts({ restore: restoration });
+      }
+      if (preserveAnchor) {
+        window.requestAnimationFrame(() => {
+          if (!isDisposed) window.scrollToPageFragment?.();
+        });
+      }
+      return true;
+    }
+
     function handleListingHistory(event) {
       if (isDisposed || (event?.newURL && event.newURL !== window.location.href)) return;
       const entry = getListingEntry();
@@ -1180,6 +1229,7 @@
     topActionsEl?.addEventListener("click", handleTopActionsClick);
     window.addEventListener?.("bookmarks:updated", handleBookmarksUpdated);
     window.addEventListener?.("online", handleOnline);
+    window.SPARouter?.setSamePageHandler?.("blog", handleListingRouteTransition);
     window.addEventListener("popstate", handleListingHistory);
     window.addEventListener("hashchange", handleListingHistory);
 
@@ -1188,6 +1238,7 @@
     return () => {
       isDisposed = true;
       renderToken += 1;
+      window.SPARouter?.setSamePageHandler?.("blog", null);
       activeRenderController?.abort();
       activeRenderController = null;
       clearPendingSearch();

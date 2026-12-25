@@ -1,4 +1,4 @@
-> Version: v8.23
+> Version: v8.24
 > Updated: 2026-12-25
 
 # Share Everything Site Architecture
@@ -45,11 +45,18 @@ Notion Database
           -> localStorage bookmarks
 ```
 
-The list JSON, article JSON and article HTML handlers have separate per-client, per-instance limits (120 requests/minute each by default). These are not global quotas. Invalid article IDs consume HTML capacity without reading Notion. An unavailable SSR shell can recover from a successful detail response; template failures have a minimal independent fallback.
+The list JSON, article JSON, article HTML, RSS and sitemap handlers have separate per-client, per-instance limits (120 requests/minute each by default). These are not global quotas. Invalid article IDs consume HTML capacity without reading Notion. An unavailable SSR shell can recover from a successful detail response; template failures have a minimal independent fallback. Raw image proxy requests (`/api/image`) also use a bounded FIFO queue (8 active slots, 16 waiting by default; 0 disables queueing) sharing `IMAGE_PROXY_TIMEOUT_MS` and supporting client-disconnect cancellation.
 
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.24 Highlights
+
+- `/api/image` adds a bounded, cancellable FIFO wait queue (`IMAGE_PROXY_MAX_QUEUED_REQUESTS`, default 16; 0 disables queueing) sharing `IMAGE_PROXY_TIMEOUT_MS` so multi-image bursts queue cleanly instead of returning immediate 503s.
+- Home featured buttons and listing heading/title/description/OG metadata strictly separate category query `name` from configured display `label`/`displayNames`, updating when remote categories arrive and keeping real `全部`/`收藏` category routes intact.
+- Same-listing history traversals and in-page listing navigations commit through a router-managed same-page handler without refetching `/blog.html` or replacing `#spa-content`, retaining mobile vertical and filter-strip restoration, offline retry, and stale-request protection.
+- Automatic Vercel production host detection validates IDN/Punycode domains via IDNA rules; browser-shared image rendering avoids `URL.parse` for older browser compatibility; `/api/rss` and `/api/sitemap` enforce configurable per-client rate limits; README is synced and the historical performance audit is archived under `docs/`.
 
 ### Version v8.23 Highlights
 
@@ -983,12 +990,15 @@ Optional:
 | `IMAGE_PROXY_RATE_LIMIT_PER_MINUTE` | `180` | Per-client raw proxy origin requests per hot instance and minute |
 | `IMAGE_PROXY_RATE_LIMIT_MAX_CLIENTS` | `2048` | Maximum bounded client entries retained by one hot instance |
 | `IMAGE_PROXY_MAX_CONCURRENT_REQUESTS` | `8` | Maximum concurrent raw image origin requests per instance |
+| `IMAGE_PROXY_MAX_QUEUED_REQUESTS` | `16` | Maximum waiting raw image requests; waiting shares the request deadline and supports cancellation |
 | `COVER_IMAGE_RATE_LIMIT_PER_MINUTE` | `90` | Per-client cover conversion origin requests per hot instance and minute |
 | `COVER_IMAGE_MAX_CONCURRENT_REQUESTS` | `3` | Maximum concurrent Sharp cover conversions per instance |
 | `COVER_IMAGE_MAX_QUEUED_REQUESTS` | `16` | Maximum waiting cover requests; waiting shares the request deadline and supports cancellation |
 | `POSTS_DATA_RATE_LIMIT_PER_MINUTE` | `120` | Per-client list JSON requests per instance and minute |
 | `POST_DATA_RATE_LIMIT_PER_MINUTE` | `120` | Per-client article JSON requests per instance and minute |
 | `POST_HTML_RATE_LIMIT_PER_MINUTE` | `120` | Per-client article HTML requests per instance and minute |
+| `RSS_RATE_LIMIT_PER_MINUTE` | `120` | Per-client RSS feed requests per instance and minute |
+| `SITEMAP_RATE_LIMIT_PER_MINUTE` | `120` | Per-client sitemap XML requests per instance and minute |
 | `EXPOSE_PUBLIC_ERROR_DETAILS` | `false` | Expose upstream error detail for local debugging only |
 
 The server exposes the entire configured Notion database. This is the deliberate long-term project policy and matches v2.5 behavior. Keep drafts in a separate Notion database; `Status`, `Public`, and similar public/published fields are ignored by the runtime.

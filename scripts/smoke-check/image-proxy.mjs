@@ -257,7 +257,20 @@ export async function runImageProxyChecks(context) {
     const capacity = withEnvOverrides({ COVER_IMAGE_MAX_QUEUED_REQUESTS: invalid },
       () => loadCommonJsModule("api/cover.js").__test.COVER_IMAGE_MAX_QUEUED_REQUESTS);
     assert.equal(capacity, 16);
+    const imageCapacity = withEnvOverrides({ IMAGE_PROXY_MAX_QUEUED_REQUESTS: invalid },
+      () => loadCommonJsModule("api/image.js").__test.IMAGE_PROXY_MAX_QUEUED_REQUESTS);
+    assert.equal(imageCapacity, 16);
   }
+  const noImageQueue = withEnvOverrides({
+    IMAGE_PROXY_MAX_QUEUED_REQUESTS: "0",
+    IMAGE_PROXY_MAX_CONCURRENT_REQUESTS: "1",
+  }, () => loadCommonJsModule("api/image.js", ["imageProxyConcurrencyGate"]).__test.imageProxyConcurrencyGate);
+  const freeImageSlot = noImageQueue.tryAcquire();
+  const overflowImage = noImageQueue.acquire();
+  const imageWaiters = noImageQueue.queuedCount;
+  freeImageSlot();
+  assert.equal(imageWaiters, 0, "zero image queue capacity must reject immediately when saturated");
+  assert.equal(await overflowImage, null);
 
   const requestLifecycleHelpers = loadCommonJsModule("server/request-lifecycle.js");
   const lifecycleRequest = new EventEmitter();
@@ -1103,4 +1116,113 @@ export async function runImageProxyChecks(context) {
   assert.equal(preAbortedLifecycle.signal.aborted, true, "pre-aborted request should abort lifecycle immediately");
   assert.equal(preAbortedLifecycle.abortKind, "client");
   preAbortedLifecycle.dispose();
+
+  // Exercise /api/image bounded FIFO queueing, overflow 503, disconnect cancellation, and queue timeout.
+  const queuedReleases = [];
+  let queuedUpstreamHits = 0;
+  const queuedImageModule = withEnvOverrides({
+    IMAGE_PROXY_MAX_CONCURRENT_REQUESTS: "1",
+    IMAGE_PROXY_MAX_QUEUED_REQUESTS: "1",
+    IMAGE_PROXY_TIMEOUT_MS: "250",
+  }, () => loadSignedModule("api/image.js", {
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__(_url, _options, onResponse) {
+      queuedUpstreamHits += 1;
+      const req = new EventEmitter();
+      req.setTimeout = () => {};
+      req.destroy = () => {};
+      req.end = () => {
+        const upstreamRes = new EventEmitter();
+        upstreamRes.statusCode = 200;
+        upstreamRes.headers = {
+          "content-type": "image/png",
+          "content-length": String(coverSourcePng.length),
+        };
+        upstreamRes.resume = () => {};
+        upstreamRes.destroy = () => {};
+        upstreamRes.pause = () => {};
+        onResponse(upstreamRes);
+        queuedReleases.push(() => {
+          upstreamRes.emit("data", coverSourcePng);
+          upstreamRes.readableEnded = true;
+          upstreamRes.emit("end");
+        });
+      };
+      return req;
+    },
+  }));
+  const queuedSig = queuedImageModule.sign(successfulImageUrl, { scope: "block" });
+  const makeQueuedReq = (ip = "203.0.113.50") => Object.assign(new EventEmitter(), {
+    method: "GET",
+    url: `/api/image?src=${encodeURIComponent(successfulImageUrl)}&sig=${queuedSig}`,
+    headers: {},
+    socket: { remoteAddress: ip },
+    query: { src: successfulImageUrl, sig: queuedSig },
+  });
+  const firstActiveRes = createApiResponseRecorder();
+  const firstActiveTask = queuedImageModule.handler(makeQueuedReq("203.0.113.51"), firstActiveRes);
+  while (queuedReleases.length < 1) await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const disconnectedReq = makeQueuedReq("203.0.113.52");
+  const disconnectedRes = createApiResponseRecorder();
+  const disconnectedTask = queuedImageModule.handler(disconnectedReq, disconnectedRes);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const overflowQueuedRes = createApiResponseRecorder();
+  await queuedImageModule.handler(makeQueuedReq("203.0.113.53"), overflowQueuedRes);
+  assert.equal(overflowQueuedRes.statusCode, 503, "image proxy must reject with 503 when active slots and queue are full");
+  assert.equal(overflowQueuedRes.getHeader("retry-after"), "1");
+  assert.equal(overflowQueuedRes.getHeader("cache-control"), "no-store");
+  assert.match(overflowQueuedRes.getHeader("content-type"), /^application\/json/);
+
+  disconnectedReq.emit("aborted");
+  await disconnectedTask;
+  assert.equal(queuedUpstreamHits, 1, "a client disconnecting while queued must not consume an upstream fetch");
+
+  const secondQueuedRes = createApiResponseRecorder();
+  const secondQueuedTask = queuedImageModule.handler(makeQueuedReq("203.0.113.54"), secondQueuedRes);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  queuedReleases.shift()();
+  await firstActiveTask;
+  assert.equal(firstActiveRes.statusCode, 200);
+  while (queuedReleases.length < 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  queuedReleases.shift()();
+  await secondQueuedTask;
+  assert.equal(secondQueuedRes.statusCode, 200, "a queued image request should succeed once a slot is released");
+  assert.equal(secondQueuedRes.getHeader("content-type"), "image/png");
+  assert.equal(queuedUpstreamHits, 2);
+
+  // Queue wait time must count toward IMAGE_PROXY_TIMEOUT_MS and return 504 on expiry without hitting upstream.
+  let timedOutQueueUpstreamHits = 0;
+  const timedOutQueueModule = withEnvOverrides({
+    ...signingEnv,
+    IMAGE_PROXY_MAX_CONCURRENT_REQUESTS: "1",
+    IMAGE_PROXY_MAX_QUEUED_REQUESTS: "1",
+    IMAGE_PROXY_TIMEOUT_MS: "60",
+  }, () => loadCommonJsModule("api/image.js", ["imageProxyConcurrencyGate"], {
+    __IMAGE_PROXY_DNS_LOOKUP__: publicImageDnsLookup,
+    __IMAGE_PROXY_HTTPS_REQUEST__() {
+      timedOutQueueUpstreamHits += 1;
+      throw new Error("timed-out queued image request must not reach upstream");
+    },
+  }));
+  const heldSlot = timedOutQueueModule.__test.imageProxyConcurrencyGate.tryAcquire();
+  assert.equal(typeof heldSlot, "function");
+  const timedOutQueuedRes = createApiResponseRecorder();
+  try {
+    await timedOutQueueModule({
+      method: "GET",
+      url: `/api/image?src=${encodeURIComponent(successfulImageUrl)}&sig=${queuedSig}`,
+      headers: {},
+      socket: { remoteAddress: "203.0.113.56" },
+      query: { src: successfulImageUrl, sig: queuedSig },
+    }, timedOutQueuedRes);
+  } finally {
+    heldSlot();
+  }
+  assert.equal(timedOutQueuedRes.statusCode, 504, "a queued image request that outlives IMAGE_PROXY_TIMEOUT_MS must return 504");
+  assert.equal(timedOutQueuedRes.getHeader("cache-control"), "no-store");
+  assert.match(timedOutQueuedRes.getHeader("content-type"), /^application\/json/);
+  assert.equal(timedOutQueueUpstreamHits, 0, "a request that times out while queued must never start upstream work");
 }

@@ -45,6 +45,7 @@ function createRoutedListing({ initialHref, mobile, fetch, queryPosts = async ()
   let blog, cleanup;
   const route = createSpaRouterHarness(loadBrowserScript, {
     initialHref, fetch,
+    documentElements: elements,
     siteUtils: {
       ...siteUtilsHarness.window.SiteUtils,
       isMobileDeviceViewport: () => mobile,
@@ -70,7 +71,7 @@ function createRoutedListing({ initialHref, mobile, fetch, queryPosts = async ()
       getElementById: id => elements[id],
       querySelector: selector => selector === ".page-title" ? title : null,
     },
-    globals: { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+    globals: { console: { ...console, error() {} }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
   });
   return { route, browser, clock, elements, title, seo, focus, remembered };
 }
@@ -150,13 +151,14 @@ async function checkListingTraversal({ mobile = true, delta = -1, target = "/", 
   if (latePage === "clamp") pageTwo.resolve({ results: [], currentPage: 1 });
   clock.advanceBy(301);
   await flush();
+  const sameListing = destination !== source && new URL(destination).pathname === new URL(source).pathname;
   assert.deepEqual(route.historyEntries, entries, "neither a debounce nor a stale page correction may modify either entry");
   assert.equal(route.location.href, destination);
-  assert.deepEqual(remembered, [source]);
-  assert.equal(seo.length, 1, "the outgoing page must not rewrite SEO during traversal");
+  assert.deepEqual(remembered, sameListing ? [source, destination] : [source]);
+  assert.equal(seo.length, sameListing ? 2 : 1, "the outgoing page must not rewrite SEO during traversal");
   assert.equal(queries[0].signal.aborted, Boolean(latePage), "abort only unfinished work");
   assert.deepEqual(focus, [], "retain focus until the new DOM is ready");
-  if (destination !== source) {
+  if (destination !== source && !sameListing) {
     assert.equal(queries.length, 1, "no speculative first-page retry or stale search while the destination loads");
     assert.equal(requests.length, 1);
     assert.equal(route.content.innerHTML, "Original page");
@@ -171,13 +173,21 @@ async function checkListingTraversal({ mobile = true, delta = -1, target = "/", 
     }
     if (outcome === "reverse") assert.equal(requests[0].aborted, true);
   } else {
-    assert.equal(requests.length, 0, "identical URLs in distinct entries reuse the mounted page");
+    assert.equal(requests.length, 0, "same-listing history transitions must reuse the mounted page without HTML fetch");
   }
   if (latePage === "after-return") rejectPage();
   await flush();
   assert.deepEqual(route.historyEntries, entries);
   assert.deepEqual(route.assignedUrls, []);
-  if (outcome === "commit" && destination !== source) {
+  if (sameListing) {
+    assert.equal(route.location.href, destination);
+    assert.equal(route.content.innerHTML, "Original page", "same-listing history must not replace #spa-content");
+    assert.equal(title.textContent, "AI");
+    assert.equal(elements.blogSearch.value, "", "stale search input must clear on same-listing traversal");
+    assert.equal(seo.at(-1).canonicalUrl, destination);
+    assert.deepEqual(focus, []);
+    assert.equal(queries.at(-1).search, "");
+  } else if (outcome === "commit" && destination !== source) {
     assert.equal(route.location.href, destination);
     assert.deepEqual(focus, [[target === "/" ? "index" : "blog", destination]]);
     assert.equal(seo.at(-1).canonicalUrl, destination);
@@ -209,10 +219,142 @@ for (const mobile of [false, true]) {
   await checkListingTraversal({ mobile, delta: 1, target: "/blog.html?category=AI", latePage: "clamp" });
 }
 await checkListingTraversal({ latePage: "404" });
-await checkListingTraversal({ target: "/blog.html?category=AI", outcome: "failure", latePage: "404" });
+await checkListingTraversal({ target: "/blog.html?category=AI", latePage: "404" });
 await checkListingTraversal({ delta: 1, outcome: "failure" });
 await checkListingTraversal({ outcome: "reverse", latePage: "after-return" });
 await checkListingTraversal({ target: "", latePage: "after-return" });
+
+// Same-listing Back/Forward must work offline without HTML fetch, restore mobile scroll + filter offsets,
+// and show a retryable listing error instead of bouncing history when cold data fails.
+{
+  let htmlFetches = 0;
+  let failData = false;
+  const scrollCalls = [];
+  const filterScrollCalls = [];
+  const { route, browser, elements, title, seo } = createRoutedListing({
+    initialHref: "https://example.com/blog.html",
+    mobile: true,
+    fetch: async () => { htmlFetches++; throw new TypeError("offline"); },
+    queryPosts: async ({ category = "全部", page = 1 }) => {
+      if (failData) throw Object.assign(new Error("offline data"), { status: 503 });
+      return {
+        results: [{ id: "a".repeat(32), title: `${category} p${page}`, category: category === "全部" ? "" : category }],
+        categories: [
+          { view: "all", name: "全部", label: "全部", emoji: "📋" },
+          { view: "category", name: "picks", label: "编辑精选", emoji: "🌟" },
+          { view: "category", name: "AI", label: "AI Lab", emoji: "🤖" },
+          { view: "category", name: "全部", label: "全部合集", emoji: "🏷️" },
+        ],
+        total: 18,
+        totalPages: 2,
+        currentPage: page,
+      };
+    },
+  });
+  browser.scrollY = 0;
+  browser.scrollTo = (options) => {
+    scrollCalls.push(options);
+    if (options && typeof options.top === "number") browser.scrollY = options.top;
+  };
+  elements.blogFilters.scrollLeft = 0;
+  elements.blogFilters.scrollTo = (options) => {
+    filterScrollCalls.push(options);
+    if (options && typeof options.left === "number") elements.blogFilters.scrollLeft = options.left;
+  };
+  browser.PageRuntime.initializePage("blog");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(title.textContent, "总览");
+
+  // Save overview scroll + filter position, then navigate to custom-labeled categories.
+  browser.scrollY = 340;
+  elements.blogFilters.scrollLeft = 95;
+  await browser.SPARouter.navigate("/blog.html?category=picks");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(title.textContent, "编辑精选", "H1 must display configured featured label");
+  assert.equal(seo.at(-1).title, "编辑精选 — Share Everything", "SEO title must use configured featured label");
+  assert.equal(seo.at(-1).description, "浏览「编辑精选」分类下的文章");
+  assert.equal(seo.at(-1).canonicalUrl, "https://example.com/blog.html?category=picks");
+
+  browser.scrollY = 180;
+  elements.blogFilters.scrollLeft = 140;
+  await browser.SPARouter.navigate("/blog.html?category=AI");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(title.textContent, "AI Lab", "H1 must display configured category displayName");
+  assert.equal(seo.at(-1).title, "AI Lab — Share Everything");
+  assert.equal(seo.at(-1).description, "浏览「AI Lab」分类下的文章");
+  assert.equal(seo.at(-1).canonicalUrl, "https://example.com/blog.html?category=AI");
+
+  // Real category named "全部" with view=category must display its configured label, not "总览".
+  await browser.SPARouter.navigate("/blog.html?category=%E5%85%A8%E9%83%A8&view=category");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(title.textContent, "全部合集");
+  assert.equal(seo.at(-1).canonicalUrl, "https://example.com/blog.html?category=%E5%85%A8%E9%83%A8&view=category");
+
+  // Back to AI and Back to picks: zero HTML fetches, mobile positions restored, DOM untouched.
+  elements.blogFilters.scrollLeft = 210;
+  browser.scrollY = 50;
+  route.traverse(-1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(route.location.href, "https://example.com/blog.html?category=AI");
+  assert.equal(title.textContent, "AI Lab");
+
+  elements.blogFilters.scrollLeft = 220;
+  browser.scrollY = 10;
+  route.traverse(-1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(route.location.href, "https://example.com/blog.html?category=picks");
+  assert.equal(title.textContent, "编辑精选");
+  assert.equal(browser.scrollY, 180, "mobile Back within listing must restore vertical scroll");
+  assert.equal(elements.blogFilters.scrollLeft, 140, "mobile Back within listing must restore filter scrollLeft");
+
+  // Back to overview while data fetch fails offline: stay on destination and show retryable error (no history bounce).
+  failData = true;
+  route.traverse(-1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(route.location.href, "https://example.com/blog.html");
+  assert.equal(title.textContent, "总览");
+  assert.deepEqual(route.pendingTraversals, [], "cold data failure on same-listing Back must not bounce history");
+  assert.equal(elements.emptyState.style.display, "flex", "offline data failure must display retryable empty state");
+  assert.equal(htmlFetches, 0, "same-listing navigations and traversals must never fetch /blog.html");
+  assert.equal(route.content.innerHTML, "Original page", "same-listing transitions must preserve #spa-content DOM");
+
+  // Retry succeeds and restores the saved overview scroll position.
+  failData = false;
+  elements.emptyState.dispatch("click", { target: { closest: () => ({ dataset: { emptyAction: "retry" } }) } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(browser.scrollY, 340, "retrying a failed same-listing Back should restore saved scroll position");
+  assert.equal(elements.blogFilters.scrollLeft, 95);
+  browser.PageRuntime.cleanupCurrentPage();
+}
+
+// Delayed remote categories must update H1/SEO from raw category name to configured displayName.
+{
+  const delayed = Promise.withResolvers();
+  const { browser, title, seo } = createRoutedListing({
+    initialHref: "https://example.com/blog.html?category=AI",
+    mobile: false,
+    fetch: async () => { throw new Error("unexpected fetch"); },
+    queryPosts: () => delayed.promise,
+  });
+  browser.PageRuntime.initializePage("blog");
+  assert.equal(title.textContent, "AI", "before remote categories arrive, fall back to raw category name");
+  delayed.resolve({
+    results: [],
+    categories: [
+      { view: "all", name: "全部", label: "全部", emoji: "📋" },
+      { view: "category", name: "AI", label: "AI Lab", emoji: "🤖" },
+    ],
+    total: 0,
+    totalPages: 1,
+    currentPage: 1,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(title.textContent, "AI Lab", "delayed categories must update H1 to displayName");
+  assert.equal(seo.at(-1).title, "AI Lab — Share Everything", "delayed categories must update document/OG title");
+  assert.equal(seo.at(-1).description, "浏览「AI Lab」分类下的文章");
+  assert.equal(seo.at(-1).canonicalUrl, "https://example.com/blog.html?category=AI");
+  browser.PageRuntime.cleanupCurrentPage();
+}
 
 // An explicit filter tap, unlike a stale timer, may supersede pending mobile Back.
 {

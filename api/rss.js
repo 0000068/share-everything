@@ -3,8 +3,15 @@ const { hasCanonicalRequestSearch } = require("../server/canonical-query");
 const { applyPublicErrorHeaders, getPublicContentErrorStatus, logServerError, rejectUnsupportedReadMethod, serializePublicError } = require("../server/public-content");
 const { escapeXml, PUBLIC_XML_CACHE_CONTROL } = require("../server/public-xml");
 const { createRequestLifecycle } = require("../server/request-lifecycle");
+const {
+  createFixedWindowRateLimiter,
+  readClientKey,
+  readPositiveIntegerEnv,
+} = require("../server/request-guard");
 
 const FEED_ITEM_LIMIT = 30;
+const RSS_RATE_LIMIT_PER_MINUTE = readPositiveIntegerEnv("RSS_RATE_LIMIT_PER_MINUTE", 120);
+const rssRateLimiter = createFixedWindowRateLimiter({ limit: RSS_RATE_LIMIT_PER_MINUTE });
 
 function publishedAt(post) {
   const date = Date.parse(post.date);
@@ -42,6 +49,12 @@ module.exports = async function handler(req, res) {
   if (!hasCanonicalRequestSearch(req, []) || Object.keys(req.query || {}).length) {
     applyPublicErrorHeaders(res);
     return res.status(400).json({ error: "Invalid RSS request URL" });
+  }
+
+  const rateLimit = rssRateLimiter.consume(readClientKey(req));
+  if (!rateLimit.allowed) {
+    applyPublicErrorHeaders(res, { retryAfter: String(rateLimit.retryAfterSeconds) });
+    return res.status(429).json({ error: "Too many RSS requests" });
   }
 
   const lifecycle = createRequestLifecycle(req, res);

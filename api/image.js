@@ -46,11 +46,16 @@ const IMAGE_PROXY_MAX_CONCURRENT_REQUESTS = readPositiveIntegerEnv(
   "IMAGE_PROXY_MAX_CONCURRENT_REQUESTS",
   8,
 );
+const IMAGE_PROXY_MAX_QUEUED_REQUESTS = process.env.IMAGE_PROXY_MAX_QUEUED_REQUESTS?.trim() === "0"
+  ? 0
+  : readPositiveIntegerEnv("IMAGE_PROXY_MAX_QUEUED_REQUESTS", 16);
 const imageProxyRateLimiter = createFixedWindowRateLimiter({
   limit: IMAGE_PROXY_RATE_LIMIT_PER_MINUTE,
   maxEntries: IMAGE_PROXY_RATE_LIMIT_MAX_CLIENTS,
 });
-const imageProxyConcurrencyGate = createConcurrencyGate(IMAGE_PROXY_MAX_CONCURRENT_REQUESTS);
+const imageProxyConcurrencyGate = createConcurrencyGate(IMAGE_PROXY_MAX_CONCURRENT_REQUESTS, {
+  maxQueued: IMAGE_PROXY_MAX_QUEUED_REQUESTS,
+});
 
 function applyImageSuccessHeaders(res, contentType, contentLength) {
   res.setHeader("Cache-Control", IMAGE_PROXY_CACHE_CONTROL);
@@ -269,17 +274,18 @@ async function handler(req, res) {
     );
   }
 
-  const releaseConcurrency = imageProxyConcurrencyGate.tryAcquire();
-  if (!releaseConcurrency) {
-    return sendImageError(res, 503, null, "Image service busy", 1);
-  }
-
   const lifecycle = createRequestLifecycle(req, res, {
     timeoutMs: IMAGE_PROXY_TIMEOUT_MS,
     timeoutMessage: "Image request timed out",
   });
+  let releaseConcurrency = null;
 
   try {
+    releaseConcurrency = await imageProxyConcurrencyGate.acquire({ signal: lifecycle.signal });
+    if (!releaseConcurrency) {
+      return sendImageError(res, 503, null, "Image service busy", 1);
+    }
+    if (lifecycle.signal.aborted) throw lifecycle.signal.reason;
     const source = await normalizeSourceUrl(authorization.source, undefined, {
       signal: lifecycle.signal,
     });
@@ -350,13 +356,14 @@ async function handler(req, res) {
     );
   } finally {
     lifecycle.dispose();
-    releaseConcurrency();
+    releaseConcurrency?.();
   }
 }
 
 handler.__test = Object.freeze({
   IMAGE_PROXY_CACHE_CONTROL,
   IMAGE_PROXY_MAX_CONCURRENT_REQUESTS,
+  IMAGE_PROXY_MAX_QUEUED_REQUESTS,
   IMAGE_PROXY_RATE_LIMIT_PER_MINUTE,
   applyImageSuccessHeaders,
   pipeValidatedImageResponse,

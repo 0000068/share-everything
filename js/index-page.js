@@ -2,26 +2,36 @@
   const DEFAULT_FEATURED_CATEGORY = "精选";
   const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 256;
 
-  function resolveFeaturedCategoryName(sharedContent, cta) {
-    // The build step writes the configured category into this link. Preserve
-    // it on first load and after an SPA visit instead of replacing it with a
-    // category from the shared fallback list.
+  function resolveFeaturedCategory(sharedContent, cta) {
+    const rootDataset = document.documentElement?.dataset || {};
+    const datasetName = typeof rootDataset.featuredName === "string" ? rootDataset.featuredName.trim() : "";
+    const datasetTitle = typeof rootDataset.featuredTitle === "string" ? rootDataset.featuredTitle.trim() : "";
+
+    let hrefName = "";
     try {
       const href = cta?.getAttribute?.("href") || cta?.href;
-      const configured = href && new URL(href, window.location.href).searchParams.get("category")?.trim();
-      if (configured) return configured;
+      hrefName = (href && new URL(href, window.location.href).searchParams.get("category")?.trim()) || "";
     } catch {
-      // A malformed/missing template link can still use the default category.
-    }
-    if (typeof sharedContent.getRemoteBlogCategories !== "function") {
-      return DEFAULT_FEATURED_CATEGORY;
+      // A malformed/missing template link can still use the configured/default category.
     }
 
-    const allCategoryName = sharedContent.ALL_CATEGORY || "全部";
-    const featured = sharedContent
-      .getRemoteBlogCategories()
-      .find((category) => category.name !== allCategoryName);
-    return featured?.name || DEFAULT_FEATURED_CATEGORY;
+    const remoteFeatured = typeof sharedContent.getRemoteBlogCategories === "function"
+      ? sharedContent
+        .getRemoteBlogCategories(rootDataset)
+        .find((category) => category.view === "category" || category.name !== (sharedContent.ALL_CATEGORY || "全部"))
+      : null;
+
+    // Keep the query identity (`name`) separate from the display text (`label`).
+    const name = hrefName || datasetName || remoteFeatured?.name || DEFAULT_FEATURED_CATEGORY;
+    const existingLabel = cta?.querySelector?.("[data-featured-label]")?.textContent?.trim()
+      || cta?.getAttribute?.("aria-label")?.trim()
+      || "";
+    const matchedRemoteLabel = remoteFeatured?.name === name ? remoteFeatured.label : "";
+    const label = (datasetTitle && (!datasetName || datasetName === name))
+      ? datasetTitle
+      : (existingLabel || matchedRemoteLabel || name);
+
+    return { name, label };
   }
 
   function initIndexPage() {
@@ -36,7 +46,7 @@
     if (!searchForm || !searchInput || !ctaHome || !ctaStart || !ctaWiki) {
       return null;
     }
-    const featuredCategory = resolveFeaturedCategoryName(sharedContent, ctaStart);
+    const { name: featuredCategory, label: featuredLabel } = resolveFeaturedCategory(sharedContent, ctaStart);
 
     function navigateTo(url) {
       if (window.SPARouter?.navigate) {
@@ -71,7 +81,7 @@
 
     ctaHome.href = "/blog.html";
     ctaStart.href = `/blog.html?category=${encodeURIComponent(featuredCategory)}${["全部", "收藏"].includes(featuredCategory) ? "&view=category" : ""}`;
-    syncButtonLabel(ctaStart, featuredCategory);
+    syncButtonLabel(ctaStart, featuredLabel);
     ctaWiki.href =
       typeof siteUtils.buildBookmarkListingUrl === "function"
         ? siteUtils.buildBookmarkListingUrl()

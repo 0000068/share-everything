@@ -68,9 +68,20 @@ function checkOriginPolicy() {
   assert.equal(resolve({ VERCEL_ENV: "preview" }), "https://fork-2.example.invalid");
   assert.equal(resolve({ SITE_URL: "https://custom.example.invalid" }), "https://custom.example.invalid");
   assert.equal(notionConfig.resolveSiteOrigin({ ...config, siteUrl: "https://explicit.example" }, vercelFork), "https://explicit.example");
+  for (const [host, expected] of [
+    ["blog.中国", "https://blog.xn--fiqs8s"],
+    ["blog.xn--fiqs8s", "https://blog.xn--fiqs8s"],
+    ["BLOG.XN--FIQS8S", "https://blog.xn--fiqs8s"],
+    ["xn--fiqs8s.example", "https://xn--fiqs8s.example"],
+    [`a.${"b".repeat(63)}.com`, `https://a.${"b".repeat(63)}.com`],
+  ]) assert.equal(resolve({ VERCEL_PROJECT_PRODUCTION_URL: host }), expected, `valid production host: ${host}`);
   for (const env of [
     { VERCEL: "" }, { VERCEL_GIT_REPO_OWNER: "AUTHOR" }, { VERCEL_GIT_REPO_OWNER: "" }, { VERCEL_GIT_REPO_SLUG: "" },
-    ...["", "https://bad.example", "host.invalid/path", "a@b.invalid", "host:80", "bad.example?x"].map(host => ({ VERCEL_PROJECT_PRODUCTION_URL: host })),
+    ...[
+      "", "https://bad.example", "host.invalid/path", "a@b.invalid", "host:80", "bad.example?x",
+      "*.example.com", "example.com.", ".example.com", "a..b.com", "localhost", "127.0.0.1", "blog.123",
+      "blog.xn--", "blog.xn--invalid---", "blog.xn--a", `a.${"b".repeat(64)}.com`, `blog.xn--${"a".repeat(60)}`,
+    ].map(host => ({ VERCEL_PROJECT_PRODUCTION_URL: host })),
   ]) assert.equal(resolve(env), template.siteUrl);
 }
 

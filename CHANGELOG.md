@@ -2,6 +2,13 @@
 
 All notable changes to this project are tracked here.
 
+## 8.24.0 - 2026-12-25
+
+- Add a bounded, cancellable FIFO wait queue (`IMAGE_PROXY_MAX_QUEUED_REQUESTS`, default 16; 0 disables queueing) to `/api/image` so bursts above 8 concurrent image requests queue within the shared request deadline instead of immediately failing with 503.
+- Separate configured category query names from display labels across the home featured shortcut, listing heading, page title, meta description, and OpenGraph metadata, including delayed remote `displayNames` updates and custom categories named `全部` or `收藏`.
+- Handle same-listing history Back/Forward and in-page listing navigations within the SPA router transaction without re-fetching `/blog.html` or rebuilding `#spa-content`, preserving mobile scroll and filter-strip restoration, offline retry, and stale-request cancellation.
+- Validate internationalized (IDN/Punycode) Vercel production domains through IDNA normalization, replace `URL.parse` in browser-shared content rendering for older Safari/Chrome compatibility, add configurable per-client rate limits to `/api/rss` and `/api/sitemap`, update README documentation, and archive the v8.5/v8.6 performance audit under `docs/`.
+
 ## 8.23.0 - 2026-12-25
 
 - Prevent delayed searches, pagination corrections and article recovery from rewriting the destination during Back or Forward navigation. Keep the existing layouts, transitions and mobile scroll restoration.

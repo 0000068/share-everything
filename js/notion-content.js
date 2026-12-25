@@ -1400,6 +1400,15 @@
     return `<nav class="post-table-of-contents" aria-label="Table of contents"><p class="post-block-label">Table of contents</p><ol class="post-table-of-contents-list">${itemsHtml}</ol></nav>${childrenHtml}`;
   }
 
+  function tryReadUrlOrigin(candidate) {
+    if (typeof candidate !== "string" || !candidate.trim()) return "";
+    try {
+      return new URL(candidate).origin;
+    } catch {
+      return "";
+    }
+  }
+
   function createBlockRenderers() {
     const renderers = {
       container: (block, { childrenHtml }) => childrenHtml,
@@ -1414,7 +1423,7 @@
       image: (block, { baseOrigin, childrenHtml, options }) => {
         const safeImageUrl = resolveProxiedDisplayImageUrl(block.url, baseOrigin, {
           // Absolute images hosted by the site need no detour through its own proxy.
-          signature: options.siteOrigin && URL.parse(block.url)?.origin === options.siteOrigin
+          signature: options.siteOrigin && tryReadUrlOrigin(block.url) === options.siteOrigin
             ? "" : block.imageProxySignature,
         });
         if (!safeImageUrl) return childrenHtml;

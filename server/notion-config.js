@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { domainToASCII, domainToUnicode } = require("node:url");
 
 const SAFE_FALLBACK_SITE_ORIGIN = "https://example.com";
 const DEFAULT_SITE_NAME = "Share Everything";
@@ -80,6 +81,24 @@ function getSiteName(config = readSiteConfig()) {
   return normalizeSiteName(config?.siteName);
 }
 
+function normalizeProductionHost(rawHost) {
+  const host = typeof rawHost === "string" ? rawHost.trim() : "";
+  // Vercel supplies a bare host, not a URL, port, path, userinfo or wildcard.
+  if (!host || /[\s/:?#\\@[\]*%]/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) {
+    return "";
+  }
+  const ascii = domainToASCII(host);
+  if (!ascii || ascii.length > 253) return "";
+  const labels = ascii.split(".");
+  if (labels.length < 2) return "";
+  const labelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (!labels.every((label) => label.length <= 63 && labelPattern.test(label))) return "";
+  const tld = labels[labels.length - 1];
+  const isAsciiTld = /^[a-z]{2,63}$/.test(tld);
+  const isIdnaTld = /^xn--[a-z0-9-]{1,59}$/.test(tld) && domainToUnicode(tld) !== tld;
+  return isAsciiTld || isIdnaTld ? ascii : "";
+}
+
 // Only an unmodified template URL in a different, identifiable Git project
 // may inherit Vercel's stable production domain. Request headers and preview
 // deployment aliases are never canonical origins.
@@ -90,10 +109,9 @@ function getTemplateProjectHost(config, env, warn) {
   const owner = env.VERCEL_GIT_REPO_OWNER?.trim();
   const slug = env.VERCEL_GIT_REPO_SLUG?.trim();
   if (`${owner}/${slug}`.toLowerCase() === source.repository.toLowerCase()) return "";
-  const host = env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || "";
-  // Vercel supplies a host, not a URL, port, path, userinfo or wildcard.
-  if (owner && slug && host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host)) {
-    return host.toLowerCase();
+  const host = normalizeProductionHost(env.VERCEL_PROJECT_PRODUCTION_URL);
+  if (owner && slug && host) {
+    return host;
   }
   if (warn) console.warn("Cannot verify the Vercel Git project and production domain. Set SITE_URL if this is a template copy.");
   return "";

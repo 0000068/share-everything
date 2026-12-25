@@ -418,6 +418,7 @@ export async function runApiContractChecks(context) {
       if (specifier === "../server/public-content") return busyPublicContent;
       if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
       if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return requestGuardHelpers;
       if (specifier === "../server/public-xml") return loadCommonJsModule("server/public-xml.js");
       throw new Error(`Unexpected api/sitemap.js dependency in busy test: ${specifier}`);
     },
@@ -482,6 +483,45 @@ export async function runApiContractChecks(context) {
   await busySitemapHandler({ method: "GET", url: "/sitemap.xml?cb=1", query: { cb: "1" } }, noisySitemapRes);
   assert.equal(noisySitemapRes.statusCode, 400, "sitemap.xml must reject unexpected query parameters to protect CDN cache keys");
   assert.equal(noisySitemapRes.getHeader("cache-control"), "no-store");
+
+  let sitemapReads = 0;
+  const sitemapLimitEnv = { process: { ...process, env: { ...process.env, SITEMAP_RATE_LIMIT_PER_MINUTE: "1" } } };
+  const limitedSitemapHandler = loadCommonJsModule("api/sitemap.js", [], {
+    ...sitemapLimitEnv,
+    require(specifier) {
+      if (specifier === "../server/notion-server") {
+        return {
+          buildPostUrl: (id) => `https://example.com/posts/${id}`,
+          getSiteOrigin: () => "https://example.com",
+          async queryPublicPages() {
+            sitemapReads += 1;
+            return [];
+          },
+        };
+      }
+      if (specifier === "../server/public-content") return publicContentHelpers;
+      if (specifier === "../server/canonical-query") return canonicalQueryHelpers;
+      if (specifier === "../server/request-lifecycle") return requestLifecycleHelpers;
+      if (specifier === "../server/request-guard") return loadCommonJsModule("server/request-guard.js", [], sitemapLimitEnv);
+      if (specifier === "../server/public-xml") return loadCommonJsModule("server/public-xml.js");
+      throw new Error(`Unexpected api/sitemap.js dependency in rate-limit test: ${specifier}`);
+    },
+  });
+  for (const [ip, status] of [[21, 200], [21, 429], [22, 200]]) {
+    const res = createApiResponseRecorder();
+    await limitedSitemapHandler({
+      method: "GET",
+      url: "/sitemap.xml",
+      query: {},
+      socket: { remoteAddress: `203.0.113.${ip}` },
+    }, res);
+    assert.equal(res.statusCode, status, `sitemap rate limit status for client ${ip}`);
+    if (status === 429) {
+      assert.equal(res.getHeader("cache-control"), "no-store");
+      assert.ok(Number(res.getHeader("retry-after")) > 0);
+    }
+  }
+  assert.equal(sitemapReads, 2, "rate-limited sitemap requests must not reach Notion");
 
   const postDataLimitEnv = { process: { ...process, env: { ...process.env, POST_DATA_RATE_LIMIT_PER_MINUTE: "1" } } };
   const rateLimitedPostDataHandler = loadCommonJsModule("api/post-data.js", [], {
