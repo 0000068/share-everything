@@ -975,6 +975,31 @@ assert.equal(
   false,
   "SiteUtils should not treat hashes that merely share the bookmark prefix as bookmark routes",
 );
+const parsedBookmarkCategoryHash = siteUtilsHarness.window.SiteUtils.parseBookmarkListingHash(
+  "#bookmarks?category=%E5%B7%A5%E5%85%B7&search=Alpha&page=2",
+);
+assert.equal(parsedBookmarkCategoryHash.active, true);
+assert.equal(parsedBookmarkCategoryHash.category, "工具", "SiteUtils should recover bookmark category filters from hash routes");
+assert.equal(parsedBookmarkCategoryHash.categoryView, "");
+assert.equal(
+  parsedBookmarkCategoryHash.normalizedHash,
+  "#bookmarks?category=%E5%B7%A5%E5%85%B7&search=Alpha&page=2",
+  "SiteUtils should preserve category filters in canonical bookmark hash routes",
+);
+const parsedDefaultBookmarkCategoryHash = siteUtilsHarness.window.SiteUtils.parseBookmarkListingHash(
+  "#bookmarks?category=%E5%85%A8%E9%83%A8",
+);
+assert.equal(parsedDefaultBookmarkCategoryHash.category, "", "SiteUtils should strip the default All category from bookmark hashes");
+assert.equal(parsedDefaultBookmarkCategoryHash.normalizedHash, "#bookmarks");
+const parsedLiteralAllBookmarkCategoryHash = siteUtilsHarness.window.SiteUtils.parseBookmarkListingHash(
+  "#bookmarks?category=%E5%85%A8%E9%83%A8&view=category",
+);
+assert.equal(parsedLiteralAllBookmarkCategoryHash.category, "全部", "SiteUtils should retain literal All categories inside bookmarks when view=category is set");
+assert.equal(parsedLiteralAllBookmarkCategoryHash.categoryView, "category");
+assert.equal(
+  parsedLiteralAllBookmarkCategoryHash.normalizedHash,
+  "#bookmarks?category=%E5%85%A8%E9%83%A8&view=category",
+);
 assert.equal(
   siteUtilsHarness.window.SiteUtils.resolveShareImageUrl(
     "https://assets.example.com/image.png?X-Amz-Algorithm=test",
@@ -1889,10 +1914,16 @@ function normalizeBookmarkPageNumberMock(value, fallback = 1) {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : normalizedFallback;
 }
 
-function buildBookmarkListingUrlMock({ search = "", page = 1, pathname = "/blog.html" } = {}) {
+function buildBookmarkListingUrlMock({ category = "", categoryView = "", search = "", page = 1, pathname = "/blog.html" } = {}) {
   const params = new URLSearchParams();
+  const normalizedCategory = typeof category === "string" ? category.trim() : "";
+  const normalizedCategoryView = categoryView === "category" ? "category" : "";
   const normalizedSearch = typeof search === "string" ? search.trim() : "";
   const normalizedPage = normalizeBookmarkPageNumberMock(page, 1);
+  if (normalizedCategory && (normalizedCategoryView === "category" || normalizedCategory !== "全部")) {
+    params.set("category", normalizedCategory);
+    if (normalizedCategory === "全部") params.set("view", "category");
+  }
   if (normalizedSearch) params.set("search", normalizedSearch);
   if (normalizedPage > 1) params.set("page", String(normalizedPage));
   const query = params.toString();
@@ -1906,13 +1937,18 @@ function isBookmarkListingHashMock(rawHash) {
 function parseBookmarkListingHashMock(hash = "") {
   const rawHash = typeof hash === "string" ? hash.trim() : "";
   if (!isBookmarkListingHashMock(rawHash)) {
-    return { active: false, search: "", page: 1, normalizedHash: "" };
+    return { active: false, category: "", categoryView: "", search: "", page: 1, normalizedHash: "" };
   }
   const params = new URLSearchParams(rawHash.slice(BOOKMARK_HASH_PREFIX_MOCK.length).replace(/^\?/, ""));
+  const rawCategory = (params.get("category") || "").trim();
+  const rawCategoryView = params.get("view") === "category" ? "category" : "";
+  const hasCategory = Boolean(rawCategory) && (rawCategoryView === "category" || rawCategory !== "全部");
+  const category = hasCategory ? rawCategory : "";
+  const categoryView = hasCategory && rawCategory === "全部" ? "category" : "";
   const search = (params.get("search") || "").trim();
   const page = normalizeBookmarkPageNumberMock(params.get("page"), 1);
-  const normalizedHash = buildBookmarkListingUrlMock({ pathname: "", search, page });
-  return { active: true, search, page, normalizedHash };
+  const normalizedHash = buildBookmarkListingUrlMock({ pathname: "", category, categoryView, search, page });
+  return { active: true, category, categoryView, search, page, normalizedHash };
 
 }
 const registeredPages = new Map();

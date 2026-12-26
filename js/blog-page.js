@@ -26,17 +26,34 @@
 
   const LISTING_CONTENT = createListingContentFacade();
   const ALL_CATEGORY = Symbol("all");
-  const BOOKMARK_CATEGORY = Symbol("bookmarks");
+  const VIEW_OVERVIEW = "overview";
+  const VIEW_BOOKMARKS = "bookmarks";
 
-  function categoryKey(name, view) {
+  function filterCategoryKey(name, view) {
     if (view === "category" && name) return name;
-    if (view === "bookmarks" || name === LISTING_CONTENT.BOOKMARK_CATEGORY) return BOOKMARK_CATEGORY;
     if (view === "all" || !name || name === LISTING_CONTENT.ALL_CATEGORY) return ALL_CATEGORY;
     return name;
   }
 
-  function readCategory(params) {
-    return categoryKey(normalizeListingCategory(params.get("category")), params.get("view"));
+  function isSameFilterCategory(left, right) {
+    if (left === right) return true;
+    if (typeof left !== "string" || typeof right !== "string") return false;
+    return LISTING_CONTENT.normalizeSearchText(left) === LISTING_CONTENT.normalizeSearchText(right);
+  }
+
+  function readListingQueryState(params) {
+    const rawView = params.get("view");
+    const rawName = normalizeListingCategory(params.get("category"));
+    if (rawView === "bookmarks") {
+      const category = rawName && rawName !== LISTING_CONTENT.ALL_CATEGORY && rawName !== LISTING_CONTENT.BOOKMARK_CATEGORY
+        ? rawName
+        : ALL_CATEGORY;
+      return { view: VIEW_BOOKMARKS, category };
+    }
+    if (rawView !== "category" && rawName === LISTING_CONTENT.BOOKMARK_CATEGORY) {
+      return { view: VIEW_BOOKMARKS, category: ALL_CATEGORY };
+    }
+    return { view: VIEW_OVERVIEW, category: filterCategoryKey(rawName, rawView) };
   }
   const PRIORITY_COVER_IMAGE_COUNT = 1;
   const EAGER_COVER_IMAGE_COUNT = 3;
@@ -59,8 +76,18 @@
   const normalizeListingSearch = (value) => window.SiteUtils.normalizeListingQuery(value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
   const normalizeListingPage = window.SiteUtils.normalizePageNumber;
 
-  function buildBookmarkPageData({ bookmarkManager, search, page, pageSize }) {
-    let bookmarks = bookmarkManager.getAll();
+  function buildBookmarkPageData({ bookmarkManager, category = ALL_CATEGORY, search, page, pageSize, resolveCategoryName }) {
+    const allBookmarks = bookmarkManager.getAll();
+    let bookmarks = allBookmarks;
+    if (category !== ALL_CATEGORY) {
+      const targetKey = normalizeBookmarkSearchQuery(category);
+      bookmarks = bookmarks.filter((post) => {
+        const resolved = typeof resolveCategoryName === "function"
+          ? resolveCategoryName(post)
+          : normalizeListingCategory(post?.category);
+        return Boolean(resolved) && normalizeBookmarkSearchQuery(resolved) === targetKey;
+      });
+    }
     if (search) {
       const query = normalizeBookmarkSearchQuery(search);
       bookmarks = bookmarks.filter((post) => buildSharedPostSearchText(post).includes(query));
@@ -71,7 +98,7 @@
     const start = (currentPage - 1) * pageSize;
     const visible = bookmarks.slice(start, start + pageSize);
     const results = bookmarkManager.getDisplayEntries?.(visible) || visible;
-    return { results, total, totalPages, currentPage };
+    return { results, total, totalPages, currentPage, allBookmarks };
   }
 
   function initBlogPage({ restoration, resumeListing, listingError } = {}) {
@@ -100,7 +127,7 @@
     }
 
     const hasRemoteSource = Boolean(notionApi);
-    const defaultCategory = hasRemoteSource ? ALL_CATEGORY : BOOKMARK_CATEGORY;
+    const defaultView = hasRemoteSource ? VIEW_OVERVIEW : VIEW_BOOKMARKS;
 
     const filtersEl = document.getElementById("blogFilters");
     const searchInput = document.getElementById("blogSearch");
@@ -119,7 +146,8 @@
       return null;
     }
 
-    let currentCategory = defaultCategory;
+    let currentView = defaultView;
+    let currentCategory = ALL_CATEGORY;
     let currentSearch = "";
     let currentPage = 1;
     let renderToken = 0;
@@ -143,7 +171,6 @@
     let didNormalizeRoute = false;
     const preloadedCoverLinks = new Set();
     let categories = hasRemoteSource ? notionApi.getCategories() : BOOKMARK_ONLY_CATEGORIES;
-    let validCategories = new Set([...categories.map(cat => categoryKey(cat.name, cat.view)), BOOKMARK_CATEGORY]);
 
     const params = new URLSearchParams(window.location.search);
     const rawCategory = params.get("category");
@@ -152,8 +179,14 @@
     const bookmarkHashState = parseBookmarkListingHash(window.location.hash);
 
     if (rawCategory !== null || params.has("view")) {
-      currentCategory = readCategory(params) || defaultCategory;
-      if (currentCategory !== rawCategory || currentCategory === defaultCategory) {
+      const parsedQuery = readListingQueryState(params);
+      currentView = parsedQuery.view;
+      currentCategory = parsedQuery.category;
+      if (
+        currentView === VIEW_BOOKMARKS
+        || currentCategory === ALL_CATEGORY
+        || currentCategory !== rawCategory
+      ) {
         didNormalizeRoute = true;
       }
     }
@@ -170,7 +203,11 @@
       }
     }
     if (bookmarkHashState.active) {
-      currentCategory = BOOKMARK_CATEGORY;
+      currentView = VIEW_BOOKMARKS;
+      currentCategory = filterCategoryKey(
+        normalizeListingCategory(bookmarkHashState.category || ""),
+        bookmarkHashState.categoryView || "",
+      );
       currentSearch = normalizeListingSearch(bookmarkHashState.search);
       currentPage = normalizeListingPage(bookmarkHashState.page, 1);
       if (
@@ -179,15 +216,16 @@
       ) {
         didNormalizeRoute = true;
       }
-    } else if (currentCategory === BOOKMARK_CATEGORY) {
+    } else if (currentView === VIEW_BOOKMARKS) {
       didNormalizeRoute = true;
     }
-    if (!hasRemoteSource && !validCategories.has(currentCategory)) {
-      currentCategory = defaultCategory;
+    if (!hasRemoteSource && currentView !== VIEW_BOOKMARKS) {
+      currentView = VIEW_BOOKMARKS;
+      currentCategory = ALL_CATEGORY;
       didNormalizeRoute = true;
     }
 
-    if (!hasRemoteSource && currentCategory !== BOOKMARK_CATEGORY) {
+    if (!hasRemoteSource && currentView !== VIEW_BOOKMARKS) {
       console.error("NotionAPI is unavailable on blog page.");
       if (didNormalizeRoute) {
         syncListingUrl();
@@ -285,7 +323,7 @@
     }
 
     const isPublicPageOutOfRangeError = (error) => error?.code === "public_page_out_of_range";
-    const isBookmarkView = () => currentCategory === BOOKMARK_CATEGORY;
+    const isBookmarkView = () => currentView === VIEW_BOOKMARKS;
 
     function getListingEntry() {
       if (window.location.pathname !== listingPath) return null;
@@ -308,10 +346,22 @@
     function readListingStateFromUrl(url, allowFragment = false) {
       const targetUrl = new URL(url, window.location.href);
       const bookmarkState = parseBookmarkListingHash(targetUrl.hash);
-      if (bookmarkState.active) return { category: BOOKMARK_CATEGORY, search: bookmarkState.search, page: bookmarkState.page };
+      if (bookmarkState.active) {
+        return {
+          view: VIEW_BOOKMARKS,
+          category: filterCategoryKey(
+            normalizeListingCategory(bookmarkState.category || ""),
+            bookmarkState.categoryView || "",
+          ),
+          search: normalizeListingSearch(bookmarkState.search),
+          page: normalizeListingPage(bookmarkState.page, 1),
+        };
+      }
       if (targetUrl.hash && !allowFragment) return null;
+      const { view, category } = readListingQueryState(targetUrl.searchParams);
       return {
-        category: readCategory(targetUrl.searchParams),
+        view,
+        category,
         search: normalizeListingSearch(targetUrl.searchParams.get("search") || ""),
         page: normalizeListingPage(targetUrl.searchParams.get("page"), 1),
       };
@@ -322,15 +372,21 @@
       searchDebounce = null;
     }
 
-    function applyListingState({ category, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH, restore = null) {
+    function applyListingState({ view = VIEW_OVERVIEW, category = ALL_CATEGORY, search = "", page = 1 } = {}, historyMode = HISTORY_MODE_PUSH, restore = null) {
       clearPendingSearch();
       clearBookmarkRemovalTimer();
-      const rawCategory = category === ALL_CATEGORY || category === BOOKMARK_CATEGORY ? category : normalizeListingCategory(category) || defaultCategory;
-      const nextCategory = hasRemoteSource || validCategories.has(rawCategory) ? rawCategory : defaultCategory;
+      const nextView = hasRemoteSource
+        ? (view === VIEW_BOOKMARKS ? VIEW_BOOKMARKS : VIEW_OVERVIEW)
+        : VIEW_BOOKMARKS;
+      const nextCategory = category === ALL_CATEGORY ? ALL_CATEGORY : normalizeListingCategory(category) || ALL_CATEGORY;
       const nextSearch = normalizeListingSearch(search);
       const nextPage = normalizeListingPage(page, 1);
-      const didChange = currentCategory !== nextCategory || currentSearch !== nextSearch || currentPage !== nextPage;
+      const didChange = currentView !== nextView
+        || currentCategory !== nextCategory
+        || currentSearch !== nextSearch
+        || currentPage !== nextPage;
 
+      currentView = nextView;
       currentCategory = nextCategory;
       currentSearch = nextSearch;
       currentPage = nextPage;
@@ -571,29 +627,139 @@
       });
     }
 
-    function getCategoryDisplayLabel(category) {
-      if (category === BOOKMARK_CATEGORY) return LISTING_CONTENT.BOOKMARK_CATEGORY;
+    function buildRemoteCategoryLookup() {
+      const byName = new Map();
+      const byLabel = new Map();
+      for (const cat of categories) {
+        if (!cat || cat.view === "all" || cat.view === "bookmarks") continue;
+        const nameKey = LISTING_CONTENT.normalizeSearchText(cat.name);
+        if (nameKey && !byName.has(nameKey)) byName.set(nameKey, cat);
+        const labelKey = LISTING_CONTENT.normalizeSearchText(cat.label);
+        if (labelKey && !byLabel.has(labelKey)) byLabel.set(labelKey, cat);
+      }
+      return { byName, byLabel };
+    }
+
+    function resolveBookmarkCategoryName(post, remoteLookup = buildRemoteCategoryLookup()) {
+      const rawName = normalizeListingCategory(post?.category);
+      if (!rawName) return "";
+      const nameKey = LISTING_CONTENT.normalizeSearchText(rawName);
+      if (remoteLookup.byName.has(nameKey)) {
+        return remoteLookup.byName.get(nameKey).name;
+      }
+      if (!normalizeListingCategory(post?.categoryLabel) && remoteLookup.byLabel.has(nameKey)) {
+        return remoteLookup.byLabel.get(nameKey).name;
+      }
+      return rawName;
+    }
+
+    function getBookmarkFilterCategories(bookmarks) {
+      const allItem = categories.find((cat) => cat.view === "all") || {
+        view: "all",
+        name: LISTING_CONTENT.ALL_CATEGORY,
+        label: LISTING_CONTENT.ALL_CATEGORY,
+        emoji: "\u{1f4cb}",
+        color: "cyan",
+      };
+      const remoteLookup = buildRemoteCategoryLookup();
+      const presentByKey = new Map();
+      const sourceBookmarks = Array.isArray(bookmarks) ? bookmarks : bookmarkManager.getAll();
+
+      for (const post of sourceBookmarks) {
+        const canonicalName = resolveBookmarkCategoryName(post, remoteLookup);
+        if (!canonicalName) continue;
+        const key = LISTING_CONTENT.normalizeSearchText(canonicalName);
+        if (!key || presentByKey.has(key)) continue;
+        const remote = remoteLookup.byName.get(key);
+        presentByKey.set(
+          key,
+          remote
+            ? { ...remote, view: "category" }
+            : {
+                view: "category",
+                name: canonicalName,
+                label: normalizeListingCategory(post?.categoryLabel) || canonicalName,
+                emoji: "",
+                color: "",
+              },
+        );
+      }
+
+      if (currentCategory !== ALL_CATEGORY) {
+        const activeKey = LISTING_CONTENT.normalizeSearchText(currentCategory);
+        if (activeKey && !presentByKey.has(activeKey)) {
+          const remote = remoteLookup.byName.get(activeKey);
+          presentByKey.set(
+            activeKey,
+            remote
+              ? { ...remote, view: "category" }
+              : {
+                  view: "category",
+                  name: currentCategory,
+                  label: currentCategory,
+                  emoji: "",
+                  color: "",
+                },
+          );
+        }
+      }
+
+      const ordered = [allItem];
+      const addedKeys = new Set();
+      for (const cat of categories) {
+        if (!cat || cat.view === "all" || cat.view === "bookmarks") continue;
+        const key = LISTING_CONTENT.normalizeSearchText(cat.name);
+        if (!key || addedKeys.has(key) || !presentByKey.has(key)) continue;
+        ordered.push(presentByKey.get(key));
+        addedKeys.add(key);
+      }
+      for (const [key, item] of presentByKey.entries()) {
+        if (addedKeys.has(key)) continue;
+        ordered.push(item);
+        addedKeys.add(key);
+      }
+      return ordered;
+    }
+
+    function getCategoryDisplayLabel(category, bookmarks = null) {
       if (category === ALL_CATEGORY) return "总览";
       const normalizedTarget = LISTING_CONTENT.normalizeSearchText(category);
-      const matched = categories.find((cat) => categoryKey(cat.name, cat.view) === category)
+      const matched = categories.find((cat) => filterCategoryKey(cat.name, cat.view) === category)
         || categories.find((cat) => (
           cat.view !== "all"
           && cat.view !== "bookmarks"
           && LISTING_CONTENT.normalizeSearchText(cat.name) === normalizedTarget
         ));
-      return matched?.label || category;
+      if (matched?.label) return matched.label;
+      if (Array.isArray(bookmarks)) {
+        const matchedBookmark = bookmarks.find((post) => (
+          post?.categoryLabel
+          && LISTING_CONTENT.normalizeSearchText(post.category) === normalizedTarget
+        ));
+        if (matchedBookmark?.categoryLabel) return matchedBookmark.categoryLabel;
+      }
+      return category;
     }
 
-    function updatePageUI() {
+    function updatePageUI(bookmarks = null) {
       if (!ownsListingEntry()) return;
-      const displayCategory = getCategoryDisplayLabel(currentCategory);
-      const titleEl = document.querySelector(".page-title");
-      if (titleEl) titleEl.textContent = displayCategory;
-
       const isLocalBookmarkView = isBookmarkView();
-      const title = window.NotionContentShared.formatSiteTitle(document.documentElement?.dataset?.blogTitle || "{title} — {siteName}", { title: displayCategory, siteName });
+      const displayCategory = isLocalBookmarkView && currentCategory === ALL_CATEGORY
+        ? LISTING_CONTENT.BOOKMARK_CATEGORY
+        : getCategoryDisplayLabel(currentCategory, bookmarks);
+      const titleEl = document.querySelector(".page-title");
+      if (titleEl) titleEl.textContent = isLocalBookmarkView ? LISTING_CONTENT.BOOKMARK_CATEGORY : displayCategory;
+
+      const pageTitleText = isLocalBookmarkView
+        ? (currentCategory === ALL_CATEGORY
+            ? LISTING_CONTENT.BOOKMARK_CATEGORY
+            : `${LISTING_CONTENT.BOOKMARK_CATEGORY} · ${displayCategory}`)
+        : displayCategory;
+      const title = window.NotionContentShared.formatSiteTitle(document.documentElement?.dataset?.blogTitle || "{title} — {siteName}", { title: pageTitleText, siteName });
       const description = isLocalBookmarkView
-        ? "浏览当前浏览器中保存的本地收藏文章。"
+        ? (currentCategory === ALL_CATEGORY
+            ? "浏览当前浏览器中保存的本地收藏文章。"
+            : `浏览当前浏览器中「${displayCategory}」分类下的本地收藏文章。`)
         : currentSearch
           ? `搜索“${currentSearch}”的相关文章`
           : currentCategory === ALL_CATEGORY
@@ -635,7 +801,7 @@
       const seen = new Set();
       const normalized = nextCategories.map(normalizeCategoryNavItem).filter((cat) => {
         if (!cat) return false;
-        const key = categoryKey(cat.name.toLowerCase(), cat.view);
+        const key = `${cat.view === "all" ? "all" : "category"}:${cat.name.toLowerCase()}`;
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -647,21 +813,23 @@
       ) return false;
 
       categories = normalized;
-      validCategories = new Set([...categories.map(cat => categoryKey(cat.name, cat.view)), BOOKMARK_CATEGORY]);
       return true;
     }
 
-    function renderFilters(restore = null) {
+    function renderFilters(restore = null, bookmarks = null) {
+      const visibleCategories = isBookmarkView()
+        ? getBookmarkFilterCategories(bookmarks)
+        : categories;
       const buttons = Array.from(filtersEl.children);
-      const reusable = buttons.length === categories.length && buttons.every((button, i) =>
-        button.dataset.category === categories[i].name && button.dataset.view === (categories[i].view || ""));
+      const reusable = buttons.length === visibleCategories.length && buttons.every((button, i) =>
+        button.dataset.category === visibleCategories[i].name && button.dataset.view === (visibleCategories[i].view || ""));
       const focusedCategory = document.activeElement?.dataset?.category && filtersEl.contains(document.activeElement)
-        ? categoryKey(document.activeElement?.dataset?.category, document.activeElement?.dataset?.view) : null;
+        ? filterCategoryKey(document.activeElement?.dataset?.category, document.activeElement?.dataset?.view) : null;
       let selectedButton;
       if (!reusable) filtersEl.replaceChildren();
-      categories.forEach((category, index) => {
-        const key = categoryKey(category.name, category.view);
-        const active = key === currentCategory;
+      visibleCategories.forEach((category, index) => {
+        const key = filterCategoryKey(category.name, category.view);
+        const active = isSameFilterCategory(key, currentCategory);
         const button = reusable ? buttons[index] : document.createElement("button");
         const presentation = LISTING_CONTENT.getCategoryPresentation
           ? LISTING_CONTENT.getCategoryPresentation(category.name, {
@@ -676,6 +844,8 @@
         button.dataset.view = category.view || "";
         if (presentation?.tone) {
           button.dataset.categoryTone = presentation.tone;
+        } else {
+          delete button.dataset.categoryTone;
         }
         button.setAttribute("aria-pressed", String(active));
         if (active) selectedButton = button;
@@ -697,7 +867,7 @@
         }
         if (!reusable) {
           filtersEl.appendChild(button);
-          if (key === focusedCategory) button.focus();
+          if (focusedCategory !== null && isSameFilterCategory(key, focusedCategory)) button.focus();
         }
       });
 
@@ -711,7 +881,13 @@
 
     function buildListingUrl() {
       if (isBookmarkView()) {
-        return buildBookmarkListingUrl({ pathname: listingPath, search: currentSearch, page: currentPage });
+        return buildBookmarkListingUrl({
+          pathname: listingPath,
+          category: currentCategory === ALL_CATEGORY ? "" : currentCategory,
+          categoryView: currentCategory === LISTING_CONTENT.ALL_CATEGORY ? "category" : "",
+          search: currentSearch,
+          page: currentPage,
+        });
       }
       const nextParams = new URLSearchParams();
       if (currentCategory !== ALL_CATEGORY) {
@@ -916,7 +1092,15 @@
         return notionApi.queryPosts({ category: currentCategory === ALL_CATEGORY ? LISTING_CONTENT.ALL_CATEGORY : currentCategory,
           ...(currentCategory === LISTING_CONTENT.ALL_CATEGORY ? { categoryView: "category" } : {}), search: currentSearch, page: currentPage }, { signal });
       }
-      return buildBookmarkPageData({ bookmarkManager, search: currentSearch, page: currentPage, pageSize });
+      const remoteLookup = buildRemoteCategoryLookup();
+      return buildBookmarkPageData({
+        bookmarkManager,
+        category: currentCategory,
+        search: currentSearch,
+        page: currentPage,
+        pageSize,
+        resolveCategoryName: (post) => resolveBookmarkCategoryName(post, remoteLookup),
+      });
     }
 
     async function renderPosts({ didRetryOutOfRange = false, restore = null, resume = false, initialError } = {}) {
@@ -937,7 +1121,11 @@
         const data = await loadCurrentPageData(renderController.signal);
 
         if (renderController.signal.aborted || currentToken !== renderToken || !ownsListingEntry()) return;
-        if (isBookmarkView()) scheduleBookmarkMetadataHydration({ posts: data.results });
+        if (isBookmarkView()) {
+          scheduleBookmarkMetadataHydration({ posts: data.results });
+          renderFilters(restore, data.allBookmarks);
+          updatePageUI(data.allBookmarks);
+        }
         if (updateRemoteCategories(data.categories)) {
           renderFilters(restore);
           updatePageUI();
@@ -945,11 +1133,18 @@
         if (currentPage !== data.currentPage) {
           currentPage = data.currentPage;
           syncListingUrl();
-          updatePageUI();
+          updatePageUI(data.allBookmarks);
         }
 
         if (data.results.length === 0) {
-          showEmptyState();
+          if (isBookmarkView() && currentCategory !== ALL_CATEGORY && !currentSearch) {
+            const label = getCategoryDisplayLabel(currentCategory, data.allBookmarks);
+            showEmptyState({
+              hint: `当前收藏的「${label}」分类下暂无文章，试试其他分类或点击「全部」查看全部收藏`,
+            });
+          } else {
+            showEmptyState();
+          }
           didCompleteInitialRender = true;
           return;
         }
@@ -1024,7 +1219,7 @@
 
       commitPendingSearch();
       clearBookmarkRemovalTimer();
-      currentCategory = categoryKey(normalizeListingCategory(button.dataset.category), button.dataset.view);
+      currentCategory = filterCategoryKey(normalizeListingCategory(button.dataset.category), button.dataset.view);
       currentPage = 1;
       syncListingUrl(HISTORY_MODE_PUSH);
       updatePageUI();
@@ -1164,7 +1359,7 @@
       const button = event.target.closest("[data-empty-action]");
       if (!button || !emptyEl.contains(button)) return;
       if (button.dataset.emptyAction === "overview") {
-        if (!applyListingState({ category: ALL_CATEGORY, search: "", page: 1 }, HISTORY_MODE_PUSH)) {
+        if (!applyListingState({ view: VIEW_OVERVIEW, category: ALL_CATEGORY, search: "", page: 1 }, HISTORY_MODE_PUSH)) {
           window.location.assign?.(new URL(window.location.pathname, window.location.origin).href);
         }
         return;
@@ -1185,13 +1380,13 @@
         activeRenderController = null;
         interruptedRender = true;
       }
-      if (!hasRemoteSource && next.category !== BOOKMARK_CATEGORY) {
+      if (!hasRemoteSource && next.view !== VIEW_BOOKMARKS) {
         syncListingUrl(HISTORY_MODE_REPLACE);
         updatePageUI();
         return true;
       }
       const targetUrl = new URL(url, window.location.href);
-      const preserveAnchor = next.category !== BOOKMARK_CATEGORY && Boolean(targetUrl.hash);
+      const preserveAnchor = next.view !== VIEW_BOOKMARKS && Boolean(targetUrl.hash);
       if (restoration) restoration.waitingFrom = window.scrollY;
       const didApply = applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE, restoration);
       if (!didApply && interruptedRender) {
@@ -1222,11 +1417,11 @@
       if (entry === null) return;
       const restore = window.SPARouter?.getMobileRestoration?.();
       const next = readListingStateFromUrl(window.location.href, true);
-      if (next.category === BOOKMARK_CATEGORY || isBookmarkView()) {
-        if (!hasRemoteSource && next.category !== BOOKMARK_CATEGORY) syncListingUrl();
+      if (next.view === VIEW_BOOKMARKS || isBookmarkView()) {
+        if (!hasRemoteSource && next.view !== VIEW_BOOKMARKS) syncListingUrl();
         else {
           // Normalize mixed query/bookmark URLs, but preserve unrelated anchors.
-          const preserveAnchor = next.category !== BOOKMARK_CATEGORY && window.location.hash;
+          const preserveAnchor = next.view !== VIEW_BOOKMARKS && window.location.hash;
           applyListingState(next, preserveAnchor ? null : HISTORY_MODE_REPLACE, restore);
         }
       }

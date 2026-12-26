@@ -5,6 +5,8 @@
   }
   const BLOG_RETURN_URL_STORAGE_KEY = "spa:last-blog-url";
   const BOOKMARK_HASH_PREFIX = "#bookmarks";
+  const ALL_CATEGORY = sharedConstants.ALL_CATEGORY || "\u5168\u90e8";
+  const PUBLIC_CATEGORY_QUERY_MAX_LENGTH = 128;
   const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 256;
   const NOTION_POST_ID_PATTERN = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i;
   const MOBILE_DEVICE_QUERY = "(max-width: 768px) and (hover: none) and (pointer: coarse)";
@@ -277,15 +279,27 @@
     return typeof value === "string" ? value.trim().slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, "").trimEnd() : "";
   }
 
+  function normalizeBookmarkCategory(value) {
+    return normalizeListingQuery(value, PUBLIC_CATEGORY_QUERY_MAX_LENGTH);
+  }
+
   function normalizeBookmarkSearch(value) {
     return normalizeListingQuery(value, PUBLIC_SEARCH_QUERY_MAX_LENGTH);
   }
 
-  function buildBookmarkListingHash({ search = "", page = 1 } = {}) {
+  function buildBookmarkListingHash({ category = "", categoryView = "", search = "", page = 1 } = {}) {
     const params = new URLSearchParams();
+    const normalizedCategory = normalizeBookmarkCategory(category);
+    const normalizedCategoryView = categoryView === "category" ? "category" : "";
     const normalizedSearch = normalizeBookmarkSearch(search);
     const normalizedPage = normalizePageNumber(page, 1);
 
+    if (normalizedCategory && (normalizedCategoryView === "category" || normalizedCategory !== ALL_CATEGORY)) {
+      params.set("category", normalizedCategory);
+      if (normalizedCategory === ALL_CATEGORY) {
+        params.set("view", "category");
+      }
+    }
     if (normalizedSearch) {
       params.set("search", normalizedSearch);
     }
@@ -297,12 +311,12 @@
     return `${BOOKMARK_HASH_PREFIX}${hashQuery ? `?${hashQuery}` : ""}`;
   }
 
-  function buildBookmarkListingUrl({ search = "", page = 1, pathname = "/blog.html" } = {}) {
+  function buildBookmarkListingUrl({ category = "", categoryView = "", search = "", page = 1, pathname = "/blog.html" } = {}) {
     const resolvedPathname = typeof pathname === "string" && pathname.trim()
       ? pathname.trim()
       : "/blog.html";
 
-    return `${resolvedPathname}${buildBookmarkListingHash({ search, page })}`;
+    return `${resolvedPathname}${buildBookmarkListingHash({ category, categoryView, search, page })}`;
   }
 
   function isBookmarkListingHash(rawHash) {
@@ -314,6 +328,8 @@
     if (!isBookmarkListingHash(rawHash)) {
       return {
         active: false,
+        category: "",
+        categoryView: "",
         search: "",
         page: 1,
         normalizedHash: "",
@@ -322,14 +338,21 @@
 
     const rawQuery = rawHash.slice(BOOKMARK_HASH_PREFIX.length).replace(/^\?/, "");
     const params = new URLSearchParams(rawQuery);
+    const rawCategory = normalizeBookmarkCategory(params.get("category") || "");
+    const rawCategoryView = params.get("view") === "category" ? "category" : "";
+    const hasCategory = Boolean(rawCategory) && (rawCategoryView === "category" || rawCategory !== ALL_CATEGORY);
+    const category = hasCategory ? rawCategory : "";
+    const categoryView = hasCategory && rawCategory === ALL_CATEGORY ? "category" : "";
     const search = normalizeBookmarkSearch(params.get("search") || "");
     const page = normalizePageNumber(params.get("page"), 1);
 
     return {
       active: true,
+      category,
+      categoryView,
       search,
       page,
-      normalizedHash: buildBookmarkListingHash({ search, page }),
+      normalizedHash: buildBookmarkListingHash({ category, categoryView, search, page }),
     };
   }
 

@@ -1,3 +1,28 @@
+# v8.28.2 发布记录
+
+2026-12-26。基准为 `v8.28.1`（`6d3cf4f`），本地回滚标签为 `backup/pre-v8.28.2`。单一版本提交，无新增依赖或必填环境变量。
+
+## 功能与修复
+
+- 修复桌面端与手机端共同存在的「收藏内点击分类会跳回总览分类」逻辑缺陷：在 [js/blog-page.js](js/blog-page.js) 中将「当前视图（总览 / 收藏）」与「分类筛选」拆分为独立状态，并扩展 [js/site-utils.js](js/site-utils.js) 的 `#bookmarks?...` 哈希路由支持 `category`（及同名「全部」分类所需的 `view=category`）与 `search`、`page` 共存。
+- 进入「收藏」后默认高亮「全部」筛选胶囊，并基于当前收藏文章生成分类筛选栏（复用远端分类顺序、别名与图标，从首页直达或离线打开也能看到已收藏文章的对应分类）；在收藏内点击任意分类、搜索、翻页或浏览历史前进/后退，均保持在 `#bookmarks` 视图中本地过滤且不触发远端文章列表请求；取消收藏某分类下最后一篇文章时保留当前选中标签并展示引导提示。
+- 在 [scripts/smoke-check.mjs](scripts/smoke-check.mjs)、[scripts/smoke-check/blog-page.mjs](scripts/smoke-check/blog-page.mjs) 与 [scripts/visual-regression.mjs](scripts/visual-regression.mjs) 中补齐桌面/手机双端收藏分类筛选、搜索、翻页、前进/后退与取消收藏回归测试。
+
+## 本地验收
+
+Windows，Node 24.14.0，npm 11.9.0。请求数包含 HTML，体积统计包含 HTML 和去重后关键资源，不含实际文章正文及图片。
+
+| 页面 | 请求数 / 上限 | gzip 字节 / 上限 |
+|---|---:|---:|
+| `index.html` | 13 / 14 | 43,034 / 45,056 |
+| `blog.html` | 18 / 21 | 78,443 / 83,968 |
+| `post.html` | 18 / 23 | 68,310 / 96,256 |
+
+- 执行 `assets:sync`、`rss:smoke` 与 `verify:release`（并行执行 `check`、`build`、`audit:dependencies` 与严格模式 Chrome `visual:check`）。50 个生产模块无边界违规或循环，32 个静态文件，依赖审计 0 项高危漏洞；资源版本为 `20261226-v828-3118a8a361ad`。
+- 全部 7 张视觉基线未改动且全部通过严格像素比对；真实 Chrome 在 `390×844` 移动与 `1280×720` 桌面双视口均验证收藏内分类筛选与历史回退正常；浅色 SSR 正文对比度实测 `7.37:1`，深色 `6.59:1`。上述本地检查不代表真机 Safari、远端 Actions 或生产部署结果。
+
+---
+
 # v8.28.1 发布记录
 
 2026-12-26。基准为 `v8.28`（`f198575`），本地回滚标签为 `backup/pre-v8.28.1`。单一版本提交，无新增依赖或必填环境变量。

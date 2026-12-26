@@ -1789,6 +1789,70 @@ async function checkListingInteractions(client, origin) {
     sameDom: document.getElementById("blogSearch") === window.__listingSearchNode,
     htmlFetches: window.__sameListingHtmlFetches,
   })`), { sameDom: true, htmlFetches: 0 }, "same-listing Forward must reuse the mounted DOM without fetching blog.html");
+
+  // Verify in-bookmarks category filtering on both mobile and desktop viewports:
+  // clicking a category pill inside #bookmarks must stay in #bookmarks instead of jumping to Overview.
+  await evaluate(client, `(() => {
+    window.BookmarkManager.toggle({
+      id: "123456781234123412341234567890ab",
+      title: "从第一原则改善加载体验",
+      category: "engineering",
+      categoryLabel: "工程实践",
+    });
+    window.BookmarkManager.toggle({
+      id: "223456781234123412341234567890ab",
+      title: "把发布门禁变成可执行的质量标准",
+      category: "quality",
+      categoryLabel: "质量工程",
+    });
+  })()`);
+  for (const viewport of [
+    { width: 390, height: 844, mobile: true },
+    { width: 1280, height: 720, mobile: false },
+  ]) {
+    await configureViewport(client, viewport);
+    await evaluate(client, 'document.querySelector(\'[data-nav="bookmarks"]\').click()');
+    await waitForBrowserState(client, 'location.hash === "#bookmarks" && document.querySelectorAll(".blog-card").length === 2');
+    assert.deepEqual(
+      await evaluate(client, `({
+        heading: document.querySelector(".page-title").textContent,
+        activeNav: document.getElementById("topActions").dataset.activeNav,
+        allPressed: document.querySelector('.filter-btn[data-view="all"]')?.getAttribute("aria-pressed"),
+        categories: [...document.querySelectorAll("#blogFilters .filter-btn")].map((b) => b.dataset.category),
+      })`),
+      { heading: "收藏", activeNav: "bookmarks", allPressed: "true", categories: ["全部", "engineering", "quality"] },
+      `bookmarks view must activate All and list bookmark categories (${viewport.mobile ? "mobile" : "desktop"})`,
+    );
+    await evaluate(client, 'document.querySelector(\'.filter-btn[data-category="quality"]\').click()');
+    await waitForBrowserState(client, 'location.hash === "#bookmarks?category=quality" && document.querySelectorAll(".blog-card").length === 1');
+    assert.deepEqual(
+      await evaluate(client, `({
+        search: location.search,
+        hash: location.hash,
+        heading: document.querySelector(".page-title").textContent,
+        activeNav: document.getElementById("topActions").dataset.activeNav,
+        qualityPressed: document.querySelector('.filter-btn[data-category="quality"]')?.getAttribute("aria-pressed"),
+        cardIds: [...document.querySelectorAll(".blog-card")].map((card) => card.dataset.postId),
+      })`),
+      {
+        search: "",
+        hash: "#bookmarks?category=quality",
+        heading: "收藏",
+        activeNav: "bookmarks",
+        qualityPressed: "true",
+        cardIds: ["223456781234123412341234567890ab"],
+      },
+      `clicking a category inside bookmarks must filter inside bookmarks without jumping to overview (${viewport.mobile ? "mobile" : "desktop"})`,
+    );
+    await evaluate(client, 'document.querySelector(\'.filter-btn[data-view="all"]\').click()');
+    await waitForBrowserState(client, 'location.hash === "#bookmarks" && document.querySelectorAll(".blog-card").length === 2');
+    await evaluate(client, "history.back()");
+    await waitForBrowserState(client, 'location.hash === "#bookmarks?category=quality" && document.querySelectorAll(".blog-card").length === 1');
+  }
+  await evaluate(client, `(() => {
+    window.BookmarkManager.toggle({ id: "123456781234123412341234567890ab" });
+    window.BookmarkManager.toggle({ id: "223456781234123412341234567890ab" });
+  })()`);
   return targetCount;
 }
 

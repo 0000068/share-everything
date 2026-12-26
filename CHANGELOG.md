@@ -2,6 +2,12 @@
 
 All notable changes to this project are tracked here.
 
+## 8.28.2 - 2026-12-26
+
+- Fix a desktop and mobile logic bug where clicking any category filter pill inside Bookmarks (`#bookmarks`) jumped out to Overview's category listing instead of filtering inside Bookmarks.
+- Separate listing view (`overview` vs `bookmarks`) from the active category filter in `js/blog-page.js` and extend `#bookmarks?...` hash routing in `js/site-utils.js` to support `category` (and `view=category` for literal `全部` categories) alongside `search` and `page`.
+- Derive Bookmark filter tabs directly from bookmarked entries (preserving remote category order, labels, and icons while highlighting `全部` by default and keeping the active filter visible if its last entry is unbookmarked), with full SPA Back/Forward and real-Chrome desktop/mobile regression coverage.
+
 ## 8.28.1 - 2026-12-26
 
 - Restore the full circular capsule shape (`border-radius: 100px`) on the three mobile homepage shortcut pills by tuning `.hero-cta-group` to `width: min(68vw, 254px); gap: 7px;` and removing the `18px` override, preserving both dark/light size parity and the `44×44px` touch-target hit area.

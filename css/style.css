@@ -720,7 +720,7 @@ body.has-cursor-glow .cursor-glow {
   .ambient-background {
     background: radial-gradient(ellipse 88% 46% at 10% 14%, rgba(0, 214, 248, 0.14), transparent 68%),
       radial-gradient(ellipse 84% 46% at 94% 84%, rgba(206, 56, 248, 0.14), transparent 68%),
-      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v828-fe223110caec") center top / cover no-repeat;
+      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v828-3118a8a361ad") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }

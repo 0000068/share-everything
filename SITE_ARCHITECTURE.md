@@ -1,4 +1,4 @@
-> Version: v8.28.1
+> Version: v8.28.2
 > Updated: 2026-12-26
 
 # Share Everything Site Architecture
@@ -50,6 +50,10 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.28.2 Highlights
+
+- Listing view (`overview` vs `bookmarks`) and active category filter are now decoupled in `js/blog-page.js`, and `#bookmarks?...` hash routing in `js/site-utils.js` carries `category` (plus `view=category` for literal `全部` categories) alongside `search` and `page`. Clicking category filter pills inside Bookmarks now filters local bookmarks in place on both desktop and mobile without jumping back to Overview, showing `全部` (active by default) plus categories present in the user's bookmarks.
 
 ### Version v8.28.1 Highlights
 

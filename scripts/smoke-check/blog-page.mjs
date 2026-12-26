@@ -378,6 +378,234 @@ await checkListingTraversal({ target: "", latePage: "after-return" });
   browser.PageRuntime.cleanupCurrentPage();
 }
 
+// Filtering inside Bookmarks must stay inside #bookmarks instead of jumping to Overview,
+// highlight the active bookmark category pill, work on desktop & mobile Back/Forward,
+// support search & pagination, and handle direct entry + unbookmarking the last item.
+for (const mobile of [false, true]) {
+  let htmlFetches = 0;
+  let remoteQueries = 0;
+  let storedBookmarks = [
+    { id: "1".repeat(32), title: "工具文章 A", category: "工具", excerpt: "Tool alpha", tags: ["cli"] },
+    { id: "2".repeat(32), title: "工具文章 B", category: "工具", excerpt: "Tool beta", tags: [] },
+    { id: "3".repeat(32), title: "技术文章", category: "技术", excerpt: "Tech note", tags: [] },
+    { id: "4".repeat(32), title: "AI 文章", category: "AI", categoryLabel: "AI Lab", excerpt: "Model", tags: [] },
+    { id: "5".repeat(32), title: "全部同名分类文章", category: "全部", excerpt: "Literal all", tags: [] },
+  ];
+  const clock = createFakeClock();
+  const elements = Object.fromEntries(
+    ["blogFilters", "blogSearch", "blogGrid", "emptyState", "pagination", "topActions"].map((id) => [id, new FakeElement()]),
+  );
+  const title = new FakeElement();
+  const seo = [];
+  const topOverview = Object.assign(new FakeElement("a"), { dataset: { nav: "overview" } });
+  const topBookmarks = Object.assign(new FakeElement("a"), { dataset: { nav: "bookmarks" } });
+  let blog;
+  let cleanup;
+  const route = createSpaRouterHarness(loadBrowserScript, {
+    initialHref: "https://example.com/blog.html#bookmarks",
+    mobile,
+    fetch: async () => { htmlFetches += 1; throw new Error("unexpected document fetch"); },
+    documentElements: elements,
+    siteUtils: {
+      ...siteUtilsHarness.window.SiteUtils,
+      isMobileDeviceViewport: () => mobile,
+      isCompactLayout: () => mobile,
+      rememberBlogReturnUrl: () => {},
+    },
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    updateSeoMeta: (meta) => seo.push(meta),
+    initializePage(id, options) { if (id === "blog") cleanup = blog.init(options); },
+  });
+  const { window: browser } = route.harness;
+  browser.PageRuntime.cleanupCurrentPage = () => { cleanup?.(); cleanup = null; };
+  loadBrowserScript("js/blog-page.js", {
+    window: {
+      ...listingContentGlobals,
+      ...browser,
+      SiteUtils: {
+        ...listingContentGlobals.SiteUtils,
+        getSiteName: () => "Share Everything",
+        isMobileDeviceViewport: () => mobile,
+        isCompactLayout: () => mobile,
+      },
+      BookmarkManager: {
+        getAll: () => storedBookmarks,
+        isBookmarked: (id) => storedBookmarks.some((item) => item.id === id),
+        toggleById: (id) => {
+          storedBookmarks = storedBookmarks.filter((item) => item.id !== id);
+          return false;
+        },
+        hasStaleMetadata: () => false,
+      },
+      PageRuntime: { register: (_id, page) => { blog = page; } },
+      NotionAPI: {
+        getCategories: () => [
+          { view: "all", name: "全部", label: "全部", emoji: "📋" },
+          { view: "category", name: "精选", label: "精选", emoji: "🌟" },
+          { view: "category", name: "AI", label: "AI Lab", emoji: "🤖" },
+        ],
+        getPageSize: () => 1,
+        queryPosts: async () => {
+          remoteQueries += 1;
+          return {
+            results: [{ id: "9".repeat(32), title: "总览文章", category: "工具" }],
+            categories: [
+              { view: "all", name: "全部", label: "全部", emoji: "📋" },
+              { view: "category", name: "精选", label: "精选", emoji: "🌟" },
+              { view: "category", name: "工具", label: "工具", emoji: "🔧" },
+              { view: "category", name: "随想", label: "随想", emoji: "💡" },
+              { view: "category", name: "技术", label: "技术", emoji: "💻" },
+              { view: "category", name: "AI", label: "AI Lab", emoji: "🤖" },
+              { view: "category", name: "全部", label: "全部合集", emoji: "🏷️" },
+            ],
+            total: 1,
+            totalPages: 1,
+            currentPage: 1,
+          };
+        },
+      },
+    },
+    document: {
+      getElementById: (id) => elements[id] || null,
+      querySelector: (selector) => (selector === ".page-title" ? title : null),
+      querySelectorAll: (selector) => (selector === ".top-actions .action-btn" ? [topOverview, topBookmarks] : []),
+      createElement: () => new FakeElement(),
+    },
+    globals: { console: { ...console, error() {} }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+  });
+  browser.PageRuntime.initializePage("blog");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Direct landing on #bookmarks (before visiting Overview): All is active, and bookmark categories
+  // ("AI", "工具", "技术", literal "全部") are derived locally without showing empty "精选".
+  assert.equal(remoteQueries, 0, "entering bookmarks directly must not trigger remote listing queries");
+  assert.equal(title.textContent, "收藏");
+  assert.equal(elements.topActions.dataset.activeNav, "bookmarks");
+  const filterLabels = () => elements.blogFilters.children.map((btn) => [btn.dataset.view, btn.dataset.category, btn.getAttribute("aria-pressed")]);
+  assert.deepEqual(
+    filterLabels(),
+    [
+      ["all", "全部", "true"],
+      ["category", "AI", "false"],
+      ["category", "工具", "false"],
+      ["category", "技术", "false"],
+      ["category", "全部", "false"],
+    ],
+    "bookmark view should highlight All by default and list only categories present in bookmarks",
+  );
+
+  // Clicking "工具" inside bookmarks must stay in #bookmarks and filter local bookmarks only.
+  const toolButton = elements.blogFilters.children.find((btn) => btn.dataset.category === "工具");
+  elements.blogFilters.dispatch("click", { target: { closest: () => toolButton } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(remoteQueries, 0, "filtering inside bookmarks must never query remote overview posts");
+  assert.equal(route.location.search, "", "bookmark category filtering must keep query string empty");
+  assert.equal(route.location.hash, "#bookmarks?category=%E5%B7%A5%E5%85%B7");
+  assert.equal(title.textContent, "收藏", "bookmark category filter must keep the page heading as Bookmarks");
+  assert.equal(elements.topActions.dataset.activeNav, "bookmarks");
+  assert.equal(seo.at(-1).title, "收藏 · 工具 — Share Everything");
+  assert.equal(seo.at(-1).robots, "noindex, nofollow");
+  assert.equal(toolButton.getAttribute("aria-pressed"), "true");
+  assert.equal(elements.blogFilters.children[0].getAttribute("aria-pressed"), "false");
+  assert.ok(elements.blogGrid.innerHTML.includes("工具文章 A"));
+  assert.ok(!elements.blogGrid.innerHTML.includes("技术文章"));
+
+  // Pagination inside filtered bookmarks stays in #bookmarks?category=工具&page=2.
+  const page2Btn = { dataset: { page: "2" }, disabled: false, closest: (sel) => (sel === ".page-btn" ? page2Btn : null) };
+  elements.pagination.dispatch("click", { target: page2Btn });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks?category=%E5%B7%A5%E5%85%B7&page=2");
+  assert.ok(elements.blogGrid.innerHTML.includes("工具文章 B"));
+
+  // Search inside filtered bookmarks narrows within the active bookmark category.
+  elements.blogSearch.value = "alpha";
+  elements.blogSearch.dispatch("input");
+  clock.advanceBy(300);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks?category=%E5%B7%A5%E5%85%B7&search=alpha");
+  assert.ok(elements.blogGrid.innerHTML.includes("工具文章 A"));
+  assert.ok(!elements.blogGrid.innerHTML.includes("工具文章 B"));
+
+  // Clearing search & selecting custom-labeled "AI" displays "AI Lab" in tab title.
+  elements.blogSearch.value = "";
+  elements.blogSearch.dispatch("input");
+  clock.advanceBy(300);
+  await new Promise((resolve) => setImmediate(resolve));
+  const aiButton = elements.blogFilters.children.find((btn) => btn.dataset.category === "AI");
+  elements.blogFilters.dispatch("click", { target: { closest: () => aiButton } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks?category=AI");
+  assert.equal(seo.at(-1).title, "收藏 · AI Lab — Share Everything");
+  assert.ok(elements.blogGrid.innerHTML.includes("AI 文章"));
+
+  // Clicking literal "全部" category (view="category") stays distinct from system "All" bookmarks.
+  const literalAllBtn = elements.blogFilters.children.find((btn) => btn.dataset.view === "category" && btn.dataset.category === "全部");
+  elements.blogFilters.dispatch("click", { target: { closest: () => literalAllBtn } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks?category=%E5%85%A8%E9%83%A8&view=category");
+  assert.ok(elements.blogGrid.innerHTML.includes("全部同名分类文章"));
+  assert.ok(!elements.blogGrid.innerHTML.includes("AI 文章"));
+
+  // Clicking system "全部" pill returns to all bookmarks while staying inside #bookmarks.
+  const systemAllBtn = elements.blogFilters.children.find((btn) => btn.dataset.view === "all");
+  elements.blogFilters.dispatch("click", { target: { closest: () => systemAllBtn } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks");
+  assert.equal(elements.topActions.dataset.activeNav, "bookmarks");
+  assert.equal(systemAllBtn.getAttribute("aria-pressed"), "true");
+
+  // Browser Back restores the previous bookmark category without fetching HTML or remote posts.
+  route.traverse(-1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks?category=%E5%85%A8%E9%83%A8&view=category");
+  route.traverse(-1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(route.location.hash, "#bookmarks?category=AI");
+  assert.ok(elements.blogGrid.innerHTML.includes("AI 文章"));
+
+  // Unbookmarking the only AI bookmark keeps the active AI pill visible with a helpful empty hint
+  // until the user switches back to All, after which AI disappears from bookmark filters.
+  const unbookmarkBtn = {
+    classList: createClassList(),
+    dataset: { bookmarkId: "4".repeat(32), bookmarkTitle: "AI 文章" },
+    offsetWidth: 24,
+    getAttribute: (key) => (key === "aria-pressed" ? "true" : null),
+    closest: (sel) => (sel === ".card-bookmark-btn" ? unbookmarkBtn : null),
+    setAttribute() {},
+  };
+  elements.blogGrid.dispatch("click", { target: unbookmarkBtn, preventDefault() {}, stopPropagation() {} });
+  clock.advanceBy(300);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(elements.emptyState.style.display, "flex");
+  assert.ok(elements.emptyState.innerHTML.includes("AI Lab"));
+  assert.ok(elements.blogFilters.children.some((btn) => btn.dataset.category === "AI" && btn.getAttribute("aria-pressed") === "true"));
+
+  const allBtnAfterRemove = elements.blogFilters.children.find((btn) => btn.dataset.view === "all");
+  elements.blogFilters.dispatch("click", { target: { closest: () => allBtnAfterRemove } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(elements.blogFilters.children.some((btn) => btn.dataset.category === "AI"), false);
+
+  // Clicking top-nav Overview switches cleanly out of bookmarks to remote Overview.
+  let prevented = false;
+  elements.topActions.dispatch("click", {
+    target: {
+      href: "https://example.com/blog.html",
+      hasAttribute: () => false,
+      closest: (sel) => (sel === "a[href]" ? { href: "https://example.com/blog.html", hasAttribute: () => false } : null),
+    },
+    preventDefault: () => { prevented = true; },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(prevented, true);
+  assert.equal(route.location.href, "https://example.com/blog.html");
+  assert.equal(remoteQueries, 1);
+  assert.equal(elements.topActions.dataset.activeNav, "overview");
+  assert.equal(title.textContent, "总览");
+  assert.equal(htmlFetches, 0);
+  browser.PageRuntime.cleanupCurrentPage();
+}
+
 const blogPageSource = readFileSync(new URL("../../js/blog-page.js", import.meta.url), "utf8");
 assert.ok(
   !/确认线上已部署\s+v\d/i.test(blogPageSource),
