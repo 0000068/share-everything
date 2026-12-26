@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v827-ca92dfadc9f9"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v828-4188b6deaebc"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -1013,7 +1013,7 @@
         robots: nextRobots,
       });
       window.StructuredData?.syncFromDocument?.(doc);
-      if (mobile && targetPageId === "index") {
+      if (mobile && !pushState && targetPageId === "index") {
         content.querySelector?.(".hero-section")?.setAttribute("data-mobile-resume", "");
       } else if (mobile && pushState && targetPageId === "post" && !targetUrl.hash) {
         content.querySelector?.("#postContent")?.setAttribute("data-mobile-entry", "");

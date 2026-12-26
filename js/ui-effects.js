@@ -77,7 +77,8 @@
     const blogCards = document.querySelectorAll(".blog-card");
     if (blogCards.length === 0) return () => {};
 
-    if (reducedMotionQuery.matches || typeof IntersectionObserver !== "function") {
+    const isCompact = typeof siteUtils.isCompactLayout === "function" && siteUtils.isCompactLayout();
+    if (reducedMotionQuery.matches || isCompact || typeof IntersectionObserver !== "function") {
       blogCards.forEach((card) => card.classList.add("visible"));
       return () => {};
     }

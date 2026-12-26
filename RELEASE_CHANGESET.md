@@ -1,3 +1,28 @@
+# v8.28.0 发布记录
+
+2026-12-26。基准为 `v8.27`（`51cc606`），本地回滚标签为 `backup/pre-v8.28`。单一版本提交，无新增依赖或必填环境变量。
+
+## 功能与修复
+
+- 统一手机端暗色与亮色首页组件尺寸，实现暗/亮切换 0px 零跳动：共享标题字号（`clamp(2rem, 9.6vw, 2.75rem)`）、搜索框宽度（`min(82vw, 328px)`）、收短后的三颗快捷分组框（`min(68vw, 248px)`、`18px` 圆角，保持 `≥ 44×44px` 触控热区）与右上角圆形切换键。
+- 手机亮色首页 `Share Everything` 标题同步 PC 端浅彩无缝色带与 7 秒循环滚动渐变（在 `[data-mobile-resume]` 与减弱动态时自动静止）。
+- 全面优化手机端跳转与交互流畅度：[js/ui-effects.js](js/ui-effects.js) 在紧凑视口首帧直接显示卡片以消除原先 `index * 80ms` 的逐个弹出延迟；`--mobile-ease` 升级为 `cubic-bezier(0.22, 1, 0.36, 1)` 并改为纯 GPU `translate3d` 的 `mobile-arrival` / `mobile-read` / 底部导航滑块过渡；[js/spa-router.js](js/spa-router.js) 仅对浏览器后退标记 `[data-mobile-resume]`，保留点击「首页」时的平滑入场与后退瞬时恢复；补齐卡片、筛选与分页的 `touch-action: manipulation`、`110ms` 按压回弹反馈、屏蔽移动端卡片粘滞悬停阴影，并减轻固定底栏模糊开销（`blur(10px)`）。
+
+## 本地验收
+
+Windows，Node 24.14.0，npm 11.9.0。请求数包含 HTML，体积统计包含 HTML 和去重后关键资源，不含实际文章正文及图片。
+
+| 页面 | 请求数 / 上限 | gzip 字节 / 上限 |
+|---|---:|---:|
+| `index.html` | 13 / 14 | 42,794 / 45,056 |
+| `blog.html` | 18 / 21 | 76,690 / 83,968 |
+| `post.html` | 18 / 23 | 68,069 / 96,256 |
+
+- 执行 `assets:sync`、`rss:smoke` 与 `verify:release`（并行执行 `check`、`build`、`audit:dependencies` 与严格模式 Chrome `visual:check`）。50 个生产模块无边界违规或循环，32 个静态文件，依赖审计 0 项高危漏洞；资源版本为 `20261226-v828-4188b6deaebc`。
+- 仅刷新复核后的 `mobile-home.png` 视觉基线（三样本最大两两差异 `0`），其余 6 张基线保持原样并通过严格像素比对；另在 `390×844` Chrome 下实测暗/亮色首页 4 个核心元素宽高坐标完全一致（0px 差异）；浅色 SSR 正文对比度实测 `7.37:1`，深色 `6.59:1`。上述本地检查不代表真机 Safari、远端 Actions 或生产部署结果。
+
+---
+
 # v8.27.0 发布记录
 
 2026-12-26。基准为 `v8.26`（`dc94dac`），本地回滚标签为 `backup/pre-v8.27`。单一版本提交，无新增依赖或必填环境变量。

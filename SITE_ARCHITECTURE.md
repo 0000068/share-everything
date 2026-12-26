@@ -1,4 +1,4 @@
-> Version: v8.27
+> Version: v8.28
 > Updated: 2026-12-26
 
 # Share Everything Site Architecture
@@ -50,6 +50,11 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.28 Highlights
+
+- Mobile dark and light homepages now share identical geometry across the wordmark, search bar (`min(82vw, 328px)`), compact shortcut strip (`min(68vw, 248px)`), and circular theme switch (0px shift on theme toggle), with the mobile light wordmark adopting the brighter pastel continuous scrolling gradient.
+- Mobile transitions and touch feel are streamlined for GPU compositing: `initBlogCardReveal()` skips the `index * 80ms` JS timer stagger on compact viewports, `mobile-arrival` / `mobile-read` / bottom-dock indicator use `translate3d` with `cubic-bezier(0.22, 1, 0.36, 1)`, forward home navigations animate cleanly while Back resumes instantly, sticky mobile card hover shadows are neutralized, and `touch-action: manipulation` covers cards, filters, pagination, and theme toggles.
 
 ### Version v8.27 Highlights
 

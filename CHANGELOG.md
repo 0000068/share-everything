@@ -2,6 +2,12 @@
 
 All notable changes to this project are tracked here.
 
+## 8.28.0 - 2026-12-26
+
+- Unify mobile dark-mode and light-mode homepage dimensions so toggling themes produces zero layout shift: shared wordmark size, search bar width (`min(82vw, 328px)`), compact three-shortcut pill strip (`min(68vw, 248px)`, `18px` radius, keeping `>= 44px` touch targets), and framed circular theme switch.
+- Upgrade the mobile light-mode `Share Everything` wordmark to match desktop light mode's brighter pastel spectrum and smooth 7-second continuous gradient scroll (pausing cleanly on `[data-mobile-resume]` and reduced motion).
+- Improve mobile navigation smoothness and touch responsiveness: reveal compact blog cards synchronously on the first frame without the `index * 80ms` JS timer stagger, switch mobile arrival/article/dock transitions to GPU-composited `translate3d` with an iOS-style deceleration curve (`cubic-bezier(0.22, 1, 0.36, 1)`), animate forward home clicks cleanly while preserving instant Back restoration, add `touch-action: manipulation` across cards and filter/pagination controls, tighten tactile `:active` response to `110ms`, neutralize sticky touch hover shadows on mobile cards, and reduce fixed bottom-dock blur cost (`blur(10px)`).
+
 ## 8.27.0 - 2026-12-26
 
 - Refine the mobile dark-mode homepage exclusively (`html:not([data-theme="light"]) body[data-page="index"]` and `assets/mobile-home-starry-bg.svg`): sync the portrait starry backdrop to desktop dark mode's cyan-teal upper-left and amethyst-violet lower-right aurora, add a brighter seamless scrolling wordmark with soft glow (pausing cleanly on resume and reduced motion), update the search input and shortcut buttons to sheer hairline dark glass with subtle per-button edge tints, and frame the top-right theme toggle in a matching translucent ring. Desktop, light-mode, mobile listing, and mobile article layouts are unchanged.
