@@ -2,6 +2,10 @@
 
 All notable changes to this project are tracked here.
 
+## 8.27.0 - 2026-12-26
+
+- Refine the mobile dark-mode homepage exclusively (`html:not([data-theme="light"]) body[data-page="index"]` and `assets/mobile-home-starry-bg.svg`): sync the portrait starry backdrop to desktop dark mode's cyan-teal upper-left and amethyst-violet lower-right aurora, add a brighter seamless scrolling wordmark with soft glow (pausing cleanly on resume and reduced motion), update the search input and shortcut buttons to sheer hairline dark glass with subtle per-button edge tints, and frame the top-right theme toggle in a matching translucent ring. Desktop, light-mode, mobile listing, and mobile article layouts are unchanged.
+
 ## 8.26.0 - 2026-12-25
 
 - Upgrade category filter pills, blog card badges, and article category badges across both light and dark themes to minimalist vector line icons paired with distinct per-category dual-theme palettes (`data-category-tone`), removing bitmap filter emojis and the blanket light-mode color override while preserving mobile text-only tabs and the original card bookmark button.

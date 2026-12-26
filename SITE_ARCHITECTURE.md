@@ -1,5 +1,5 @@
-> Version: v8.26
-> Updated: 2026-12-25
+> Version: v8.27
+> Updated: 2026-12-26
 
 # Share Everything Site Architecture
 
@@ -50,6 +50,10 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.27 Highlights
+
+- Mobile dark-mode homepage (`html:not([data-theme="light"]) body[data-page="index"]` and `assets/mobile-home-starry-bg.svg`) now mirrors desktop dark mode's cyan-to-violet aurora palette, luminous scrolling wordmark (stopping on `[data-mobile-resume]` and reduced motion), sheer dark glass search bar, unified-fill shortcut buttons with subtle purple/cyan/mint borders, and a framed theme switch. All desktop, light-mode, and mobile blog/article views remain untouched.
 
 ### Version v8.26 Highlights
 
