@@ -720,7 +720,7 @@ body.has-cursor-glow .cursor-glow {
   .ambient-background {
     background: radial-gradient(ellipse 88% 46% at 10% 14%, rgba(0, 214, 248, 0.14), transparent 68%),
       radial-gradient(ellipse 84% 46% at 94% 84%, rgba(206, 56, 248, 0.14), transparent 68%),
-      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v829-dd617d6004b3") center top / cover no-repeat;
+      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v829-b1ad56acaa63") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -791,13 +791,13 @@ body.has-cursor-glow .cursor-glow {
   .hero-section {
     width: 100%;
     min-height: 100svh;
-    padding: max(64px, env(safe-area-inset-top)) 0 max(11svh, env(safe-area-inset-bottom));
-    gap: clamp(18px, 3svh, 22px);
+    padding: max(64px, env(safe-area-inset-top)) 0 max(6.5svh, env(safe-area-inset-bottom));
+    gap: clamp(14px, 2svh, 17px);
   }
 
   .hero-title {
     max-width: 100%;
-    margin-bottom: 3px;
+    margin-bottom: 0;
     overflow-wrap: anywhere;
     text-wrap: balance;
     font-size: clamp(2rem, 9.6vw, 2.75rem);
@@ -845,9 +845,9 @@ body.has-cursor-glow .cursor-glow {
   .hero-cta-group {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: min(60vw, 214px);
+    width: min(63vw, 228px);
     gap: 8px;
-    margin-top: clamp(16px, 3svh, 26px);
+    margin-top: 2px;
     animation: none;
   }
 
@@ -855,8 +855,8 @@ body.has-cursor-glow .cursor-glow {
     position: relative;
     justify-content: center;
     min-width: 0;
-    min-height: 36px;
-    height: 36px;
+    min-height: 39px;
+    height: 39px;
     padding: 0;
     border-color: #d3eaff2c;
     background: #d3eaff12;
@@ -864,7 +864,7 @@ body.has-cursor-glow .cursor-glow {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     color: var(--text-primary);
-    font-size: .81rem;
+    font-size: .84rem;
     font-weight: 500;
     letter-spacing: .035em;
     transform: none;
@@ -875,7 +875,7 @@ body.has-cursor-glow .cursor-glow {
   .hero-cta-group .btn::after {
     content: "";
     position: absolute;
-    inset: -5px -3px;
+    inset: -4px -3px;
     border-radius: 6px;
   }
 
@@ -978,7 +978,7 @@ body.has-cursor-glow .cursor-glow {
     }
 
     .hero-cta-group {
-      margin-top: 6px;
+      margin-top: 0;
     }
   }
 
@@ -1168,6 +1168,15 @@ html[data-theme="light"], html[data-theme="light"] body[data-page] { background-
   background: var(--light-glass-bg-active);
   border-color: var(--light-glass-border-hover);
   box-shadow: none;
+}
+
+[data-theme="light"] .page-progress {
+  height: 2.5px;
+}
+
+[data-theme="light"] .page-progress-bar {
+  background: linear-gradient(90deg, #56d7e8, #7fb3ff 42%, #b796ff 74%, #f495ca);
+  box-shadow: 0 1px 10px rgba(108, 162, 255, 0.28);
 }
 
 [data-theme="light"] .navigation-feedback {

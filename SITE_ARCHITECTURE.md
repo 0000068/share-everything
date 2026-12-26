@@ -1,4 +1,4 @@
-> Version: v8.29.0
+> Version: v8.29.1
 > Updated: 2026-12-26
 
 # Share Everything Site Architecture
@@ -50,6 +50,11 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.29.1 Highlights
+
+- Mobile homepage hero spacing is tightened and balanced around the lower shortcut strip anchor (`gap: clamp(14px, 2svh, 17px)`, `padding-bottom: max(6.5svh, env(safe-area-inset-bottom))`), with the three shortcut capsules sized to `min(63vw, 228px) × 39px` (`0.84rem`).
+- Light-mode `.page-progress-bar` across desktop and mobile now uses a `2.5px` pastel sky-cyan-to-pink spectrum with soft glow so loading feedback blends cleanly into the light theme.
 
 ### Version v8.29.0 Highlights
 

@@ -2,6 +2,11 @@
 
 All notable changes to this project are tracked here.
 
+## 8.29.1 - 2026-12-26
+
+- Tighten and balance the vertical spacing between the three mobile homepage hero sections (`gap: clamp(14px, 2svh, 17px)`, `padding-bottom: max(6.5svh, env(safe-area-inset-bottom))`) anchored to the lower shortcut strip position, and size up the three mobile shortcut capsules slightly (`width: min(63vw, 228px); height: 39px; font-size: 0.84rem;`) while retaining `>= 44×44px` hit areas.
+- Lighten the top route-loading progress bar (`.page-progress-bar`) in light mode across both desktop and mobile to a delicate `2.5px` pastel cyan-blue-violet-pink ribbon (`#56d7e8` → `#7fb3ff` → `#b796ff` → `#f495ca`) with a soft glow instead of inheriting dark text-contrast accent colors.
+
 ## 8.29.0 - 2026-12-26
 
 - Refine the mobile homepage three-shortcut capsule bar (dark and light parity): shrink the visible pills to a sleeker `min(60vw, 214px)` strip (`36px` tall, `0.81rem`, full `100px` capsule radius) and shift them downward (`margin-top: clamp(16px, 3svh, 26px)`) for cleaner breathing room below the search bar while extending their invisible hit box via `::after` to retain `>= 44×44px` touch targets.
