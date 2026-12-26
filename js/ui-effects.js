@@ -120,6 +120,85 @@
   bindMediaQueryChange(reducedMotionQuery, syncCursorGlowState);
   syncCursorGlowState();
 
+  const TOUCH_PRESS_SELECTOR = [
+    ".card-bookmark-btn",
+    ".hero-cta-group .btn",
+    ".top-actions .action-btn",
+    ".filter-btn",
+    ".page-btn:not(:disabled)",
+    ".post-back",
+    ".fab-bookmark",
+    ".theme-toggle",
+    ".empty-state-action",
+    ".hero-search .search-icon",
+    ".blog-card",
+  ].join(", ");
+  const TOUCH_PRESS_MIN_MS = 95;
+  const TOUCH_SCROLL_SLOP_PX = 10;
+  let activeTouchTarget = null;
+  let activeTouchId = null;
+  let activeTouchX = 0;
+  let activeTouchY = 0;
+  let activeTouchStartedAt = 0;
+  let activeTouchReleaseTimer = null;
+
+  function clearTouchPress(immediate = false) {
+    if (activeTouchReleaseTimer != null) {
+      clearTimeout(activeTouchReleaseTimer);
+      activeTouchReleaseTimer = null;
+    }
+    const target = activeTouchTarget;
+    activeTouchTarget = null;
+    activeTouchId = null;
+    if (!target) return;
+    if (immediate) {
+      delete target.dataset.touchPressed;
+      return;
+    }
+    const elapsed = Date.now() - activeTouchStartedAt;
+    const remaining = Math.max(0, TOUCH_PRESS_MIN_MS - elapsed);
+    if (remaining === 0) {
+      delete target.dataset.touchPressed;
+      return;
+    }
+    activeTouchReleaseTimer = setTimeout(() => {
+      activeTouchReleaseTimer = null;
+      delete target.dataset.touchPressed;
+    }, remaining);
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" || event.isPrimary === false || reducedMotionQuery.matches) return;
+    const target = typeof event.target?.closest === "function"
+      ? event.target.closest(TOUCH_PRESS_SELECTOR)
+      : null;
+    if (!target) return;
+    clearTouchPress(true);
+    activeTouchTarget = target;
+    activeTouchId = event.pointerId;
+    activeTouchX = event.clientX;
+    activeTouchY = event.clientY;
+    activeTouchStartedAt = Date.now();
+    target.dataset.touchPressed = "true";
+  }, { passive: true });
+
+  document.addEventListener("pointermove", (event) => {
+    if (!activeTouchTarget || event.pointerId !== activeTouchId) return;
+    if (Math.hypot(event.clientX - activeTouchX, event.clientY - activeTouchY) > TOUCH_SCROLL_SLOP_PX) {
+      clearTouchPress(true);
+    }
+  }, { passive: true });
+
+  document.addEventListener("pointerup", (event) => {
+    if (!activeTouchTarget || event.pointerId !== activeTouchId) return;
+    clearTouchPress(false);
+  }, { passive: true });
+
+  document.addEventListener("pointercancel", (event) => {
+    if (!activeTouchTarget || event.pointerId !== activeTouchId) return;
+    clearTouchPress(true);
+  }, { passive: true });
+
   document.addEventListener("mousedown", (event) => {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
     if (event.target.closest(".post-content, .post-header")) return;

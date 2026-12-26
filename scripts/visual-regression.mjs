@@ -1241,6 +1241,18 @@ async function checkMobileHome(client, viewport) {
   })()`);
   assert.ok(controls.textButtons, "mobile shortcuts should be matching buttons with always-visible names");
   assert.ok(controls.touch && controls.inputSize >= 16, "keep touch targets and avoid iOS focus zoom");
+  const touchPress = await evaluate(client, `(() => {
+    const btn = document.getElementById("ctaHome");
+    btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerType: "touch", pointerId: 1, clientX: 50, clientY: 50 }));
+    const pressed = btn.dataset.touchPressed === "true";
+    btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, isPrimary: true, pointerType: "touch", pointerId: 1, clientX: 50, clientY: 75 }));
+    const clearedOnScroll = !btn.dataset.touchPressed;
+    return { pressed, clearedOnScroll };
+  })()`);
+  const reduced = await evaluate(client, 'matchMedia("(prefers-reduced-motion: reduce)").matches');
+  if (!reduced) {
+    assert.deepEqual(touchPress, { pressed: true, clearedOnScroll: true }, "touch press feedback must activate on touchstart and cancel on scroll");
+  }
 }
 
 async function checkLongBrandNames(client) {

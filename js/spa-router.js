@@ -22,7 +22,7 @@
   }
 
   const DEFAULT_OG_IMAGE_URL = new URL(
-    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v828-3118a8a361ad"),
+    (window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v829-dd617d6004b3"),
     window.location.origin,
   ).href;
   const DEFAULT_OG_IMAGE_ALT =
@@ -73,6 +73,40 @@
   let activeHistoryIndex = currentHistoryIndex() ?? 0;
   let pendingRestore = null;
   let historyRevision = 0;
+  let activeMobileTrigger = null;
+  let pendingDockRestore = null;
+
+  function clearMobileNavigatingState({ restoreDock = false } = {}) {
+    if (activeMobileTrigger) {
+      delete activeMobileTrigger.dataset?.mobileNavigating;
+      activeMobileTrigger = null;
+    }
+    if (pendingDockRestore) {
+      if (restoreDock && pendingDockRestore.dock?.isConnected) {
+        pendingDockRestore.dock.dataset.activeNav = pendingDockRestore.previousNav;
+      }
+      pendingDockRestore = null;
+    }
+  }
+
+  function markMobileNavigatingTrigger(trigger) {
+    clearMobileNavigatingState({ restoreDock: true });
+    if (!trigger || !isMobileNavigation()) return;
+    const visualTarget = typeof trigger.closest === "function"
+      ? (trigger.closest(".blog-card") || trigger)
+      : trigger;
+    if (visualTarget?.dataset) {
+      visualTarget.dataset.mobileNavigating = "true";
+      activeMobileTrigger = visualTarget;
+    }
+    if (trigger.dataset?.nav === "home") {
+      const dock = typeof trigger.closest === "function" ? trigger.closest("#topActions") : null;
+      if (dock?.dataset) {
+        pendingDockRestore = { dock, previousNav: dock.dataset.activeNav || "overview" };
+        dock.dataset.activeNav = "home";
+      }
+    }
+  }
 
   // Unlike the compact layout, this excludes narrow desktop windows. Include
   // touch phones that use the compact layout in landscape, too.
@@ -159,7 +193,7 @@
     };
   }
 
-  function returnToListing() {
+  function returnToListing(trigger = null) {
     if (!isMobileNavigation() || PageRuntime.getPageIdFromUrl(activePageUrl) !== "post"
       || typeof history.go !== "function") return false;
     // Only traverse a known in-document path. Direct visits, reloads and unknown
@@ -174,12 +208,14 @@
     const entries = window.navigation?.entries?.();
     if (entries && (!entries[index]?.sameDocument || entries[index].url !== listing.href)) return false;
     cancelPendingNavigation();
+    if (trigger) markMobileNavigatingTrigger(trigger);
     listingBackRequested = true;
     try {
       history.go(index - activeHistoryIndex);
       return true;
     } catch {
       listingBackRequested = false;
+      clearMobileNavigatingState({ restoreDock: true });
       return false;
     }
   }
@@ -777,6 +813,7 @@
   }
 
   function cancelPendingNavigation() {
+    clearMobileNavigatingState({ restoreDock: true });
     if (!activeNavigationController) return;
     navigationToken++;
     activeNavigationController.abort();
@@ -786,7 +823,7 @@
     PageProgress.finish();
   }
 
-  async function navigate(url, pushState = true) {
+  async function navigate(url, pushState = true, trigger = null) {
     if (!isSameOriginUrl(url)) {
       return;
     }
@@ -874,6 +911,9 @@
     activeNavigationController?.abort();
     const navigationController = new AbortController();
     activeNavigationController = navigationController;
+    if (pushState && trigger) {
+      markMobileNavigatingTrigger(trigger);
+    }
 
     // Keep the old page painted while mobile networks load the next route.
     // Only the desktop exit needs a delay and a whole-page transform.
@@ -1015,9 +1055,12 @@
       window.StructuredData?.syncFromDocument?.(doc);
       if (mobile && !pushState && targetPageId === "index") {
         content.querySelector?.(".hero-section")?.setAttribute("data-mobile-resume", "");
+      } else if (resumeListing) {
+        content.querySelector?.(".page-container")?.setAttribute("data-mobile-resume", "");
       } else if (mobile && pushState && targetPageId === "post" && !targetUrl.hash) {
         content.querySelector?.("#postContent")?.setAttribute("data-mobile-entry", "");
       }
+      clearMobileNavigatingState();
       const restoration = !pushState ? getMobileRestoration() : null;
       // The new listing owns this entry before it normalizes the URL in init.
       activePageUrl = targetUrl.href;
@@ -1069,6 +1112,7 @@
       }
       const shouldReplaceFailedHistoryEntry = pageSwapPendingCommit && didPushHistoryEntry;
       rollbackPageSwap();
+      clearMobileNavigatingState({ restoreDock: true });
       if (!pushState && navigationStage === "network" && Number.isSafeInteger(targetIndex)
         && targetIndex !== previousIndex && typeof history.go === "function") {
         pendingRestore = { url: previousPageUrl, index: previousIndex, retry: null };
@@ -1148,7 +1192,7 @@
     }
 
     event.preventDefault();
-    navigate(nextUrl.href);
+    navigate(nextUrl.href, true, link);
   });
 
   window.addEventListener("pagehide", useNativeScrollRestoration);

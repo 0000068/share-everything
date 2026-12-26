@@ -816,7 +816,7 @@
       return true;
     }
 
-    function renderFilters(restore = null, bookmarks = null) {
+    function renderFilters(restore = null, bookmarks = null, { smoothReveal = false } = {}) {
       const visibleCategories = isBookmarkView()
         ? getBookmarkFilterCategories(bookmarks)
         : categories;
@@ -875,7 +875,11 @@
       // Only reveal a deep-linked or newly selected tab, not a resumed one.
       if (!restore && selectedButton && siteUtils.isCompactLayout?.() && filtersEl.scrollWidth > filtersEl.clientWidth) {
         const center = selectedButton.offsetLeft + selectedButton.offsetWidth / 2;
-        filtersEl.scrollTo({ left: center - filtersEl.clientWidth / 2, behavior: "auto" });
+        const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        filtersEl.scrollTo({
+          left: center - filtersEl.clientWidth / 2,
+          behavior: smoothReveal && !reducedMotion ? "smooth" : "auto",
+        });
       }
     }
 
@@ -1223,7 +1227,7 @@
       currentPage = 1;
       syncListingUrl(HISTORY_MODE_PUSH);
       updatePageUI();
-      renderFilters();
+      renderFilters(null, null, { smoothReveal: true });
       renderPosts();
     }
 

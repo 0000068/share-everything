@@ -2,6 +2,14 @@
 
 All notable changes to this project are tracked here.
 
+## 8.29.0 - 2026-12-26
+
+- Refine the mobile homepage three-shortcut capsule bar (dark and light parity): shrink the visible pills to a sleeker `min(60vw, 214px)` strip (`36px` tall, `0.81rem`, full `100px` capsule radius) and shift them downward (`margin-top: clamp(16px, 3svh, 26px)`) for cleaner breathing room below the search bar while extending their invisible hit box via `::after` to retain `>= 44×44px` touch targets.
+- Overhaul mobile-only tactile press feedback, navigating/loading visual cues, and page transition choreography (desktop completely unchanged):
+  - Add a passive delegated touch press controller in `js/ui-effects.js` (`data-touch-pressed="true"`, 95ms minimum visibility on quick taps, auto-cancelled when scrolling > 10px) and resolve mobile CSS `:active` specificity conflicts and sticky `:hover` states across home shortcuts, search icon, theme toggle, filter tabs, blog cards, card bookmark buttons, pagination, bottom dock, article Back pill, and article bookmark button.
+  - Add immediate in-flight navigation feedback (`data-mobile-navigating="true"` in `js/spa-router.js` / `js/post-page.js`), glide the mobile bottom-dock pill leftward to `首页` immediately on tap, dim `#blogGrid[aria-busy="true"]` during category/search updates, and render CSS-only pulse card placeholders on empty cold listing loads.
+  - Choreograph forward mobile listing entry (search, filters, bottom dock rise, and cards) and forward article entry (`mobile-read` + top chrome fade-in) while keeping Back return instant (`[data-mobile-resume]`), upgrade the dock pill slide to a subtle spring curve, and smoothly recenter user-tapped category tabs in `js/blog-page.js`.
+
 ## 8.28.2 - 2026-12-26
 
 - Fix a desktop and mobile logic bug where clicking any category filter pill inside Bookmarks (`#bookmarks`) jumped out to Overview's category listing instead of filtering inside Bookmarks.

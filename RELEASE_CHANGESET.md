@@ -1,3 +1,29 @@
+# v8.29.0 发布记录
+
+2026-12-26。基准为 `v8.28.2`（`920821c`），本地回滚标签为 `backup/pre-v8.29`。单一版本提交，无新增依赖或必填环境变量。所有变更严格限定在手机端/触屏视口，桌面端零改动。
+
+## 功能与修复
+
+- **手机端首页三颗快捷胶囊缩小并下移**（暗/亮色 0px 尺寸一致）：可见胶囊收敛为 `width: min(60vw, 214px); height: 36px; font-size: 0.81rem;` 的完整圆润胶囊，并增加 `margin-top: clamp(16px, 3svh, 26px)`（横屏 `6px`）拉出更轻盈的纵向留白；同时通过透明 `::after` 扩展热区保持 `≥ 44×44px` 触控命中面积。
+- **全套手机端按钮与卡片跟手按压反馈**：在 [js/ui-effects.js](js/ui-effects.js) 增加无阻塞触控委托按压控制器（`data-touch-pressed="true"`，快速轻点最少保持 `95ms` 确保可见回弹，滑动超过 `10px` 立即取消防误触）；统一修复 [css/style.css](css/style.css)、[css/blog-page.css](css/blog-page.css) 与 [css/post-page.css](css/post-page.css) 中移动端 `:active` 优先级被压制以及暗/亮色桌面 `:hover` 残留问题。
+- **消除点击跳转与加载空白卡顿感**：在 [js/spa-router.js](js/spa-router.js) 与 [js/post-page.js](js/post-page.js) 中为手机端在途路由点击元素添加即时 `data-mobile-navigating="true"` 视觉反馈（失败/取消自动清除）；点击底部悬浮导航「首页」时胶囊滑块立即左滑至「首页」；列表加载中（`#blogGrid[aria-busy="true"]`）平滑柔暗旧列表并在冷加载空网格时显示纯 CSS 呼吸占位骨架。
+- **页面跳转与交互动效编排升级**：首页进入列表页时搜索栏、分类栏与底部悬浮导航协同轻盈入场（返回/后退通过 `.page-container[data-mobile-resume]` 保持 0 动画瞬时恢复滚动位置）；列表进入文章页时 `mobile-read` 升级为 `280ms / 14px` 顺滑推进并协同顶栏返回键与收藏键淡入；底栏滑块升级为轻弹性曲线；列表横向分类条在用户点击边缘分类时平滑居中滚动。
+
+## 本地验收
+
+Windows，Node 24.14.0，npm 11.9.0。请求数包含 HTML，体积统计包含 HTML 和去重后关键资源，不含实际文章正文及图片。
+
+| 页面 | 请求数 / 上限 | gzip 字节 / 上限 |
+|---|---:|---:|
+| `index.html` | 13 / 14 | 44,348 / 45,056 |
+| `blog.html` | 18 / 21 | 80,271 / 83,968 |
+| `post.html` | 18 / 23 | 69,881 / 96,256 |
+
+- 执行 `assets:sync`、`rss:smoke` 与 `verify:release`（并行执行 `check`、`build`、`audit:dependencies` 与严格模式 Chrome `visual:check`）。50 个生产模块无边界违规或循环，32 个静态文件，依赖审计 0 项高危漏洞；资源版本为 `20261226-v829-dd617d6004b3`。
+- 仅刷新复核后的 `mobile-home.png` 视觉基线（三样本最大两两差异 `0`），其余 6 张基线保持原样并通过严格像素比对；真实 Chrome 验证了手机首页 44×44px 触控热区、触控按压与滑动取消、后退瞬时首帧恢复；浅色 SSR 正文对比度实测 `7.37:1`，深色 `6.59:1`。上述本地检查不代表真机 Safari、远端 Actions 或生产部署结果。
+
+---
+
 # v8.28.2 发布记录
 
 2026-12-26。基准为 `v8.28.1`（`6d3cf4f`），本地回滚标签为 `backup/pre-v8.28.2`。单一版本提交，无新增依赖或必填环境变量。

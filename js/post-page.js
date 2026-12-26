@@ -32,7 +32,7 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v828-3118a8a361ad", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v829-dd617d6004b3", seoOrigin,
     ).href;
     let isDisposed = false;
     let bookmarkClickHandler = null;
@@ -174,7 +174,8 @@
       cleanupBackHandler();
       backClickHandler = (event) => {
         if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (window.SPARouter?.returnToListing?.()) {
+        const trigger = event.currentTarget === postBack ? postBack : null;
+        if (window.SPARouter?.returnToListing?.(trigger)) {
           event.preventDefault();
           return;
         }
@@ -186,7 +187,7 @@
             ? siteUtils.getPreferredBlogReturnUrl()
             : new URL("/blog.html", window.location.origin).href;
         if (window.SPARouter?.navigate) {
-          window.SPARouter.navigate(blogIndexUrl);
+          window.SPARouter.navigate(blogIndexUrl, true, trigger);
         } else {
           window.location.href = blogIndexUrl;
         }

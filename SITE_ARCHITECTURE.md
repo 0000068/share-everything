@@ -1,4 +1,4 @@
-> Version: v8.28.2
+> Version: v8.29.0
 > Updated: 2026-12-26
 
 # Share Everything Site Architecture
@@ -50,6 +50,11 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.29.0 Highlights
+
+- Mobile homepage shortcut capsules are compact and lowered (`width: min(60vw, 214px); height: 36px; margin-top: clamp(16px, 3svh, 26px);`) with identical dark/light geometry and an invisible `::after` hit-area expansion keeping `>= 44×44px` touch targets.
+- Mobile-only interactivity and transitions are upgraded across `js/ui-effects.js`, `js/spa-router.js`, `js/blog-page.js`, `js/post-page.js`, and mobile CSS rules: passive touch press hold (`data-touch-pressed`) for crisp quick taps, sticky `:hover` removal, immediate in-flight navigation feedback (`data-mobile-navigating`) including instant leftward dock indicator glide when tapping `首页`, `#blogGrid[aria-busy="true"]` dimming + cold-load CSS skeleton silhouettes, smooth filter-tab centering on user click, and cohesive forward listing/article entrance choreography (with zero-animation instant Back restoration preserved).
 
 ### Version v8.28.2 Highlights
 
