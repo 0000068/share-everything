@@ -720,7 +720,7 @@ body.has-cursor-glow .cursor-glow {
   .ambient-background {
     background: radial-gradient(ellipse 88% 46% at 10% 14%, rgba(0, 214, 248, 0.14), transparent 68%),
       radial-gradient(ellipse 84% 46% at 94% 84%, rgba(206, 56, 248, 0.14), transparent 68%),
-      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v828-4188b6deaebc") center top / cover no-repeat;
+      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v828-fe223110caec") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -815,8 +815,8 @@ body.has-cursor-glow .cursor-glow {
   .hero-cta-group {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: min(68vw, 248px);
-    gap: 8px;
+    width: min(68vw, 254px);
+    gap: 7px;
     animation: none;
   }
 
@@ -825,7 +825,6 @@ body.has-cursor-glow .cursor-glow {
     min-width: 0;
     min-height: 44px;
     padding: 0;
-    border-radius: 18px;
     border-color: #d3eaff2c;
     background: #d3eaff12;
     box-shadow: inset 0 1px 0 #ffffff0b, 0 4px 12px #0408180a;

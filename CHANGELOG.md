@@ -2,6 +2,10 @@
 
 All notable changes to this project are tracked here.
 
+## 8.28.1 - 2026-12-26
+
+- Restore the full circular capsule shape (`border-radius: 100px`) on the three mobile homepage shortcut pills by tuning `.hero-cta-group` to `width: min(68vw, 254px); gap: 7px;` and removing the `18px` override, preserving both dark/light size parity and the `44×44px` touch-target hit area.
+
 ## 8.28.0 - 2026-12-26
 
 - Unify mobile dark-mode and light-mode homepage dimensions so toggling themes produces zero layout shift: shared wordmark size, search bar width (`min(82vw, 328px)`), compact three-shortcut pill strip (`min(68vw, 248px)`, `18px` radius, keeping `>= 44px` touch targets), and framed circular theme switch.

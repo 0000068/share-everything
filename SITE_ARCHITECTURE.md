@@ -1,4 +1,4 @@
-> Version: v8.28
+> Version: v8.28.1
 > Updated: 2026-12-26
 
 # Share Everything Site Architecture
@@ -50,6 +50,10 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.28.1 Highlights
+
+- Restore the full capsule `border-radius: 100px` on the mobile homepage shortcut buttons while keeping them compact (`width: min(68vw, 254px); gap: 7px;`), dark/light geometry identical, and the `44×44px` touch-target contract satisfied.
 
 ### Version v8.28 Highlights
 
