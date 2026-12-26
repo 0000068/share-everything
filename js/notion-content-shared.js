@@ -13,7 +13,7 @@
   // Single source of truth for the OpenGraph share image path. Bump the v= query
   // string to cache-bust; consumers (HTML files via inject-site-meta.mjs, SSR
   // helpers, and runtime JS) read this constant instead of hardcoding the path.
-  const DEFAULT_SHARE_IMAGE_PATH = "/og-image.jpg?v=20261226-v829-b1ad56acaa63";
+  const DEFAULT_SHARE_IMAGE_PATH = "/og-image.jpg?v=20261226-v829-2286e3ce45c7";
   const FEATURED_CATEGORY_DEFINITIONS = Object.freeze([
     Object.freeze({
       name: "\u7cbe\u9009",

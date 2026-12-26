@@ -34,6 +34,18 @@
   --radius-md: 20px;
   --radius-lg: 28px;
   --transition-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --font-sans:
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei UI",
+    "Noto Sans SC",
+    "Microsoft YaHei",
+    system-ui,
+    sans-serif;
 }
 
 * {
@@ -50,14 +62,7 @@ html {
 }
 
 body {
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    "Noto Sans SC",
-    "Microsoft YaHei",
-    sans-serif;
+  font-family: var(--font-sans);
   background-color: var(--bg-base);
   color: var(--text-primary);
   min-height: 100vh;
@@ -68,6 +73,11 @@ body {
   -webkit-font-smoothing: antialiased;
   user-select: auto;
   -webkit-user-select: auto;
+}
+
+/* Only the heading temporarily focused by the router is non-interactive. */
+h1[data-spa-managed-focus]:focus {
+  outline: none;
 }
 
 button,
@@ -370,17 +380,16 @@ body.has-cursor-glow .cursor-glow {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 20px;
+  padding: 9px 19px;
   border-radius: 100px;
   text-decoration: none;
   background: var(--glass-bg);
   color: var(--text-secondary);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  font-size: 0.9rem;
-  font-weight: 500;
-  transition: all 0.3s var(--transition-smooth);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  font-weight: 400;
+  transition: color 0.22s ease, background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease, transform 0.22s var(--transition-smooth);
 }
 
 .action-btn:hover,
@@ -396,6 +405,7 @@ body.has-cursor-glow .cursor-glow {
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.2);
   color: #fff;
+  font-weight: 500;
 }
 
 .action-btn svg {
@@ -418,14 +428,7 @@ body.has-cursor-glow .cursor-glow {
 }
 
 .hero-title {
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    "Noto Sans SC",
-    "Microsoft YaHei",
-    sans-serif;
+  font-family: var(--font-sans);
   font-size: clamp(3.5rem, 8vw, 7rem);
   font-weight: 700;
   letter-spacing: -0.04em;
@@ -597,7 +600,7 @@ body.has-cursor-glow .cursor-glow {
   -webkit-backdrop-filter: blur(12px);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   outline: 2px solid transparent;
   transition: all 0.4s var(--transition-smooth);
   user-select: text;
@@ -720,7 +723,7 @@ body.has-cursor-glow .cursor-glow {
   .ambient-background {
     background: radial-gradient(ellipse 88% 46% at 10% 14%, rgba(0, 214, 248, 0.14), transparent 68%),
       radial-gradient(ellipse 84% 46% at 94% 84%, rgba(206, 56, 248, 0.14), transparent 68%),
-      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v829-b1ad56acaa63") center top / cover no-repeat;
+      #0c1022 url("/assets/mobile-home-starry-bg.svg?v=20261226-v829-2286e3ce45c7") center top / cover no-repeat;
     width: 100%;
     height: 100%;
   }
@@ -1150,8 +1153,6 @@ html[data-theme="light"], html[data-theme="light"] body[data-page] { background-
   color: var(--text-secondary);
   background: var(--light-glass-bg);
   border-color: var(--light-glass-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: none;
 }
 

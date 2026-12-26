@@ -32,7 +32,7 @@
     }
     const seoOrigin = new URL(getPostSeoUrl(postId)).origin;
     const defaultShareImageUrl = new URL(
-      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v829-b1ad56acaa63", seoOrigin,
+      window.NotionContentShared?.DEFAULT_SHARE_IMAGE_PATH || "/og-image.jpg?v=20261226-v829-2286e3ce45c7", seoOrigin,
     ).href;
     let isDisposed = false;
     let bookmarkClickHandler = null;

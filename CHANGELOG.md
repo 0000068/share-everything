@@ -2,6 +2,11 @@
 
 All notable changes to this project are tracked here.
 
+## 8.29.2 - 2026-12-26
+
+- Remove the redundant oversized listing heading (`总览` / `收藏`) visually on desktop as well (retaining the semantic `<h1>` as screen-reader-only for SEO and SPA focus management, with global `h1[data-spa-managed-focus]:focus { outline: none; }`) and tighten desktop listing vertical rhythm (`padding-top: 96px`, search bottom margin `24px`, filters bottom margin `36px`).
+- Upgrade cross-platform typography sharpness across desktop and mobile: centralize `--font-sans` with `"SF Pro Text"`, `"Segoe UI"`, `"PingFang SC"`, `"Hiragino Sans GB"`, `"Microsoft YaHei UI"`, and `"Noto Sans SC"`; snap small UI controls from fractional rem sizes (`13.6px`/`11.84px`/`12.48px`/`14.4px`) to crisp integer CSS pixels (`14px`/`12px`/`13px`/`15px`/`18px`); adjust desktop pill weights (`400` inactive / `500` active) so Windows avoids heavy `700 Bold` smearing at 12–14px; and remove `backdrop-filter` from small light-mode pills, nav buttons, and light cards so Windows ClearType subpixel antialiasing remains crisp.
+
 ## 8.29.1 - 2026-12-26
 
 - Tighten and balance the vertical spacing between the three mobile homepage hero sections (`gap: clamp(14px, 2svh, 17px)`, `padding-bottom: max(6.5svh, env(safe-area-inset-bottom))`) anchored to the lower shortcut strip position, and size up the three mobile shortcut capsules slightly (`width: min(63vw, 228px); height: 39px; font-size: 0.84rem;`) while retaining `>= 44×44px` hit areas.

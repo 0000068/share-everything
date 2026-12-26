@@ -1,3 +1,30 @@
+# v8.29.2 发布记录
+
+2026-12-26。基准为 `v8.29.1`（`e865260`），本地回滚标签为 `backup/pre-v8.29.2`。单一版本提交，无新增依赖或必填环境变量。
+
+## 功能与修复
+
+- **PC 端隐藏列表页冗余大标题并优化首屏构图**（[css/blog-page.css](css/blog-page.css)、[css/style.css](css/style.css)）：桌面端与移动端统一采用 SR-only 语义化 `<h1>`（保留 SEO、无障碍与 SPA 焦点管理，并将 `h1[data-spa-managed-focus]:focus { outline: none; }` 提升为全局规则），去掉重复占位的巨型「总览 / 收藏」标题，并收紧桌面端顶部内边距（`96px`）、搜索框底距（`24px`）与分类栏底距（`36px`），让文章卡片整体上移约 `120px` 居于首屏黄金区域。
+- **全站中文字体清晰度与排版系统级优化**（[css/style.css](css/style.css)、[css/blog-page.css](css/blog-page.css)、[css/post-page.css](css/post-page.css)）：
+  - 在 `:root` 统一抽离 `--font-sans`，显式加入 `"SF Pro Text"`、`"Segoe UI"`、`"PingFang SC"`、`"Hiragino Sans GB"`、`"Microsoft YaHei UI"` 与 `"Noto Sans SC"`，解决 Windows 此前直接落回旧版微软雅黑导致的字形粗糙问题。
+  - 全量修正小号 UI 控件的小数像素字号（`0.85rem / 0.74rem / 0.78rem / 0.9rem`）为对齐像素网格的整数像素（`14px / 12px / 13px / 15px / 18px`），并将桌面端分类胶囊、顶部导航与小分类标字重调为 `400 / 500`，彻底消除 Windows 下 `font-weight: 600` 强制拉粗为发糊 `700 Bold` 的现象。
+  - 移除浅色模式小控件（`.filter-btn`、`.action-btn`、`.page-btn`、`.empty-state-action`）与浅色卡片（`.blog-card`）上多余的 `backdrop-filter: blur(12px)`，在保持原有通透感的前提下恢复 Windows Chrome/Edge 的原生 ClearType 次像素抗锯齿渲染。
+
+## 本地验收
+
+Windows，Node 24.14.0，npm 11.9.0。请求数包含 HTML，体积统计包含 HTML 和去重后关键资源，不含实际文章正文及图片。
+
+| 页面 | 请求数 / 上限 | gzip 字节 / 上限 |
+|---|---:|---:|
+| `index.html` | 13 / 14 | 44,490 / 45,056 |
+| `blog.html` | 18 / 21 | 80,357 / 83,968 |
+| `post.html` | 18 / 23 | 69,969 / 96,256 |
+
+- 执行 `assets:sync`、`rss:smoke` 与 `verify:release`（并行执行 `check`、`build`、`audit:dependencies` 与严格模式 Chrome `visual:check`）。50 个生产模块无边界违规或循环，32 个静态文件，依赖审计 0 项高危漏洞；资源版本为 `20261226-v829-2286e3ce45c7`。
+- 因全站字体栈升级为 `--font-sans`（Windows 命中 `Microsoft YaHei UI`）及桌面列表页隐藏冗余大标题，经人工逐张复核全部 7 张截图后三样本收敛刷新全部 7 张视觉基线（移动端 4 张最大两两差异均为 `0`，桌面端 3 张均 `<= 0.001177`）并通过严格像素比对；浅色 SSR 正文对比度实测 `7.37:1`，深色 `6.55:1`。上述本地检查不代表真机 Safari、远端 Actions 或生产部署结果。
+
+---
+
 # v8.29.1 发布记录
 
 2026-12-26。基准为 `v8.29`（`1b964cb`），本地回滚标签为 `backup/pre-v8.29.1`。单一版本提交，无新增依赖或必填环境变量。

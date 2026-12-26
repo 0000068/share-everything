@@ -1,4 +1,4 @@
-> Version: v8.29.1
+> Version: v8.29.2
 > Updated: 2026-12-26
 
 # Share Everything Site Architecture
@@ -50,6 +50,11 @@ The list JSON, article JSON, article HTML, RSS and sitemap handlers have separat
 `scripts/publisher/` is a local workflow, not a deployed API. Previews bind separate upload and publication approvals to a manifest. Receipts are keyed by database and source ID, with optional remote reconciliation through a rich-text `SourceId` field. An uncertain append must be reconciled before proceeding. See the [publishing procedure](.agents/skills/blog-publisher/SKILL.md).
 
 ## 2. Release Highlights
+
+### Version v8.29.2 Highlights
+
+- Desktop listing pages now hide the redundant oversized `.page-header` visually (matching mobile's SR-only `<h1>` contract for SEO and SPA focus) and tighten search/filter spacing so the article grid sits higher in the viewport.
+- Site-wide typography is upgraded via centralized `--font-sans` (`PingFang SC` / `Microsoft YaHei UI`), integer pixel sizes (`12px`–`15px` / `18px`), non-smearing desktop pill weights (`400` / `500`), and ClearType-safe light-mode pills, nav buttons, and cards without unnecessary `backdrop-filter` compositing layers.
 
 ### Version v8.29.1 Highlights
 
